@@ -447,7 +447,7 @@ public class MainActivity : AppCompatActivity
 
     public void RefreshLauncherSecondScreen()
     {
-        _secondScreen?.ShowOrRefresh(CurrentTabName);
+        _secondScreen?.ShowOrRefresh();
     }
 
     private async void BootstrapOnStartupAsync()
