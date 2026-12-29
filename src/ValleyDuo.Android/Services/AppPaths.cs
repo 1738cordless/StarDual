@@ -75,6 +75,9 @@ public static class AppPaths
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/backups</summary>
     public static string Backups => Path.Combine(Internal, "backups");
 
+    /// <summary>Mod folders and files that an install or a switch replaced: /storage/emulated/0/ValleyDuo/valleyduo-internal/backups/replaced-mods</summary>
+    public static string ReplacedMods => Path.Combine(Backups, "replaced-mods");
+
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/updates</summary>
     public static string Updates => Path.Combine(Internal, "updates");
 

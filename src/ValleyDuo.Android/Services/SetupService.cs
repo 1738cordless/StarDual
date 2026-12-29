@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.Content;
@@ -28,12 +29,35 @@ public static class SetupService
 {
     public const string BundledValleyDuoModVersion = "1.4.3";
 
+    /// <summary>The version of Assets/smapi-internal.zip.</summary>
+    public const string BundledSmapiVersion = "4.5.2.5";
+
+    /// <summary>Holds the app version that last unpacked SMAPI's helper files. Written last, so it is also missing after an
+    /// unpacking that was cut short.</summary>
+    private static string RuntimeStamp => Path.Combine(AppPaths.SmapiInternal, "valleyduo-runtime.txt");
+
+    /// <summary>Whether the unpacked helper files came from this version of the app. They are outside the app, so they
+    /// survive both updates and uninstalling, and old ones make mods fail to load. APK 0.10 had only 2 of the 28.</summary>
+    public static bool IsRuntimeCurrent(Context context)
+    {
+        try { return File.ReadAllText(RuntimeStamp).Trim() == AppUpdaterService.GetInstalledAppVersion(context); }
+        catch { return false; }
+    }
+
+    /// <summary>The version of SMAPI on disk, which the player may have updated separately, or null if it can't be read.</summary>
+    private static string? GetSmapiVersionOnDisk()
+    {
+        try { return System.Reflection.AssemblyName.GetAssemblyName(Path.Combine(AppPaths.SmapiInternal, "StardewModdingAPI.dll")).Version?.ToString(); }
+        catch { return null; }
+    }
+
     /// <summary>Reads the actual installed Version from /Mods/ValleyDuo/manifest.json on disk.</summary>
     public static string? GetInstalledBundledModVersionOnDisk()
     {
         try
         {
-            var manifest = Path.Combine(AppPaths.BundledModDir, "manifest.json");
+            // Also when it is switched off, or every start of the app would install it again and switch it back on.
+            var manifest = Path.Combine(ModFolderPath.Resolve(AppPaths.Mods, "ValleyDuo"), "manifest.json");
             if (!File.Exists(manifest)) return null;
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifest));
             if (doc.RootElement.TryGetProperty("Version", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String)
@@ -70,56 +94,75 @@ public static class SetupService
     {
         await Task.Run(() =>
         {
-            AppPaths.EnsureDirectories();
-            var assets = context.Assets!;
-
-            // 1. Extract desktop stubs (Steamworks.NET, GalaxyCSharp, TextCopy)
-            progress?.Report("Preparing desktop compatibility stubs...");
-            ExtractAssetDirectory(assets, "stubs", AppPaths.Stubs, overwrite: true);
-
-            // 2. Extract Mono.Cecil BCL patch-deps for SMAPI mod rewriting
-            if (forceReinstall || !File.Exists(Path.Combine(AppPaths.PatchDeps, "System.Private.CoreLib.dll")))
-            {
-                progress?.Report("Extracting SMAPI mod rewriter facades...");
-                ExtractAssetDirectory(assets, "smapi-internal/patch-deps", AppPaths.PatchDeps, overwrite: true);
-            }
-
-            // 3. Extract SMAPI 4.5.2.5 internal runtime + ConsoleCommands & SaveBackup
-            if (forceReinstall || !AppPaths.HasValidSmapi)
-            {
-                progress?.Report("Installing SMAPI 4.5.2.5 runtime...");
-                ExtractAssetZipToSmapi(assets, "smapi-internal.zip", ct);
-                ConfigManager.Current.InstalledSmapiVersion = "4.5.2.5";
-            }
-
-            // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed & up to date on disk (preserving user config.json!)
-            bool modNeedsUpdate = !IsBundledModUpToDateOnDisk();
-            if (forceReinstall || !AppPaths.HasBundledValleyDuoMod || modNeedsUpdate)
-            {
-                progress?.Report($"Installing bundled Valley Duo companion mod v{BundledValleyDuoModVersion}...");
-                InstallBundledValleyDuoMod(assets, preserveConfig: true);
-                ConfigManager.Current.InstalledValleyDuoModVersion = BundledValleyDuoModVersion;
-            }
-
-            // 5. Extract Essential Controls & Fixes Pack if missing
-            if (forceReinstall || !AppPaths.HasEssentialPack)
-            {
-                progress?.Report("Installing Essential Controls & Touch Fixes Pack...");
-                InstallBundledEssentialPack(assets, ct);
-                ConfigManager.Current.InstalledPackVersion = "pack-v11";
-            }
-
-            ThemeService.EnsureDefaultThemesExtracted();
-            ConfigManager.Save();
-            progress?.Report("Runtime ready.");
+            Interlocked.Increment(ref _extracting);
+            try { ExtractCoreRuntime(context, progress, forceReinstall, ct); }
+            finally { Interlocked.Decrement(ref _extracting); }
         }, ct);
+    }
+
+    private static int _extracting;
+
+    /// <summary>Whether SMAPI's files are being unpacked, when starting the game would read half-written ones.</summary>
+    public static bool IsExtracting => Volatile.Read(ref _extracting) > 0;
+
+    private static void ExtractCoreRuntime(Context context, IProgress<string>? progress, bool forceReinstall, CancellationToken ct)
+    {
+        AppPaths.EnsureDirectories();
+        var assets = context.Assets!;
+        bool runtimeCurrent = IsRuntimeCurrent(context);
+
+        // 1. Extract desktop stubs (Steamworks.NET, GalaxyCSharp, TextCopy)
+        progress?.Report("Preparing desktop compatibility stubs...");
+        ExtractAssetDirectory(assets, "stubs", AppPaths.Stubs, overwrite: true);
+
+        // 2. Extract Mono.Cecil BCL patch-deps for SMAPI mod rewriting
+        if (forceReinstall || !runtimeCurrent || !File.Exists(Path.Combine(AppPaths.PatchDeps, "System.Private.CoreLib.dll")))
+        {
+            progress?.Report("Extracting SMAPI mod rewriter facades...");
+            ExtractAssetDirectory(assets, "smapi-internal/patch-deps", AppPaths.PatchDeps, overwrite: true);
+        }
+
+        // 3. Extract SMAPI's internal runtime + ConsoleCommands & SaveBackup. After an app update, replace an older or
+        // damaged SMAPI, but never one that the player has updated past the bundled version.
+        bool hadSmapi = AppPaths.HasValidSmapi;
+        var smapiOnDisk = GetSmapiVersionOnDisk();
+        bool smapiOutdated = !runtimeCurrent && (smapiOnDisk == null || AppUpdaterService.CompareVersions(smapiOnDisk, BundledSmapiVersion) <= 0);
+        if (forceReinstall || !hadSmapi || smapiOutdated)
+        {
+            progress?.Report($"Installing SMAPI {BundledSmapiVersion} runtime...");
+            // A mod the player removed or switched off stays that way, unless this is a fresh install.
+            ExtractAssetZipToSmapi(assets, "smapi-internal.zip", onlyExistingMods: hadSmapi && !forceReinstall, ct);
+            ConfigManager.Current.InstalledSmapiVersion = BundledSmapiVersion;
+        }
+
+        // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed & up to date on disk (preserving user config.json!)
+        bool modNeedsUpdate = !IsBundledModUpToDateOnDisk();
+        if (forceReinstall || !AppPaths.HasBundledValleyDuoMod || modNeedsUpdate)
+        {
+            progress?.Report($"Installing bundled Valley Duo companion mod v{BundledValleyDuoModVersion}...");
+            InstallBundledValleyDuoMod(assets, preserveConfig: true);
+            ConfigManager.Current.InstalledValleyDuoModVersion = BundledValleyDuoModVersion;
+        }
+
+        // 5. Extract Essential Controls & Fixes Pack if missing
+        if (forceReinstall || !AppPaths.HasEssentialPack)
+        {
+            progress?.Report("Installing Essential Controls & Touch Fixes Pack...");
+            InstallBundledEssentialPack(assets, ct);
+            ConfigManager.Current.InstalledPackVersion = "pack-v11";
+        }
+
+        ThemeService.EnsureDefaultThemesExtracted();
+        ConfigManager.Save();
+        File.WriteAllText(RuntimeStamp, AppUpdaterService.GetInstalledAppVersion(context));
+        progress?.Report("Runtime ready.");
     }
 
     public static void InstallBundledValleyDuoMod(AssetManager assets, bool preserveConfig = true)
     {
         AppPaths.EnsureDirectories();
         string? savedConfig = null;
-        var cfgPath = AppPaths.BundledModConfig;
+        var cfgPath = Path.Combine(ModFolderPath.Resolve(AppPaths.Mods, "ValleyDuo"), "config.json");
         if (preserveConfig && File.Exists(cfgPath))
         {
             try { savedConfig = File.ReadAllText(cfgPath); } catch { }
@@ -134,11 +177,6 @@ public static class SetupService
             }
         }
 
-        // Remove disabled duplicate if re-installing
-        var disabledDir = Path.Combine(AppPaths.Mods, ".ValleyDuo");
-        if (Directory.Exists(disabledDir))
-            try { Directory.Delete(disabledDir, true); } catch { }
-
         using var stream = assets.Open("bundled-mods/ValleyDuo.zip");
         using var ms = new MemoryStream();
         stream.CopyTo(ms);
@@ -149,7 +187,7 @@ public static class SetupService
         {
             var normalized = entry.FullName.Replace('\\', '/').TrimStart('/');
             if (string.IsNullOrEmpty(normalized) || normalized.EndsWith('/')) continue;
-            var target = Path.Combine(AppPaths.Mods, normalized.Replace('/', Path.DirectorySeparatorChar));
+            var target = ModFolderPath.Resolve(AppPaths.Mods, normalized);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             using var src = entry.Open();
             using var dst = File.Create(target);
@@ -211,7 +249,7 @@ public static class SetupService
         }
 
         await using var fs = File.OpenRead(tmpZip);
-        ExtractSmapiStream(fs, ct);
+        ExtractSmapiStream(fs, onlyExistingMods: true, ct);
 
         ConfigManager.Current.InstalledSmapiVersion = smapiUpdate.LatestVersion;
         ConfigManager.Save();
@@ -248,6 +286,8 @@ public static class SetupService
             if (includeMods && Directory.Exists(AppPaths.CinderboxMods))
             {
                 progress?.Report("Importing Mods from Cinderbox...");
+                // By ID as well as by folder name: SMAPI loads neither copy of a mod that is there twice.
+                var installed = ModInstaller.GetMods(AppPaths.Mods).Select(m => m.UniqueId).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var dir in Directory.EnumerateDirectories(AppPaths.CinderboxMods))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -256,8 +296,16 @@ public static class SetupService
                     if (name.Equals("Stardual", StringComparison.OrdinalIgnoreCase))
                         continue;
                     var dest = Path.Combine(AppPaths.Mods, name);
-                    if (!Directory.Exists(dest))
+                    if (Directory.Exists(dest)) continue;
+                    var mods = ModInstaller.GetMods(dir);
+                    if (!mods.Any(m => installed.Contains(m.UniqueId)))
+                    {
                         CopyDirectory(dir, dest, overwrite: false, progress, ct);
+                        continue;
+                    }
+                    // A folder of several mods, some of them already here: take only the others.
+                    foreach (var mod in mods.Where(m => !installed.Contains(m.UniqueId)))
+                        CopyDirectory(mod.Path, Path.Combine(AppPaths.Mods, Path.GetRelativePath(AppPaths.CinderboxMods, mod.Path)), overwrite: false, progress, ct);
                 }
             }
             progress?.Report("Import from Cinderbox complete!");
@@ -281,18 +329,30 @@ public static class SetupService
         }, ct);
     }
 
-    private static void ExtractAssetZipToSmapi(AssetManager assets, string assetName, CancellationToken ct)
+    private static void ExtractAssetZipToSmapi(AssetManager assets, string assetName, bool onlyExistingMods, CancellationToken ct)
     {
         using var stream = assets.Open(assetName);
         using var ms = new MemoryStream();
         stream.CopyTo(ms);
         ms.Position = 0;
-        ExtractSmapiStream(ms, ct);
+        ExtractSmapiStream(ms, onlyExistingMods, ct);
     }
 
-    private static void ExtractSmapiStream(Stream zipStream, CancellationToken ct)
+    private static void ExtractSmapiStream(Stream zipStream, bool onlyExistingMods, CancellationToken ct)
     {
         using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read);
+        // Decided before anything is written, as writing the first file would make the folder exist.
+        var skipMods = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (onlyExistingMods)
+        {
+            foreach (var entry in zip.Entries)
+            {
+                var parts = entry.FullName.Replace('\\', '/').TrimStart('/').Split('/');
+                if (parts.Length > 2 && parts[0].Equals("Mods", StringComparison.OrdinalIgnoreCase)
+                    && !Directory.Exists(ModFolderPath.Resolve(AppPaths.Mods, parts[1])))
+                    skipMods.Add(parts[1]);
+            }
+        }
         foreach (var entry in zip.Entries)
         {
             ct.ThrowIfCancellationRequested();
@@ -304,7 +364,8 @@ public static class SetupService
             {
                 // ConsoleCommands & SaveBackup go into Mods/
                 var rel = normalized.Substring(5);
-                target = Path.Combine(AppPaths.Mods, rel.Replace('/', Path.DirectorySeparatorChar));
+                if (skipMods.Contains(rel.Split('/')[0])) continue;
+                target = ModFolderPath.Resolve(AppPaths.Mods, rel);
             }
             else
             {
@@ -330,7 +391,8 @@ public static class SetupService
             if (normalized.StartsWith("Mods/", StringComparison.OrdinalIgnoreCase))
                 normalized = normalized.Substring(5);
 
-            var target = Path.Combine(AppPaths.Mods, normalized.Replace('/', Path.DirectorySeparatorChar));
+            // A mod the player switched off is updated where it is, not switched back on by a second copy.
+            var target = ModFolderPath.Resolve(AppPaths.Mods, normalized);
             // Preserve existing user config.json inside Essential Pack mods
             if (entry.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
                 continue;

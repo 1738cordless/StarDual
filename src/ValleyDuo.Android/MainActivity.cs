@@ -96,6 +96,8 @@ public class MainActivity : AppCompatActivity
     {
         base.OnResume();
         ApplyImmersiveFullscreen();
+        if (HasStoragePermission() && ConfigManager.ReloadIfChangedByGame())
+            RebuildShellUi(preserveState: true);
         ApplyKeepRunningState();
         if (HasStoragePermission() && !_bootstrapped)
             BootstrapOnStartupAsync();
@@ -431,7 +433,7 @@ public class MainActivity : AppCompatActivity
             ThemeService.EnsureDefaultThemesExtracted();
 
             bool modOutdated = !SetupService.IsBundledModUpToDateOnDisk();
-            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated)
+            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated || !SetupService.IsRuntimeCurrent(this))
             {
                 // Run silently on startup (no spammy bottom Android Toast popups!)
                 var prog = new Progress<string>(msg => Android.Util.Log.Info("ValleyDuo.Setup", msg));
@@ -743,6 +745,11 @@ public class MainActivity : AppCompatActivity
         if (!AppPaths.HasValidGameFiles)
         {
             OpenSetupWizard();
+            return;
+        }
+        if (SetupService.IsExtracting)
+        {
+            ShowToast("Still finishing the update. Try again in a few seconds.");
             return;
         }
         if (useSmapi && !AppPaths.HasValidSmapi)
@@ -1996,18 +2003,28 @@ public class MainActivity : AppCompatActivity
             try
             {
                 int totalInstalled = 0;
+                var problems = new List<string>();
                 foreach (var uri in uris)
                 {
                     var name = ResolveDisplayName(uri) ?? "mod.zip";
                     using var stream = ContentResolver?.OpenInputStream(uri);
                     if (stream == null) continue;
                     var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
-                    var names = await ModManagerService.InstallModArchiveAsync(stream, name, prog);
-                    totalInstalled += names.Count;
+                    // One bad file must not stop the others from installing.
+                    try
+                    {
+                        var done = await ModManagerService.InstallModArchiveDetailedAsync(stream, name, prog);
+                        totalInstalled += done.Installed.Count;
+                        problems.AddRange(done.Notes);
+                    }
+                    catch (Exception ex) { problems.Add($"{name}: {ex.Message}"); }
                 }
                 dlg.Dismiss();
-                ShowToast($"Installed {totalInstalled} mod(s)!");
                 RefreshCurrentTab(preserveState: true);
+                if (problems.Count > 0)
+                    UiKit.ShowMessageModal(this, totalInstalled > 0 ? $"Installed {totalInstalled} mod(s)" : "Nothing was installed", string.Join("\n\n", problems));
+                else
+                    ShowToast($"Installed {totalInstalled} mod(s)!");
             }
             catch (Exception ex)
             {

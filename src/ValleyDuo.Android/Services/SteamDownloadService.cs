@@ -202,6 +202,8 @@ public sealed class SteamDownloadService
         if (allFiles.Count == 0)
             throw new Exception("Depot manifest contained no Stardew Valley PC files.");
 
+        EnsureFreeSpace(allFiles.Select(x => x.File));
+
         // Pre-create all directories once so parallel workers don't contend on Directory.CreateDirectory
         var uniqueDirs = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (_, _, f) in allFiles)
@@ -436,6 +438,26 @@ public sealed class SteamDownloadService
                 targetDepots.Add((depotId, manifestId));
         }
         return targetDepots;
+    }
+
+    /// <summary>Stops before downloading anything if it can't fit, instead of failing part way with a disk error.</summary>
+    private static void EnsureFreeSpace(IEnumerable<DepotManifest.FileData> files)
+    {
+        // Room for what Android and the game itself need, and for files that exist twice while being replaced.
+        const long Spare = 300L * 1024 * 1024;
+        long needed = Spare;
+        foreach (var f in files)
+        {
+            var existing = new FileInfo(Path.Combine(AppPaths.GameFiles, f.FileName.Replace('\\', Path.DirectorySeparatorChar)));
+            needed += Math.Max(0, (long)f.TotalSize - (existing.Exists ? existing.Length : 0));
+        }
+
+        long free;
+        try { free = new Android.OS.StatFs(AppPaths.GameFiles).AvailableBytes; }
+        catch { return; }
+
+        if (free < needed && needed > Spare)
+            throw new IOException($"Not enough free storage. The download needs about {needed / 1e9:0.0} GB and {free / 1e9:0.0} GB is free. Free up some space and try again.");
     }
 
     private static bool ShouldDownloadFile(string normalizedPath)

@@ -453,6 +453,11 @@ public class GameActivity : AndroidGameActivity
                 if (!AppPaths.HasValidGameFiles)
                     throw new FileNotFoundException($"Desktop Stardew Valley files were not found in {AppPaths.GameFiles}.");
 
+                // SMAPI needs 1.6.14 or later. Steam's older branches and old copies would fail later with an unclear error.
+                var gameVersion = AssemblyName.GetAssemblyName(Path.Combine(AppPaths.GameFiles, "Stardew Valley.dll")).Version;
+                if (useSmapi && gameVersion != null && gameVersion < new Version(1, 6, 14))
+                    throw new NotSupportedException($"Your game files are Stardew Valley {gameVersion.ToString(3)}, but mods need 1.6.14 or later. Download the game again from the \"public\" branch in Valley Duo's Steam settings, or copy newer game files from your PC.");
+
                 // Ensure MonoGame Game.Activity is bound (AndroidGameActivity.OnCreate already sets it,
                 // and its setter is internal, so only invoke the non-public setter if still null).
                 if (Game.Activity == null)
