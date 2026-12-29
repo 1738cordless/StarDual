@@ -1193,7 +1193,9 @@ public static class UiKit
 
         int screenW = activity.Resources?.DisplayMetrics?.WidthPixels ?? 1080;
         int screenH = activity.Resources?.DisplayMetrics?.HeightPixels ?? 1080;
-        int maxBodyH = (int)(screenH * 0.62f);
+        // On a short screen the title and buttons need their room first, or the buttons get cut off.
+        int around = Dp(activity, actions is { Length: > 0 } ? 206 : 146);
+        int maxBodyH = Math.Max(Dp(activity, 96), Math.Min((int)(screenH * 0.62f), screenH - around));
 
         var scroll = new MaxHeightScrollView(activity, maxBodyH) { FillViewport = false };
         scroll.SetClipChildren(true);

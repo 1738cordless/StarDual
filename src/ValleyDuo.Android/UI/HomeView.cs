@@ -28,7 +28,7 @@ public static class HomeView
     private static readonly Color SteamColor = Color.ParseColor("#7896B4");
     private static readonly Color ArtworkColor = Color.ParseColor("#AC90B8");
 
-    private sealed record Tile(string Key, UiIconKind Icon, Color Accent, string Title, string Sub, Action Click, string? Badge = null, Color? BadgeColor = null);
+    private sealed record Tile(string Key, UiIconKind Icon, Color Accent, string Title, string Sub, Action Click, string? Badge = null, Color? BadgeColor = null, Color? SubColor = null);
 
     public static View Build(
         MainActivity activity,
@@ -91,7 +91,7 @@ public static class HomeView
         bool steam = SteamAuthService.IsSignedIn;
         AddTileRows(activity, theme, root, wide ? 3 : 1, ref animIdx,
             new Tile("hub:steam", UiIconKind.Account, SteamColor, "Steam",
-                steam ? $"Linked as {SteamAuthService.SignedInAccount}" : "Sign in to get the game and sync saves",
+                steam ? $"Linked as {SteamAuthService.SignedInAccount}" : "Sign in to download and sync",
                 () => { if (SteamAuthService.IsSignedIn) activity.OpenSteamGameDownloadFlow(); else activity.OpenSteamSignInDialog(); }),
             new Tile("hub:artwork", UiIconKind.Artwork, ArtworkColor, "Artwork", "Change the banner and logo", () => activity.OpenSteamGridDbModal()),
             new Tile("hub:install", UiIconKind.Plus, ModsColor, "Install a mod file", "Pick a zip, 7z or rar", () => activity.PickLocalModArchive()));
@@ -113,7 +113,9 @@ public static class HomeView
         int height = screenH - UiKit.Dp(activity, 28);
         var banner = new FrameLayout(activity) { Focusable = false };
         UiKit.DisableSystemFocusWash(banner);
-        banner.SetClipChildren(true);
+        // The picture moves inside the banner while scrolling and must not spill out below it.
+        banner.OutlineProvider = ViewOutlineProvider.Bounds;
+        banner.ClipToOutline = true;
         banner.LayoutParameters = new LinearLayout.LayoutParams(MatchParent, WrapContent);
         banner.SetMinimumHeight(height);
 
@@ -241,7 +243,7 @@ public static class HomeView
                 home.HasCrash ? "Crash report" : !home.HasLog ? "Not played yet" : home.LogErrors > 0 ? Count(home.LogErrors, "error")
                     : home.LogWarnings > 0 ? Count(home.LogWarnings, "warning") : "No problems",
                 () => activity.NavigateToTab(3, openLogsSubTab: true, returnFocusKey: "hub:logs"),
-                trouble ? "Check" : null, theme.Parse(theme.Danger))
+                SubColor: trouble ? theme.Parse(theme.Danger) : null)
         });
 
         UiMotion.AttachBannerDepth(scroll, art, content, height);
@@ -303,11 +305,12 @@ public static class HomeView
             var badge = new TextView(ctx) { Text = tile.Badge, TextSize = 10.5f };
             badge.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
             badge.SetTextColor(tile.BadgeColor ?? tile.Accent);
-            heading.AddView(badge);
+            heading.AddView(badge, new LinearLayout.LayoutParams(WrapContent, WrapContent) { LeftMargin = UiKit.Dp(ctx, 8) });
         }
         text.AddView(heading);
         var sub = OneLine(UiKit.BodyText(ctx, theme, tile.Sub, 11.5f));
         sub.SetPadding(0, UiKit.Dp(ctx, 2), 0, 0);
+        if (tile.SubColor.HasValue) sub.SetTextColor(tile.SubColor.Value);
         text.AddView(sub);
         card.AddView(text, new LinearLayout.LayoutParams(0, WrapContent, 1f));
 
