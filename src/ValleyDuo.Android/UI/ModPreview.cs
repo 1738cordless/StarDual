@@ -302,21 +302,21 @@ public sealed class ModPreview : FrameLayout
     private void FillFacts()
     {
         _facts.RemoveAllViews();
-        void Fact(ModIconKind? icon, string text)
+        void Fact(UiIconKind? icon, string text)
         {
             var tv = UiKit.BodyText(_activity, _theme, text, 11.5f);
             tv.SetSingleLine(true);
             if (icon != null)
             {
-                tv.SetCompoundDrawables(new ModIcon(_activity, icon.Value, _theme.Parse(_theme.TextSecondary), 11), null, null, null);
+                tv.SetCompoundDrawables(UiIcons.Create(_activity, icon.Value, _theme.Parse(_theme.TextSecondary), 13), null, null, null);
                 tv.CompoundDrawablePadding = Dp(5);
             }
             tv.SetPadding(0, 0, Dp(14), 0);
             _facts.AddView(tv);
         }
         var nexus = _entry.Nexus;
-        if (nexus?.Downloads > 0) Fact(ModIconKind.Download, ModCard.FormatCount(nexus.Downloads));
-        if (nexus?.Endorsements > 0) Fact(ModIconKind.Heart, ModCard.FormatCount(nexus.Endorsements));
+        if (nexus?.Downloads > 0) Fact(UiIconKind.Download, ModCard.FormatCount(nexus.Downloads));
+        if (nexus?.Endorsements > 0) Fact(UiIconKind.Heart, ModCard.FormatCount(nexus.Endorsements));
         if (nexus?.UpdatedAt is { } updated) Fact(null, $"Updated {updated.ToLocalTime():MMM yyyy}");
         _facts.Visibility = _facts.ChildCount > 0 ? ViewStates.Visible : ViewStates.Gone;
     }
@@ -440,9 +440,9 @@ public sealed class ModPreview : FrameLayout
         var danger = _theme.Parse(_theme.Danger);
         var box = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
         box.SetPadding(Dp(12), Dp(11), Dp(12), Dp(11));
-        box.Background = UiKit.RoundedBox(UiKit.BlendColors(_theme.Parse(_theme.Surface), danger, 0.13f), Dp(11));
+        box.Background = UiKit.RoundedBox(UiKit.BlendColors(_theme.Parse(_theme.Surface), danger, 0.13f), Dp(UiKit.Corner));
         var icon = new ImageView(_activity);
-        icon.SetImageDrawable(new ModIcon(_activity, ModIconKind.Warning, danger, 16));
+        icon.SetImageDrawable(UiIcons.Create(_activity, UiIconKind.Warning, danger, 16));
         box.AddView(icon, new LinearLayout.LayoutParams(Dp(16), Dp(16)) { RightMargin = Dp(10), TopMargin = Dp(1) });
         var words = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
         words.AddView(UiKit.TitleText(_activity, _theme, problem.Title, 13f));
@@ -461,7 +461,7 @@ public sealed class ModPreview : FrameLayout
         row.SetPadding(Dp(12), Dp(9), Dp(12), Dp(9));
         var fill = _theme.Parse(_theme.SurfaceElevated);
         var primary = _theme.Parse(_theme.Primary);
-        row.Background = UiKit.FocusableStateBox(fill, UiKit.BlendColors(fill, primary, 0.1f), Color.Transparent, primary, Dp(10), 0, Dp(2.2f), Color.Transparent);
+        row.Background = UiKit.FocusableStateBox(fill, UiKit.BlendColors(fill, primary, 0.1f), Color.Transparent, primary, Dp(UiKit.Corner), 0, Dp(2.2f), Color.Transparent);
         var name = UiKit.TitleText(_activity, _theme, need.Name, 12.5f);
         row.AddView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
         var state = UiKit.BodyText(_activity, _theme, need.State, 11.5f);
@@ -774,7 +774,7 @@ public sealed class ModPreview : FrameLayout
             Focusable = false;
             UiKit.DisableSystemFocusWash(this);
             SetBackgroundColor(theme.Parse(theme.Surface));
-            _outline = new RoundedOutline { Radius = UiKit.Dp(ctx, 18) };
+            _outline = new RoundedOutline { Radius = UiKit.Dp(ctx, UiKit.Corner) };
             OutlineProvider = _outline;
             ClipToOutline = true;
             PivotX = PivotY = 0f;
