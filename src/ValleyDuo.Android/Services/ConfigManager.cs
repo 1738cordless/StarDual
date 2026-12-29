@@ -36,7 +36,7 @@ public sealed class LauncherConfig
     // Mod downloads
     public string NexusApiKey { get; set; } = "";
 
-    // Controls & Input (matching & improving on Cinderbox)
+    // Controls & Input
     public bool ControlStyleChosen { get; set; } = false;
     public string ControlStyle { get; set; } = "ControllerOnly"; // ControllerOnly, TapToMove, VirtualJoypad, Hybrid
     public bool ShowVirtualJoypad { get; set; } = false;

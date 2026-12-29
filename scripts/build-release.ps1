@@ -58,7 +58,10 @@ if (Test-Path "$repo\.refs\mod\Stardew Valley.dll") {
 }
 
 Write-Host "=== 3. Building Signed Valley Duo Release APK ($cleanVer / code $versionCode) ==="
-Remove-Item "$repo\src\ValleyDuo.Android\obj\Release\net10.0-android\android\bin" -Recurse -Force -ErrorAction SilentlyContinue
+# Always start from an empty work folder. Leftovers from an earlier build can give an APK that builds fine but crashes
+# as soon as it opens. The old folder is set aside, not deleted.
+$work = "$repo\src\ValleyDuo.Android\obj\Release"
+if (Test-Path $work) { Move-Item $work "$work-old-$(Get-Date -Format yyyyMMdd-HHmmss)" -ErrorAction Stop }
 & $dotnet build "$repo\src\ValleyDuo.Android\ValleyDuo.Android.csproj" -c Release `
     -p:ApplicationDisplayVersion="$cleanVer" `
     -p:ApplicationVersion="$versionCode" `
