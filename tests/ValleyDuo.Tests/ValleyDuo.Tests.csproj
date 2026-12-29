@@ -30,6 +30,6 @@
     <Reference Include="$(NuGetPackageRoot)microsoft.android.runtime.36.android/$(AndroidRuntimePack)/runtimes/android/lib/net10.0/*.dll" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="../../src/ValleyDuo.Android/Services/*.cs" Exclude="../../src/ValleyDuo.Android/Services/KeepAliveService.cs" LinkBase="App" />
+    <Compile Include="../../src/ValleyDuo.Android/Services/**/*.cs" Exclude="../../src/ValleyDuo.Android/Services/KeepAliveService.cs" LinkBase="App" />
   </ItemGroup>
 </Project>
