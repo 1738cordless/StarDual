@@ -54,7 +54,7 @@ While a menu is open on the top screen the bumpers belong to that menu. LT and R
   machines turn it into and for how much, who loves it, and whether you've shipped, caught, cooked or donated it.
   *What I have* lists everything you own and which chest, fridge or dresser it's in. Works offline.
 - **Today**, your collections' progress, and calendar (festivals, the cart, work being done for you, orders due, crops that won't make it before the
-  season ends), **Bag** (drag to move, wear or trash), **Map** with everyone you've met, **People** and
+  season ends), **Bag** (drag to move, wear or trash), **Map** with everyone you've met (minus and plus under the clock zoom it, and a finger moves it), **People** and
   "who wants this?", **Farm** (crops and fruit trees, animals and pets, machines, what you can still plant this season, and which fish bite where right now), **Journal** and bundles, **Crafting**, **Skills**,
   **Aim** (tap a tile to use what you're holding) and **Settings**.
 - Chests, shops, the shipping bin, geodes, the museum, the forge, tailoring, bundles, questions, level-ups and the
