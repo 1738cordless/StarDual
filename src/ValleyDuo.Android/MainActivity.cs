@@ -396,7 +396,12 @@ public class MainActivity : AppCompatActivity
                 return true;
             }
         }
-        return UiKit.MoveFocusSpatial(root, cur, dir, _activeScrollView);
+        if (!UiKit.MoveFocusSpatial(root, cur, dir, _activeScrollView)) return false;
+        // Going up from the second page lands on Play, not on "Play without mods" because that happens to be closer.
+        if (dir == FocusSearchDirection.Up && UiKit.GetFocusKey(cur)?.StartsWith("hub:") == true
+            && UiKit.GetFocusKey(CurrentFocus) == "home:vanilla" && UiKit.FindViewByFocusKey(_contentHost, "home:play") is { } play)
+            UiKit.FocusAndScrollIntoView(play, _activeScrollView);
+        return true;
     }
 
     private void EnsureViewVisibleWithMargin(View target)

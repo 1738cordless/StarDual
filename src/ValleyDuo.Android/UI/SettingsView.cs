@@ -114,7 +114,11 @@ public sealed class SettingsView : LinearLayout
             tab.SetSingleLine(true);
             tab.SetPadding(Dp(12), 0, Dp(12), 0);
             UiKit.SetFocusKey(tab, TabKey(i));
-            tab.Click += (_, _) => Open(index);
+            tab.Click += (_, _) =>
+            {
+                Open(index);
+                FocusTab(); // or the outline stays on the section that was open
+            };
             _tabs.Add(tab);
             list.AddView(tab, new LayoutParams(_wide ? MatchParent : WrapContent, Dp(42)));
         }
