@@ -64,6 +64,21 @@ public class GameActivity : AndroidGameActivity
         ConfigureImmersiveDisplay();
         AppPaths.EnsureDirectories();
         ConfigManager.Load();
+
+        // Immediately detect built-in handheld / external controller BEFORE frame 0 so virtual controls NEVER flash!
+        if (VirtualJoypadOverlayView.HasPhysicalGamepadAttached())
+        {
+            VirtualJoypadOverlayView.PhysicalGamepadDetected = true;
+            if (!ConfigManager.Current.ControlStyleChosen)
+            {
+                ConfigManager.Current.ControlStyle = "ControllerOnly";
+                ConfigManager.Current.ShowVirtualJoypad = false;
+                ConfigManager.Current.AutoHideJoypadWithController = true;
+                ConfigManager.Current.ControlStyleChosen = true;
+                ConfigManager.Save();
+            }
+        }
+
         TitleContainer.ExternalContentRoot = AppPaths.GameContent;
         AssemblyResolverHost.Install(this);
 

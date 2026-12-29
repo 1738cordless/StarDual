@@ -682,7 +682,7 @@ public static class UiKit
     /// Full-width ScrollView with zero scrollbars, clean viewport clipping (zero edge ghosting!),
     /// and Focusable=false + DefaultFocusHighlightEnabled=false so Android never paints a grey wash.
     /// </summary>
-    public static ScrollView ScrollContainer(Context ctx, ValleyTheme theme, out LinearLayout content)
+    public static ScrollView ScrollContainer(Context ctx, ValleyTheme theme, out LinearLayout content, bool fullBleedTop = false)
     {
         var scroll = new ScrollView(ctx)
         {
@@ -709,8 +709,9 @@ public static class UiKit
         DisableSystemFocusWash(content);
         content.SetClipChildren(false);
         content.SetClipToPadding(false);
-        int hPad = Dp(ctx, 20);
-        content.SetPadding(hPad, Dp(ctx, 14), hPad, Dp(ctx, 36));
+        int hPad = fullBleedTop ? 0 : Dp(ctx, 20);
+        int tPad = fullBleedTop ? 0 : Dp(ctx, 14);
+        content.SetPadding(hPad, tPad, hPad, Dp(ctx, 36));
         scroll.AddView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         return scroll;
     }

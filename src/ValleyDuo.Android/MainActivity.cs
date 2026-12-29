@@ -56,6 +56,7 @@ public class MainActivity : AppCompatActivity
     private LauncherSecondScreen? _secondScreen;
     private Dialog? _screenOffDialog;
     private bool _bootstrapped;
+    private bool _updatePopupShownThisSession;
 
     // Precision analog joystick navigator (hysteresis + cardinal cone + snap-back guard)
     private readonly UiKit.StickNavigator _stickNav = new();
@@ -450,7 +451,14 @@ public class MainActivity : AppCompatActivity
                     if (upd.IsUpdateAvailable)
                     {
                         _pendingAppUpdate = upd;
-                        RunOnUiThread(() => { if (_currentTab == 0) RefreshCurrentTab(preserveState: true); });
+                        RunOnUiThread(() =>
+                        {
+                            if (!_updatePopupShownThisSession && !IsFinishing && !IsDestroyed)
+                            {
+                                _updatePopupShownThisSession = true;
+                                PromptAndInstallAppUpdate(upd);
+                            }
+                        });
                     }
                 });
             }
@@ -741,11 +749,22 @@ public class MainActivity : AppCompatActivity
             return;
         }
 
-        // First-time launch: let the player choose their preferred control style cleanly before entering Stardew Valley!
+        // Auto-apply Cinderbox default controller mode immediately on handhelds / controllers (never ask!)
         if (!ConfigManager.Current.ControlStyleChosen)
         {
-            PromptFirstLaunchControlStyle(useSmapi);
-            return;
+            if (ValleyDuo.GameHost.VirtualJoypadOverlayView.HasPhysicalGamepadAttached())
+            {
+                ConfigManager.Current.ControlStyle = "ControllerOnly";
+                ConfigManager.Current.ShowVirtualJoypad = false;
+                ConfigManager.Current.AutoHideJoypadWithController = true;
+                ConfigManager.Current.ControlStyleChosen = true;
+                ConfigManager.Save();
+            }
+            else
+            {
+                PromptFirstLaunchControlStyle(useSmapi);
+                return;
+            }
         }
 
         LaunchGameNow(useSmapi);
@@ -1705,23 +1724,66 @@ public class MainActivity : AppCompatActivity
     public void PromptAndInstallAppUpdate(ReleaseUpdateInfo info)
     {
         var theme = ThemeService.Active;
-        string bodyText = string.IsNullOrWhiteSpace(info.Changelog) ? "Bug fixes and improvements." : info.Changelog;
-        if (bodyText.Length > 800) bodyText = bodyText.Substring(0, 800) + "...";
+        string cleanNotes = FormatCleanReleaseNotes(info.Changelog);
 
         UiKit.ShowModal(
             this,
-            $"Valley Duo v{info.LatestVersion}",
-            $"Installed: v{info.CurrentVersion}  •  {info.AssetSizeBytes / (1024.0 * 1024.0):F1} MB",
+            "Update Available",
+            null,
             (body, _) =>
             {
-                var tv = UiKit.BodyText(this, theme, bodyText, 13f);
-                tv.SetLineSpacing(0f, 1.25f);
+                // Strictly non-focusable version badge & notes so ONLY X, Later, and Download Now can be highlighted!
+                var pillRow = new LinearLayout(this)
+                {
+                    Orientation = Orientation.Horizontal,
+                    Focusable = false,
+                    FocusableInTouchMode = false,
+                    Clickable = false
+                };
+                UiKit.DisableSystemFocusWash(pillRow);
+                pillRow.SetGravity(GravityFlags.CenterVertical);
+                var prLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                prLp.BottomMargin = UiKit.Dp(this, 14);
+                pillRow.LayoutParameters = prLp;
+
+                var verBadge = UiKit.Pill(
+                    this,
+                    $"v{info.CurrentVersion}  →  v{info.LatestVersion}",
+                    theme.Parse(theme.SurfaceElevated),
+                    theme.Parse(theme.TextPrimary));
+                verBadge.Focusable = false;
+                verBadge.FocusableInTouchMode = false;
+                verBadge.Clickable = false;
+                pillRow.AddView(verBadge);
+
+                if (info.AssetSizeBytes > 0)
+                {
+                    var sizeBadge = UiKit.Pill(
+                        this,
+                        $"{info.AssetSizeBytes / (1024.0 * 1024.0):F1} MB",
+                        Color.Transparent,
+                        theme.Parse(theme.TextMuted));
+                    sizeBadge.Focusable = false;
+                    sizeBadge.FocusableInTouchMode = false;
+                    sizeBadge.Clickable = false;
+                    var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                    sLp.LeftMargin = UiKit.Dp(this, 8);
+                    sizeBadge.LayoutParameters = sLp;
+                    pillRow.AddView(sizeBadge);
+                }
+                body.AddView(pillRow);
+
+                var tv = UiKit.BodyText(this, theme, cleanNotes, 13f);
+                tv.Focusable = false;
+                tv.FocusableInTouchMode = false;
+                tv.Clickable = false;
+                tv.SetLineSpacing(0f, 1.32f);
                 body.AddView(tv);
             },
             new[]
             {
                 new ModalAction("Later", () => { }),
-                new ModalAction("Download & Install", async () =>
+                new ModalAction("Download Now", async () =>
                 {
                     if (!AppUpdaterService.CanInstallPackages(this))
                     {
@@ -1775,7 +1837,43 @@ public class MainActivity : AppCompatActivity
                         UiKit.ShowMessageModal(this, "Update Error", ex.Message);
                     }
                 }, Primary: true)
-            });
+            },
+            maxWidthDp: 460);
+    }
+
+    private static string FormatCleanReleaseNotes(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "Includes the latest stability fixes, UI polish, and dual-screen companion improvements.";
+
+        var lines = new List<string>();
+        foreach (var line in raw.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+            if (trimmed.StartsWith("## ", StringComparison.Ordinal)) continue;
+            if (trimmed.StartsWith("**Signing Certificate", StringComparison.OrdinalIgnoreCase)) continue;
+
+            if (trimmed.StartsWith("### ", StringComparison.Ordinal))
+            {
+                if (lines.Count > 0) lines.Add("");
+                lines.Add(trimmed.Substring(4).Replace("**", "").Trim());
+                continue;
+            }
+
+            if (trimmed.StartsWith("- ", StringComparison.Ordinal) || trimmed.StartsWith("* ", StringComparison.Ordinal))
+                trimmed = "• " + trimmed.Substring(2);
+
+            trimmed = trimmed.Replace("**", "").Replace("`", "");
+            lines.Add(trimmed);
+            if (lines.Count >= 12) break;
+        }
+
+        string text = string.Join("\n", lines).Trim();
+        if (text.Length > 620) text = text.Substring(0, 620).TrimEnd() + "…";
+        return string.IsNullOrEmpty(text)
+            ? "Includes the latest stability fixes, UI polish, and dual-screen companion improvements."
+            : text;
     }
 
     public async void CheckAndUpdateSmapiInteractive()

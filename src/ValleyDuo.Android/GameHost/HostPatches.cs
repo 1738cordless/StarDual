@@ -231,6 +231,8 @@ public static class HostPatches
 
             if (MobileInputHook.InvokePreInput())
                 return false;
+            if (MobileInputHook.InvokePostScreenMenusInput())
+                return false;
         }
         catch { }
         return true;
@@ -244,7 +246,11 @@ public static class HostPatches
             if (sbField?.GetValue(null) is SpriteBatch sb)
             {
                 MobileInputHook.InvokePostScreenMenus(sb);
-                VirtualJoypad.Instance.DrawControls(sb);
+
+                // NEVER invoke VirtualJoypad.DrawControls (which SoManyButtons patches to draw on-screen A/B buttons!)
+                // when in ControllerOnly/TapToMove mode or when a physical handheld/gamepad is attached!
+                if (VirtualJoypadOverlayView.ShouldShowVirtualButtonsNow())
+                    VirtualJoypad.Instance.DrawControls(sb);
             }
         }
         catch { }

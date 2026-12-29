@@ -36,12 +36,48 @@ public sealed class VirtualJoypadOverlayView : View
     // Touch-to-mouse & Hold-to-split tracking (Cinderbox 0.8.1 same-slot guard!)
     private int _mousePointerId = -1;
     private float _mouseDownX, _mouseDownY;
+    private long _directTouchDownMs;
     private bool _holdSplitTriggered;
     private Java.Lang.Runnable? _holdSplitRunnable;
     private Java.Lang.Runnable? _releaseMouseRunnable;
     private float _pinchStartDist;
 
     public bool IsTouchMouseDown => _mousePointerId >= 0;
+
+    /// <summary>Detects built-in handheld gamepads (Retroid Pocket Duo, Odin, etc.) or Bluetooth/USB controllers immediately.</summary>
+    public static bool HasPhysicalGamepadAttached()
+    {
+        try
+        {
+            if (VirtualGamePad.HasPhysicalGamePad) return true;
+            var ids = InputDevice.GetDeviceIds();
+            if (ids == null) return false;
+            foreach (int id in ids)
+            {
+                var dev = InputDevice.GetDevice(id);
+                if (dev == null || dev.IsVirtual) continue;
+                var src = dev.Sources;
+                if (src.HasFlag(InputSourceType.Gamepad) || src.HasFlag(InputSourceType.Joystick))
+                    return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    public static bool ShouldShowVirtualButtonsNow()
+    {
+        var cfg = ConfigManager.Current;
+        var style = cfg.ControlStyle ?? "ControllerOnly";
+        if (style.Equals("ControllerOnly", StringComparison.OrdinalIgnoreCase)
+            || style.Equals("TapToMove", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (cfg.AutoHideJoypadWithController && (VirtualGamePad.HasPhysicalGamePad || PhysicalGamepadDetected))
+            return false;
+        return cfg.ShowVirtualJoypad
+            || style.Equals("VirtualJoypad", StringComparison.OrdinalIgnoreCase)
+            || style.Equals("Hybrid", StringComparison.OrdinalIgnoreCase);
+    }
 
     // Interactive Adjust Mode (drag controls to reposition)
     public bool IsAdjustMode { get; set; }
@@ -67,23 +103,7 @@ public sealed class VirtualJoypadOverlayView : View
         _labelPaint.FakeBoldText = true;
     }
 
-    private bool ShouldDrawJoypad
-    {
-        get
-        {
-            if (IsAdjustMode) return true;
-            var cfg = ConfigManager.Current;
-            if (cfg.AutoHideJoypadWithController && (VirtualGamePad.HasPhysicalGamePad || PhysicalGamepadDetected))
-                return false;
-            var style = cfg.ControlStyle ?? "ControllerOnly";
-            if (style.Equals("ControllerOnly", StringComparison.OrdinalIgnoreCase)
-                || style.Equals("TapToMove", StringComparison.OrdinalIgnoreCase))
-                return false;
-            return cfg.ShowVirtualJoypad
-                || style.Equals("VirtualJoypad", StringComparison.OrdinalIgnoreCase)
-                || style.Equals("Hybrid", StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    private bool ShouldDrawJoypad => IsAdjustMode || ShouldShowVirtualButtonsNow();
 
     protected override void OnDraw(Canvas canvas)
     {
@@ -164,13 +184,25 @@ public sealed class VirtualJoypadOverlayView : View
         if (IsAdjustMode)
             return HandleAdjustTouch(action, x, y);
 
-        // Forward direct touch events for SoManyElements / SoManyToolbars
-        if (action == (int)MotionEventActions.Down || action == (int)MotionEventActions.PointerDown)
-            DirectTouchEvents.RaiseBegan(pointerId, x, y);
+        // Forward direct touch events in exact Cinderbox signature: Began(sx, sy), Held(sx, sy, elapsedMs), Ended(sx, sy, elapsedMs)
+        // Used by SoManyElements (Rearrange HUD) and SoManyToolbars!
+        int sx = (int)MathF.Round(x);
+        int sy = (int)MathF.Round(y);
+        if (action == (int)MotionEventActions.Down)
+        {
+            _directTouchDownMs = SystemClock.UptimeMillis();
+            DirectTouchEvents.RaiseBegan(sx, sy);
+        }
         else if (action == (int)MotionEventActions.Move)
-            DirectTouchEvents.RaiseHeld(pointerId, x, y);
-        else if (action == (int)MotionEventActions.Up || action == (int)MotionEventActions.PointerUp || action == (int)MotionEventActions.Cancel)
-            DirectTouchEvents.RaiseEnded(pointerId, x, y);
+        {
+            int elapsed = (int)Math.Max(0, SystemClock.UptimeMillis() - _directTouchDownMs);
+            DirectTouchEvents.RaiseHeld(sx, sy, elapsed);
+        }
+        else if (action == (int)MotionEventActions.Up || action == (int)MotionEventActions.Cancel)
+        {
+            int elapsed = (int)Math.Max(0, SystemClock.UptimeMillis() - _directTouchDownMs);
+            DirectTouchEvents.RaiseEnded(sx, sy, elapsed);
+        }
 
         // Two-finger pinch detection for CarpenterTouch / ZoomRange
         if (ConfigManager.Current.EnablePinchZoom && e.PointerCount == 2 && _stickPointerId < 0 && _buttonPointers.Count == 0)

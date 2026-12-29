@@ -9,46 +9,46 @@ using Path = System.IO.Path;
 namespace ValleyDuo.Services;
 
 /// <summary>
-/// Curated, designer-grade theme definitions for Valley Duo (v0.13).
-/// 4 true-black #000000 OLED palettes crafted for twin 120Hz AMOLED displays,
-/// plus 4 refined console dark & daylight palettes.
+/// Minimal, calm, architectural theme definitions for Valley Duo (v0.17).
+/// 4 true-black #000000 OLED palettes with muted natural tones,
+/// plus 4 ultra-chill low-contrast matte console palettes.
 /// Editable JSON stored in /storage/emulated/0/ValleyDuo/valleyduo-internal/themes/*.json
 /// </summary>
 public sealed class ValleyTheme
 {
-    public string Id { get; set; } = "oled_obsidian";
-    public string Name { get; set; } = "OLED Obsidian";
+    public string Id { get; set; } = "oled_ink";
+    public string Name { get; set; } = "OLED Ink";
     public string Category { get; set; } = "OLED";
-    public string Description { get; set; } = "Pure #000000 AMOLED black with luminous harvest gold accents.";
+    public string Description { get; set; } = "Pure #000000 black canvas with soft warm ivory and whisper hairline edges.";
     public bool IsDark { get; set; } = true;
 
     public string Background { get; set; } = "#000000";
-    public string Surface { get; set; } = "#0D0E12";
-    public string SurfaceElevated { get; set; } = "#161820";
-    public string Border { get; set; } = "#242836";
-    public string Primary { get; set; } = "#F4B942";
-    public string PrimaryText { get; set; } = "#140D02";
-    public string Secondary { get; set; } = "#4AD295";
-    public string TextPrimary { get; set; } = "#F5F7FA";
-    public string TextSecondary { get; set; } = "#9AA2B2";
-    public string TextMuted { get; set; } = "#636B7C";
-    public string Success { get; set; } = "#4AD295";
-    public string Warning { get; set; } = "#F4B942";
-    public string Danger { get; set; } = "#F2646D";
-    public string NavBackground { get; set; } = "#07080B";
-    public string HeroGradientStart { get; set; } = "#19150E";
-    public string HeroGradientEnd { get; set; } = "#0C1514";
+    public string Surface { get; set; } = "#0B0B0D";
+    public string SurfaceElevated { get; set; } = "#131317";
+    public string Border { get; set; } = "#1F1F26";
+    public string Primary { get; set; } = "#EAE6DF";
+    public string PrimaryText { get; set; } = "#0D0D0F";
+    public string Secondary { get; set; } = "#84A98C";
+    public string TextPrimary { get; set; } = "#F2F1EE";
+    public string TextSecondary { get; set; } = "#96959B";
+    public string TextMuted { get; set; } = "#5E5E66";
+    public string Success { get; set; } = "#84A98C";
+    public string Warning { get; set; } = "#CBB084";
+    public string Danger { get; set; } = "#C97C7C";
+    public string NavBackground { get; set; } = "#060608";
+    public string HeroGradientStart { get; set; } = "#141418";
+    public string HeroGradientEnd { get; set; } = "#0C0D10";
 
     public Color Parse(string hex)
     {
         try { return Color.ParseColor(hex); }
-        catch { return Color.ParseColor("#0D0E12"); }
+        catch { return Color.ParseColor("#0B0B0D"); }
     }
 }
 
 public static class ThemeService
 {
-    private const int ThemePaletteRevision = 2;
+    private const int ThemePaletteRevision = 3;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -59,216 +59,226 @@ public static class ThemeService
     private static readonly string[] ObsoleteBuiltInIds =
     {
         "oled_pure", "oled_glacier", "oled_ember",
-        "obsidian_slate", "cedar_night", "nordic_mist", "warm_parchment"
+        "obsidian_slate", "cedar_night", "nordic_mist", "warm_parchment",
+        "oled_obsidian", "oled_sapphire", "oled_emerald", "oled_crimson",
+        "midnight_slate", "nordic_frost", "stardew_pine", "ceramic_white"
     };
 
     private static readonly Dictionary<string, string> LegacyThemeIdMap = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["oled_pure"] = "oled_obsidian",
-        ["oled_glacier"] = "oled_sapphire",
-        ["oled_ember"] = "oled_crimson",
-        ["obsidian_slate"] = "midnight_slate",
-        ["cedar_night"] = "stardew_pine",
-        ["nordic_mist"] = "ceramic_white",
-        ["warm_parchment"] = "ceramic_white"
+        ["oled_pure"] = "oled_ink",
+        ["oled_obsidian"] = "oled_ink",
+        ["oled_glacier"] = "oled_dusk",
+        ["oled_sapphire"] = "oled_dusk",
+        ["oled_emerald"] = "oled_moss",
+        ["oled_ember"] = "oled_stone",
+        ["oled_crimson"] = "oled_stone",
+        ["obsidian_slate"] = "quiet_graphite",
+        ["midnight_slate"] = "quiet_graphite",
+        ["nordic_frost"] = "rainy_morning",
+        ["cedar_night"] = "warm_espresso",
+        ["stardew_pine"] = "rainy_morning",
+        ["nordic_mist"] = "soft_paper",
+        ["warm_parchment"] = "soft_paper",
+        ["ceramic_white"] = "soft_paper"
     };
 
     public static readonly ValleyTheme[] BuiltInThemes =
     {
-        // ==================== OLED TRUE BLACK ====================
+        // ==================== OLED MINIMAL ====================
         new()
         {
-            Id = "oled_obsidian",
-            Name = "OLED Obsidian",
+            Id = "oled_ink",
+            Name = "OLED Ink",
             Category = "OLED",
-            Description = "True #000000 AMOLED black with crisp obsidian cards and warm gold.",
+            Description = "True black monochrome canvas with soft ivory highlights and quiet borders.",
             IsDark = true,
             Background = "#000000",
-            Surface = "#0D0E12",
-            SurfaceElevated = "#161820",
-            Border = "#242836",
-            Primary = "#F4B942",
-            PrimaryText = "#140D02",
-            Secondary = "#4AD295",
-            TextPrimary = "#F5F7FA",
-            TextSecondary = "#9AA2B2",
-            TextMuted = "#636B7C",
-            Success = "#4AD295",
-            Warning = "#F4B942",
-            Danger = "#F2646D",
-            NavBackground = "#07080B",
-            HeroGradientStart = "#1C170F",
-            HeroGradientEnd = "#0C1514"
+            Surface = "#0B0B0D",
+            SurfaceElevated = "#131317",
+            Border = "#1F1F26",
+            Primary = "#EAE6DF",
+            PrimaryText = "#0D0D0F",
+            Secondary = "#84A98C",
+            TextPrimary = "#F2F1EE",
+            TextSecondary = "#96959B",
+            TextMuted = "#5E5E66",
+            Success = "#84A98C",
+            Warning = "#CBB084",
+            Danger = "#C97C7C",
+            NavBackground = "#060608",
+            HeroGradientStart = "#141418",
+            HeroGradientEnd = "#0C0D10"
         },
         new()
         {
-            Id = "oled_sapphire",
-            Name = "OLED Sapphire",
+            Id = "oled_stone",
+            Name = "OLED Warm Stone",
             Category = "OLED",
-            Description = "True black canvas paired with deep indigo surfaces and electric blue.",
+            Description = "Pure black canvas softened with warm sand accents and muted olive.",
             IsDark = true,
             Background = "#000000",
-            Surface = "#0A0E16",
-            SurfaceElevated = "#121927",
-            Border = "#1E2B42",
-            Primary = "#4EA8FF",
-            PrimaryText = "#04111F",
-            Secondary = "#5CE1E6",
-            TextPrimary = "#F0F5FC",
-            TextSecondary = "#93A4BE",
-            TextMuted = "#5B6B84",
-            Success = "#4BD497",
-            Warning = "#F2BD4B",
-            Danger = "#F2666F",
-            NavBackground = "#05080D",
-            HeroGradientStart = "#0D182C",
-            HeroGradientEnd = "#0A1B22"
+            Surface = "#0D0C0B",
+            SurfaceElevated = "#161412",
+            Border = "#25221E",
+            Primary = "#CBB89D",
+            PrimaryText = "#14110D",
+            Secondary = "#8C9E82",
+            TextPrimary = "#F2EFEA",
+            TextSecondary = "#9D978F",
+            TextMuted = "#66615A",
+            Success = "#8C9E82",
+            Warning = "#CBB084",
+            Danger = "#C77D76",
+            NavBackground = "#070606",
+            HeroGradientStart = "#191613",
+            HeroGradientEnd = "#10100E"
         },
         new()
         {
-            Id = "oled_emerald",
-            Name = "OLED Emerald",
+            Id = "oled_dusk",
+            Name = "OLED Dusk",
             Category = "OLED",
-            Description = "True black AMOLED with deep pine tiles and vibrant jade accents.",
+            Description = "True black canvas with calm evening mist blue and quiet slate.",
             IsDark = true,
             Background = "#000000",
-            Surface = "#090F0C",
-            SurfaceElevated = "#111C16",
-            Border = "#1D3025",
-            Primary = "#3DD68C",
-            PrimaryText = "#04180D",
-            Secondary = "#F2C96B",
-            TextPrimary = "#EFF7F2",
-            TextSecondary = "#91AE9E",
-            TextMuted = "#587364",
-            Success = "#3DD68C",
-            Warning = "#F2C050",
-            Danger = "#F06468",
-            NavBackground = "#050907",
-            HeroGradientStart = "#0B1E14",
-            HeroGradientEnd = "#121B11"
+            Surface = "#0A0C10",
+            SurfaceElevated = "#12151C",
+            Border = "#1F2430",
+            Primary = "#9BB1C9",
+            PrimaryText = "#0B1018",
+            Secondary = "#7D9B9E",
+            TextPrimary = "#EEF1F5",
+            TextSecondary = "#9099A8",
+            TextMuted = "#596170",
+            Success = "#7FA696",
+            Warning = "#C9B08A",
+            Danger = "#C67C82",
+            NavBackground = "#05070A",
+            HeroGradientStart = "#101520",
+            HeroGradientEnd = "#0B1014"
         },
         new()
         {
-            Id = "oled_crimson",
-            Name = "OLED Crimson",
+            Id = "oled_moss",
+            Name = "OLED Moss",
             Category = "OLED",
-            Description = "True black canvas with dark velvet surfaces and rose-coral highlights.",
+            Description = "True black canvas with soft eucalyptus green and natural linen.",
             IsDark = true,
             Background = "#000000",
-            Surface = "#100B0E",
-            SurfaceElevated = "#1A1217",
-            Border = "#2E1E28",
-            Primary = "#F46B84",
-            PrimaryText = "#1D050A",
-            Secondary = "#F6B07B",
-            TextPrimary = "#FAF1F4",
-            TextSecondary = "#B59CA6",
-            TextMuted = "#755F68",
-            Success = "#4ED196",
-            Warning = "#F4B852",
-            Danger = "#F45D6A",
-            NavBackground = "#080507",
-            HeroGradientStart = "#241019",
-            HeroGradientEnd = "#1A1210"
+            Surface = "#090C0A",
+            SurfaceElevated = "#111713",
+            Border = "#1D2720",
+            Primary = "#8FB39A",
+            PrimaryText = "#0A130D",
+            Secondary = "#C5BCAA",
+            TextPrimary = "#EFF3F0",
+            TextSecondary = "#8FA094",
+            TextMuted = "#58685E",
+            Success = "#8FB39A",
+            Warning = "#C9B68D",
+            Danger = "#C47D7B",
+            NavBackground = "#050806",
+            HeroGradientStart = "#0F1712",
+            HeroGradientEnd = "#0D120F"
         },
 
-        // ==================== CONSOLE DARK & LIGHT ====================
+        // ==================== MINIMAL & CHILL ====================
         new()
         {
-            Id = "midnight_slate",
-            Name = "Midnight Slate",
-            Category = "Console",
-            Description = "Modern Tokyo-Night console slate with calm periwinkle and teal highlights.",
+            Id = "quiet_graphite",
+            Name = "Quiet Graphite",
+            Category = "Minimal",
+            Description = "Matte charcoal canvas with bone white accents and subtle cedar warmth.",
             IsDark = true,
-            Background = "#10131C",
-            Surface = "#171C29",
-            SurfaceElevated = "#202739",
-            Border = "#2D364F",
-            Primary = "#7AA2F7",
-            PrimaryText = "#091121",
-            Secondary = "#73DACA",
-            TextPrimary = "#EEF2FA",
-            TextSecondary = "#9AA5C2",
-            TextMuted = "#626E8C",
-            Success = "#73DACA",
-            Warning = "#E0AF68",
-            Danger = "#F7768E",
-            NavBackground = "#131722",
-            HeroGradientStart = "#1A2238",
-            HeroGradientEnd = "#142429"
+            Background = "#141517",
+            Surface = "#1C1D20",
+            SurfaceElevated = "#24262B",
+            Border = "#2F3238",
+            Primary = "#E4E2DD",
+            PrimaryText = "#121315",
+            Secondary = "#B89B7A",
+            TextPrimary = "#F1F0EC",
+            TextSecondary = "#9B9DA3",
+            TextMuted = "#686A70",
+            Success = "#89A990",
+            Warning = "#C9B084",
+            Danger = "#C97E7E",
+            NavBackground = "#17181B",
+            HeroGradientStart = "#1F2126",
+            HeroGradientEnd = "#191B1E"
         },
         new()
         {
-            Id = "nordic_frost",
-            Name = "Nordic Frost",
-            Category = "Console",
-            Description = "Refined arctic graphite with frosted cyan highlights and soft sage.",
+            Id = "rainy_morning",
+            Name = "Rainy Morning",
+            Category = "Minimal",
+            Description = "Desaturated foggy slate with gentle sage and warm oat tones.",
             IsDark = true,
-            Background = "#161B24",
-            Surface = "#1E2532",
-            SurfaceElevated = "#273041",
-            Border = "#37435A",
-            Primary = "#88C0D0",
-            PrimaryText = "#0C181F",
-            Secondary = "#A3BE8C",
-            TextPrimary = "#ECEFF4",
-            TextSecondary = "#A5B1C4",
-            TextMuted = "#6E7B91",
-            Success = "#A3BE8C",
-            Warning = "#EBCB8B",
-            Danger = "#BF616A",
-            NavBackground = "#1A202B",
-            HeroGradientStart = "#222E3F",
-            HeroGradientEnd = "#1E2B2A"
+            Background = "#181C1E",
+            Surface = "#202528",
+            SurfaceElevated = "#293034",
+            Border = "#353E43",
+            Primary = "#9AB5A2",
+            PrimaryText = "#101713",
+            Secondary = "#C9BEA9",
+            TextPrimary = "#EDF1F0",
+            TextSecondary = "#98A4A6",
+            TextMuted = "#667376",
+            Success = "#9AB5A2",
+            Warning = "#CBB78E",
+            Danger = "#C78383",
+            NavBackground = "#1B2023",
+            HeroGradientStart = "#222A2D",
+            HeroGradientEnd = "#1D2423"
         },
         new()
         {
-            Id = "stardew_pine",
-            Name = "Stardew Pine",
-            Category = "Console",
-            Description = "Deep woodland Everforest tones with warm golden lantern accents.",
+            Id = "warm_espresso",
+            Name = "Warm Espresso",
+            Category = "Minimal",
+            Description = "Cozy low-contrast dark walnut with soft cream and terracotta clay.",
             IsDark = true,
-            Background = "#131A16",
-            Surface = "#1B241E",
-            SurfaceElevated = "#243028",
-            Border = "#34463A",
-            Primary = "#E6B450",
-            PrimaryText = "#1B1203",
-            Secondary = "#83C092",
-            TextPrimary = "#F2EFE7",
-            TextSecondary = "#A8B5A9",
-            TextMuted = "#6F7F72",
-            Success = "#83C092",
-            Warning = "#E6B450",
-            Danger = "#E67E80",
-            NavBackground = "#161F1A",
-            HeroGradientStart = "#212D1E",
-            HeroGradientEnd = "#182924"
+            Background = "#171412",
+            Surface = "#201C19",
+            SurfaceElevated = "#292420",
+            Border = "#38312C",
+            Primary = "#DFD3C3",
+            PrimaryText = "#16120F",
+            Secondary = "#B98B73",
+            TextPrimary = "#F2ECE4",
+            TextSecondary = "#A69B91",
+            TextMuted = "#73685F",
+            Success = "#8DA688",
+            Warning = "#CCA97C",
+            Danger = "#C47A72",
+            NavBackground = "#1B1715",
+            HeroGradientStart = "#26201B",
+            HeroGradientEnd = "#1C1815"
         },
         new()
         {
-            Id = "ceramic_white",
-            Name = "Ceramic White",
-            Category = "Console",
-            Description = "Ultra-clean daylight canvas with crisp white tiles and cobalt accents.",
+            Id = "soft_paper",
+            Name = "Soft Paper",
+            Category = "Minimal",
+            Description = "Restful warm off-white paper canvas with charcoal ink and muted pine.",
             IsDark = false,
-            Background = "#F3F5F9",
-            Surface = "#FFFFFF",
-            SurfaceElevated = "#EAEFF6",
-            Border = "#D6DFEC",
-            Primary = "#3B6EF5",
-            PrimaryText = "#FFFFFF",
-            Secondary = "#1FA866",
-            TextPrimary = "#121722",
-            TextSecondary = "#525D73",
-            TextMuted = "#8592AA",
-            Success = "#1FA866",
-            Warning = "#D48817",
-            Danger = "#DC454F",
-            NavBackground = "#E9EEF6",
-            HeroGradientStart = "#D9E4F5",
-            HeroGradientEnd = "#DCEEE6"
+            Background = "#F2F0EB",
+            Surface = "#FAF9F6",
+            SurfaceElevated = "#EAE6DF",
+            Border = "#DAD4C9",
+            Primary = "#242320",
+            PrimaryText = "#FAF9F6",
+            Secondary = "#5C7A65",
+            TextPrimary = "#1E1D1B",
+            TextSecondary = "#63605A",
+            TextMuted = "#969188",
+            Success = "#53755E",
+            Warning = "#9E7A45",
+            Danger = "#A85757",
+            NavBackground = "#E9E6DF",
+            HeroGradientStart = "#E6E2D8",
+            HeroGradientEnd = "#DDE3DC"
         }
     };
 
@@ -290,7 +300,6 @@ public static class ThemeService
             bool upgradingPalette = diskRev < ThemePaletteRevision;
             if (upgradingPalette)
             {
-                // Clean up obsolete legacy built-in JSONs so users see the crisp new v0.13 palette immediately
                 foreach (var oldId in ObsoleteBuiltInIds)
                 {
                     var oldPath = Path.Combine(AppPaths.Themes, $"{oldId}.json");

@@ -8,11 +8,11 @@
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:defaultFocusHighlightEnabled">false</item>
-    <item name="colorPrimary">#F4B942</item>
-    <item name="colorPrimaryVariant">#C68A1E</item>
-    <item name="colorOnPrimary">#140D02</item>
-    <item name="colorSecondary">#4AD295</item>
-    <item name="colorOnSecondary">#04180D</item>
+    <item name="colorPrimary">#EAE6DF</item>
+    <item name="colorPrimaryVariant">#CBB89D</item>
+    <item name="colorOnPrimary">#0D0D0F</item>
+    <item name="colorSecondary">#84A98C</item>
+    <item name="colorOnSecondary">#0A130D</item>
   </style>
 
   <style name="ValleyDuoModalTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">

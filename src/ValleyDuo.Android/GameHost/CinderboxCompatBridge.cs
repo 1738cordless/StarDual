@@ -27,13 +27,17 @@ namespace Cinderbox.Game.Input
 
     public static class DirectTouchEvents
     {
-        public static event Action<int, float, float>? Began;
-        public static event Action<int, float, float>? Held;
-        public static event Action<int, float, float>? Ended;
+        // Exact Cinderbox.Game.Input.DirectTouchEvents signatures verified against SoManyElements & SoManyToolbars!
+        // Began(int screenX, int screenY)
+        // Held(int screenX, int screenY, int elapsedMs)
+        // Ended(int screenX, int screenY, int elapsedMs)
+        public static event Action<int, int>? Began;
+        public static event Action<int, int, int>? Held;
+        public static event Action<int, int, int>? Ended;
 
-        internal static void RaiseBegan(int pointerId, float x, float y) => Began?.Invoke(pointerId, x, y);
-        internal static void RaiseHeld(int pointerId, float x, float y) => Held?.Invoke(pointerId, x, y);
-        internal static void RaiseEnded(int pointerId, float x, float y) => Ended?.Invoke(pointerId, x, y);
+        internal static void RaiseBegan(int screenX, int screenY) => Began?.Invoke(screenX, screenY);
+        internal static void RaiseHeld(int screenX, int screenY, int elapsedMs) => Held?.Invoke(screenX, screenY, elapsedMs);
+        internal static void RaiseEnded(int screenX, int screenY, int elapsedMs) => Ended?.Invoke(screenX, screenY, elapsedMs);
     }
 
     public static class FontHelper
@@ -58,7 +62,8 @@ namespace Cinderbox.Game.Mobile.Hooks
     public static class MobileInputHook
     {
         private static readonly List<Func<bool>> PreInputHandlers = new();
-        private static readonly List<Action<SpriteBatch>> PostScreenMenusHandlers = new();
+        private static readonly List<Func<bool>> PostScreenMenusBoolHandlers = new();
+        private static readonly List<Action<SpriteBatch>> PostScreenMenusDrawHandlers = new();
         private static readonly object Sync = new();
 
         public static void AddSimplePreInputHandler(Func<bool> handler)
@@ -71,13 +76,24 @@ namespace Cinderbox.Game.Mobile.Hooks
             }
         }
 
+        // Exact signature used by SoManyElements & SoManyToolbars
+        public static void AddSimplePostScreenMenusHandler(Func<bool> handler)
+        {
+            if (handler == null) return;
+            lock (Sync)
+            {
+                if (!PostScreenMenusBoolHandlers.Contains(handler))
+                    PostScreenMenusBoolHandlers.Add(handler);
+            }
+        }
+
         public static void AddSimplePostScreenMenusHandler(Action<SpriteBatch> handler)
         {
             if (handler == null) return;
             lock (Sync)
             {
-                if (!PostScreenMenusHandlers.Contains(handler))
-                    PostScreenMenusHandlers.Add(handler);
+                if (!PostScreenMenusDrawHandlers.Contains(handler))
+                    PostScreenMenusDrawHandlers.Add(handler);
             }
         }
 
@@ -92,10 +108,21 @@ namespace Cinderbox.Game.Mobile.Hooks
             return false;
         }
 
+        internal static bool InvokePostScreenMenusInput()
+        {
+            Func<bool>[] snapshot;
+            lock (Sync) snapshot = PostScreenMenusBoolHandlers.ToArray();
+            foreach (var h in snapshot)
+            {
+                try { if (h()) return true; } catch { }
+            }
+            return false;
+        }
+
         internal static void InvokePostScreenMenus(SpriteBatch spriteBatch)
         {
             Action<SpriteBatch>[] snapshot;
-            lock (Sync) snapshot = PostScreenMenusHandlers.ToArray();
+            lock (Sync) snapshot = PostScreenMenusDrawHandlers.ToArray();
             foreach (var h in snapshot)
             {
                 try { h(spriteBatch); } catch { }
@@ -153,11 +180,11 @@ namespace Cinderbox.Game.Mobile
             return false;
         }
 
-        // Patched by SoManyButtons for HD virtual button skins when active
-        public void DrawControls(SpriteBatch spriteBatch)
+        // Patched by SoManyButtons for HD virtual button skins when active (matching Cinderbox signature)
+        public void DrawControls(SpriteBatch spriteBatch, float baseLayer = 0.8f)
         {
             // Default controls are rendered smoothly by Valley Duo's native Android VirtualJoypadOverlay;
-            // SoManyButtons can still prefix/override this hook seamlessly when custom HD skins are active.
+            // SoManyButtons can still prefix/override this hook seamlessly when virtual buttons are enabled.
         }
     }
 

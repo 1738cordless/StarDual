@@ -142,13 +142,13 @@ public static class SettingsView
 
         if (oledThemes.Count > 0)
         {
-            themeCard.AddView(UiKit.SectionHeader(activity, theme, "OLED True Black", topMarginDp: 12));
+            themeCard.AddView(UiKit.SectionHeader(activity, theme, "OLED Minimal", topMarginDp: 12));
             BuildThemeGrid(activity, theme, themeCard, oledThemes, cfg.ActiveThemeId);
         }
 
         if (otherThemes.Count > 0)
         {
-            themeCard.AddView(UiKit.SectionHeader(activity, theme, "Console Dark & Light", topMarginDp: 12));
+            themeCard.AddView(UiKit.SectionHeader(activity, theme, "Minimal & Chill", topMarginDp: 12));
             BuildThemeGrid(activity, theme, themeCard, otherThemes, cfg.ActiveThemeId);
         }
         root.AddView(themeCard);

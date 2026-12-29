@@ -27,7 +27,8 @@ public static class HomeView
         ReleaseUpdateInfo? pendingAppUpdate,
         FeaturedModHighlight? highlight)
     {
-        var scroll = UiKit.ScrollContainer(activity, theme, out var root);
+        // Full-bleed edge-to-edge ScrollContainer so the Hero Banner fills 100% of the entire screen!
+        var scroll = UiKit.ScrollContainer(activity, theme, out var outerRoot, fullBleedTop: true);
         var status = SetupService.Inspect();
         var mods = ModManagerService.ScanInstalledMods();
         int activeMods = mods.Count(m => m.IsEnabled);
@@ -39,52 +40,19 @@ public static class HomeView
         bool isLandscape = activity.Resources?.Configuration?.Orientation == Android.Content.Res.Orientation.Landscape;
         int animIdx = 0;
 
-        // 1. In-App Update Ribbon (only when a newer release exists on 1738cordless/StarDual)
-        if (pendingAppUpdate != null && pendingAppUpdate.IsUpdateAvailable)
-        {
-            var banner = UiKit.Card(activity, theme, 14, elevated: true);
-            var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-            row.SetClipChildren(false);
-            row.SetClipToPadding(false);
-            row.SetGravity(GravityFlags.CenterVertical);
-
-            var badge = UiKit.IconBadge(activity, UiIconKind.Refresh, theme.Parse(theme.Primary), 36, 18);
-            ((LinearLayout.LayoutParams)badge.LayoutParameters!).RightMargin = UiKit.Dp(activity, 12);
-            row.AddView(badge);
-
-            var txtCol = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-            txtCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-            txtCol.AddView(UiKit.TitleText(activity, theme, $"Valley Duo v{pendingAppUpdate.LatestVersion} Ready", 14.5f));
-            txtCol.AddView(UiKit.BodyText(activity, theme, $"Installed v{pendingAppUpdate.CurrentVersion}  •  Direct in-app install", 12f));
-
-            var updateBtn = UiKit.PrimaryButton(activity, theme, "Update Now", () => activity.PromptAndInstallAppUpdate(pendingAppUpdate), focusKey: "home:update");
-            row.AddView(txtCol);
-            row.AddView(updateBtn);
-            banner.AddView(row);
-            root.AddView(banner);
-            UiKit.AnimateRiseUp(banner, animIdx++, travelDp: 14f);
-        }
-
-        // 2. FULL-WIDTH IMMERSIVE HERO BANNER (Clean artwork + centered Marquee + bottom-left Play!)
-        int bannerHeight = UiKit.Dp(activity, isLandscape ? 320 : 340);
+        // 1. FULL-SCREEN EDGE-TO-EDGE HERO BANNER (fills 100% of the viewport width & height!)
+        int bannerHeight = activity.Resources?.DisplayMetrics?.HeightPixels ?? UiKit.Dp(activity, 540);
         var heroFrame = new FrameLayout(activity)
         {
-            ClipToOutline = true,
             Focusable = false,
             FocusableInTouchMode = false
         };
         UiKit.DisableSystemFocusWash(heroFrame);
         heroFrame.SetClipChildren(false);
-        heroFrame.Background = UiKit.RoundedBox(
-            theme.Parse(theme.Surface),
-            UiKit.Dp(activity, 20),
-            Color.Argb(theme.IsDark ? 36 : 50, 255, 255, 255),
-            Math.Max(1, UiKit.Dp(activity, 0.85f)));
-        var heroLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, bannerHeight);
-        heroLp.BottomMargin = UiKit.Dp(activity, 18);
-        heroFrame.LayoutParameters = heroLp;
+        heroFrame.SetBackgroundColor(theme.Parse(theme.Background));
+        heroFrame.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, bannerHeight);
 
-        // 2a. Background: Scraped SteamGridDB Hero OR refined deep console gradient
+        // 1a. Background: Full-screen scraped SteamGridDB Hero OR refined chill gradient
         var heroBmp = SteamGridDbService.LoadHeroBitmap();
         if (heroBmp != null)
         {
@@ -96,28 +64,27 @@ public static class HomeView
         else
         {
             var fallbackBg = new View(activity);
-            var grad = new GradientDrawable(GradientDrawable.Orientation.TlBr, new int[]
+            fallbackBg.Background = new GradientDrawable(GradientDrawable.Orientation.TlBr, new int[]
             {
                 theme.Parse(theme.HeroGradientStart),
-                theme.Parse(theme.Surface),
+                theme.Parse(theme.Background),
                 theme.Parse(theme.HeroGradientEnd)
             });
-            grad.SetCornerRadius(UiKit.Dp(activity, 20));
-            fallbackBg.Background = grad;
             heroFrame.AddView(fallbackBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         }
 
-        // 2b. Clean cinematic vignette (crystal-clear top so artwork shines, smooth fade at bottom behind Play)
+        // 1b. Clean cinematic gradient blending smoothly into the canvas below the fold
+        var bgCol = theme.Parse(theme.Background);
         var scrim = new View(activity);
         scrim.Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[]
         {
-            Color.Argb(18, 0, 0, 0),
-            Color.Argb(45, 0, 0, 0),
-            Color.Argb(205, 0, 0, 0)
+            Color.Argb(24, 0, 0, 0),
+            Color.Argb(52, 0, 0, 0),
+            Color.Argb(235, bgCol.R, bgCol.G, bgCol.B)
         });
         heroFrame.AddView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        // 2c. CENTERED MARQUEE LOGO (Restrained, crisp optical centering over the full-bleed artwork)
+        // 1c. CENTERED MARQUEE LOGO (Restrained, crisp optical centering over the full-screen artwork)
         var marqueeBmp = SteamGridDbService.LoadMarqueeBitmap();
         if (marqueeBmp != null)
         {
@@ -125,10 +92,10 @@ public static class HomeView
             marqueeImg.SetScaleType(ImageView.ScaleType.CenterInside);
             marqueeImg.SetImageBitmap(marqueeBmp);
             var mLp = new FrameLayout.LayoutParams(
-                UiKit.Dp(activity, isLandscape ? 280 : 230),
-                UiKit.Dp(activity, isLandscape ? 104 : 88),
+                UiKit.Dp(activity, isLandscape ? 310 : 250),
+                UiKit.Dp(activity, isLandscape ? 116 : 96),
                 GravityFlags.Center);
-            mLp.BottomMargin = UiKit.Dp(activity, 18);
+            mLp.BottomMargin = UiKit.Dp(activity, 20);
             heroFrame.AddView(marqueeImg, mLp);
         }
         else
@@ -138,8 +105,8 @@ public static class HomeView
             var titleTv = new TextView(activity)
             {
                 Text = "STARDEW VALLEY",
-                TextSize = isLandscape ? 26f : 22f,
-                LetterSpacing = 0.16f,
+                TextSize = isLandscape ? 28f : 23f,
+                LetterSpacing = 0.18f,
                 Gravity = GravityFlags.Center
             };
             titleTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
@@ -148,11 +115,11 @@ public static class HomeView
             fallbackMarquee.AddView(titleTv);
 
             var fmLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center);
-            fmLp.BottomMargin = UiKit.Dp(activity, 18);
+            fmLp.BottomMargin = UiKit.Dp(activity, 20);
             heroFrame.AddView(fallbackMarquee, fmLp);
         }
 
-        // 2d. BOTTOM-LEFT PLAY BUTTON ANCHORED CLEANLY OVER THE BACKGROUND
+        // 1d. BOTTOM-LEFT PLAY BUTTON ANCHORED CLEANLY OVER THE FULL-SCREEN ARTWORK
         var bottomLeftBar = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         bottomLeftBar.SetClipChildren(false);
         bottomLeftBar.SetClipToPadding(false);
@@ -187,11 +154,24 @@ public static class HomeView
         }
 
         var blLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.Start);
-        blLp.SetMargins(UiKit.Dp(activity, 20), 0, 0, UiKit.Dp(activity, 20));
+        blLp.SetMargins(UiKit.Dp(activity, 26), 0, 0, UiKit.Dp(activity, 28));
         heroFrame.AddView(bottomLeftBar, blLp);
 
-        root.AddView(heroFrame);
-        UiKit.AnimateRiseUp(heroFrame, animIdx++, travelDp: 12f);
+        outerRoot.AddView(heroFrame);
+
+        // Padded container below the full-screen Hero Banner for all neatly tiled sections
+        var root = new LinearLayout(activity)
+        {
+            Orientation = Orientation.Vertical,
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        UiKit.DisableSystemFocusWash(root);
+        root.SetClipChildren(false);
+        root.SetClipToPadding(false);
+        int hPad = UiKit.Dp(activity, 20);
+        root.SetPadding(hPad, UiKit.Dp(activity, 18), hPad, 0);
+        outerRoot.AddView(root, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
 
         // 3. TILED SECTION 1 — LIBRARY & CONSOLE SECTIONS (Clean 4-across in landscape, 2x2 in portrait!)
         root.AddView(UiKit.SectionHeader(activity, theme, "Library & Companion", topMarginDp: 2));
