@@ -142,7 +142,7 @@ public class MainActivity : AppCompatActivity
         KeepAliveService.AcquireDownloadHold(this, "Screens off — Valley Duo task running");
         _secondScreen?.SetBlackout(true);
 
-        var dlg = new Dialog(this);
+        var dlg = new Dialog(this, Android.Resource.Style.ThemeTranslucentNoTitleBarFullScreen);
         dlg.RequestWindowFeature((int)WindowFeatures.NoTitle);
         dlg.SetCancelable(true);
         dlg.SetCanceledOnTouchOutside(false);
@@ -188,6 +188,9 @@ public class MainActivity : AppCompatActivity
         dlg.DismissEvent += (_, _) => ExitScreenOffMode();
 
         dlg.SetContentView(black);
+        _screenOffDialog = dlg;
+        dlg.Show();
+
         if (dlg.Window != null)
         {
             dlg.Window.SetBackgroundDrawable(new Android.Graphics.Drawables.ColorDrawable(Color.Black));
@@ -205,9 +208,6 @@ public class MainActivity : AppCompatActivity
                 dlg.Window.InsetsController?.Hide(WindowInsets.Type.StatusBars() | WindowInsets.Type.NavigationBars());
             }
         }
-
-        _screenOffDialog = dlg;
-        dlg.Show();
 
         // Fade whisper text to 100% pure #000000 black after 2.2s so ZERO OLED pixels stay lit!
         hint.Animate()?.Alpha(0f).SetStartDelay(2200).SetDuration(600).Start();
@@ -249,7 +249,7 @@ public class MainActivity : AppCompatActivity
         base.OnBackPressed();
     }
 
-    // ==================== Refined Handheld D-Pad & Analog Joystick Navigation ====================
+    // ==================== Precision Handheld D-Pad & Analog Joystick Navigation ====================
 
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
@@ -260,6 +260,17 @@ public class MainActivity : AppCompatActivity
             {
                 NavigateBackToHome();
                 return true;
+            }
+
+            // A / Center reliably triggers the focused console button/tile even after touch input
+            if (e.KeyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.Enter)
+            {
+                var cur = CurrentFocus;
+                if (cur != null && cur is not EditText && cur.Clickable)
+                {
+                    cur.PerformClick();
+                    return true;
+                }
             }
 
             // L1 / R1 quick sub-tab switching on Mods & Saves pages
@@ -278,7 +289,7 @@ public class MainActivity : AppCompatActivity
                 }
             }
 
-            // Ensure directional D-pad moves smoothly keep focused view + its outline fully visible
+            // Precision 2D spatial D-pad movement (no diagonal misfires, no double-steps!)
             if (e.KeyCode is Keycode.DpadUp or Keycode.DpadDown or Keycode.DpadLeft or Keycode.DpadRight)
             {
                 var dir = e.KeyCode switch
@@ -292,6 +303,14 @@ public class MainActivity : AppCompatActivity
                     return true;
             }
         }
+        else if (e != null && e.Action == KeyEventActions.Up)
+        {
+            // Consume key-up for D-pad & B so Android doesn't run a second focus pass
+            if (e.KeyCode is Keycode.DpadUp or Keycode.DpadDown or Keycode.DpadLeft or Keycode.DpadRight)
+                return true;
+            if (e.KeyCode == Keycode.ButtonB && _currentTab != 0)
+                return true;
+        }
         return base.DispatchKeyEvent(e);
     }
 
@@ -299,15 +318,13 @@ public class MainActivity : AppCompatActivity
     {
         if (e != null && (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad)))
         {
-            float lx = e.GetAxisValue(Axis.X);
-            float ly = e.GetAxisValue(Axis.Y);
-            float hx = e.GetAxisValue(Axis.HatX);
-            float hy = e.GetAxisValue(Axis.HatY);
+            // ONLY read Left Analog Stick (Axis.X / Axis.Y) — NEVER Axis.HatX/HatY!
+            // Android handhelds already deliver D-pad hat presses as Keycode.Dpad* KeyEvents;
+            // reading HatX/HatY here caused every D-pad tap to double-step!
+            float ax = e.GetAxisValue(Axis.X);
+            float ay = e.GetAxisValue(Axis.Y);
 
-            float ax = Math.Abs(hx) > Math.Abs(lx) ? hx : lx;
-            float ay = Math.Abs(hy) > Math.Abs(ly) ? hy : ly;
-
-            const float deadzone = 0.48f;
+            const float deadzone = 0.50f;
             FocusSearchDirection dir = 0;
 
             if (Math.Abs(ax) >= deadzone || Math.Abs(ay) >= deadzone)
@@ -335,7 +352,7 @@ public class MainActivity : AppCompatActivity
                 return true;
             }
 
-            long interval = _stickFirstRepeatDone ? 135 : 265;
+            long interval = _stickFirstRepeatDone ? 145 : 280;
             if (now - _lastStickNavMs >= interval)
             {
                 _lastStickNavMs = now;
@@ -349,41 +366,19 @@ public class MainActivity : AppCompatActivity
 
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
+        var root = Window?.DecorView;
         var cur = CurrentFocus;
         if (cur == null)
         {
-            // Focus first sensible interactive element on screen
             var fallback = UiKit.FindViewByFocusKey(_contentHost, _currentTab == 0 ? "home:play" : null)
                 ?? FindFirstFocusable(_contentHost);
             if (fallback != null)
             {
-                fallback.RequestFocus();
-                EnsureViewVisibleWithMargin(fallback);
+                UiKit.FocusAndScrollIntoView(fallback, _activeScrollView);
                 return true;
             }
-            return false;
         }
-
-        // Let SeekBar consume Left/Right adjustments naturally!
-        if (cur is SeekBar && dir is FocusSearchDirection.Left or FocusSearchDirection.Right)
-            return false;
-
-        var next = cur.FocusSearch(dir);
-        if (next != null && next != cur && next.Focusable)
-        {
-            next.RequestFocus();
-            EnsureViewVisibleWithMargin(next);
-            return true;
-        }
-
-        // If moving up/down at the top/bottom of a ScrollView with no closer focusable, nudge scroll smoothly
-        if (_activeScrollView != null && dir is FocusSearchDirection.Up or FocusSearchDirection.Down)
-        {
-            int delta = UiKit.Dp(this, dir == FocusSearchDirection.Down ? 140 : -140);
-            _activeScrollView.SmoothScrollBy(0, delta);
-            return true;
-        }
-        return false;
+        return UiKit.MoveFocusSpatial(root, cur, dir, _activeScrollView);
     }
 
     private void EnsureViewVisibleWithMargin(View target)

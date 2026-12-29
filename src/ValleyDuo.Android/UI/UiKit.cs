@@ -595,6 +595,309 @@ public static class UiKit
         return scroll;
     }
 
+    // ==================== PRECISION 2D CONSOLE FOCUS ENGINE (D-PAD + ANALOG STICK) ====================
+
+    /// <summary>
+    /// Precision 2D spatial focus finder for handheld D-pad & analog stick navigation.
+    /// Eliminates Android's erratic built-in FocusSearch jumps across hero overlays, mixed-width rows,
+    /// and multi-column grids. Works identically in MainActivity and inside every ConsoleModalDialog!
+    /// </summary>
+    public static bool MoveFocusSpatial(View? root, View? currentFocus, FocusSearchDirection dir, ScrollView? scrollView = null)
+    {
+        if (root == null) return false;
+
+        // Let SeekBar consume Left/Right slider adjustments naturally
+        if (currentFocus is SeekBar && dir is FocusSearchDirection.Left or FocusSearchDirection.Right)
+            return false;
+
+        var candidates = new List<View>();
+        CollectFocusCandidates(root, candidates);
+        if (candidates.Count == 0) return false;
+
+        if (currentFocus == null || !candidates.Contains(currentFocus))
+        {
+            var first = candidates[0];
+            FocusAndScrollIntoView(first, scrollView);
+            return true;
+        }
+
+        int[] curLoc = new int[2];
+        currentFocus.GetLocationOnScreen(curLoc);
+        float curL = curLoc[0];
+        float curT = curLoc[1];
+        float curR = curL + currentFocus.Width;
+        float curB = curT + currentFocus.Height;
+        float curCx = (curL + curR) * 0.5f;
+        float curCy = (curT + curB) * 0.5f;
+
+        View? best = null;
+        double bestScore = double.MaxValue;
+
+        foreach (var cand in candidates)
+        {
+            if (ReferenceEquals(cand, currentFocus)) continue;
+
+            int[] loc = new int[2];
+            cand.GetLocationOnScreen(loc);
+            float cL = loc[0];
+            float cT = loc[1];
+            float cR = cL + cand.Width;
+            float cB = cT + cand.Height;
+            float cCx = (cL + cR) * 0.5f;
+            float cCy = (cT + cB) * 0.5f;
+
+            double primaryDist;
+            double secondaryDist;
+
+            switch (dir)
+            {
+                case FocusSearchDirection.Left:
+                {
+                    if (cCx >= curCx - 4f) continue;
+                    // Stay strictly within the same horizontal band so Left/Right never randomly jumps rows!
+                    float vOverlap = Math.Min(curB, cB) - Math.Max(curT, cT);
+                    float maxH = Math.Max(currentFocus.Height, cand.Height);
+                    if (vOverlap <= 0f && Math.Abs(cCy - curCy) > maxH * 0.65f) continue;
+                    primaryDist = Math.Max(0f, curL - cR) + (curCx - cCx) * 0.25;
+                    secondaryDist = Math.Abs(cCy - curCy) * 2.5;
+                    break;
+                }
+                case FocusSearchDirection.Right:
+                {
+                    if (cCx <= curCx + 4f) continue;
+                    float vOverlap = Math.Min(curB, cB) - Math.Max(curT, cT);
+                    float maxH = Math.Max(currentFocus.Height, cand.Height);
+                    if (vOverlap <= 0f && Math.Abs(cCy - curCy) > maxH * 0.65f) continue;
+                    primaryDist = Math.Max(0f, cL - curR) + (cCx - curCx) * 0.25;
+                    secondaryDist = Math.Abs(cCy - curCy) * 2.5;
+                    break;
+                }
+                case FocusSearchDirection.Up:
+                {
+                    if (cCy >= curT + 4f) continue;
+                    float gapY = Math.Max(0f, curT - cB);
+                    float hOverlap = Math.Min(curR, cR) - Math.Max(curL, cL);
+                    primaryDist = gapY * 2.6 + (curCy - cCy) * 0.35;
+                    secondaryDist = hOverlap > 0f ? Math.Abs(cCx - curCx) * 0.25 : Math.Abs(cCx - curCx) * 1.15 + 120.0;
+                    break;
+                }
+                case FocusSearchDirection.Down:
+                {
+                    if (cCy <= curB - 4f) continue;
+                    float gapY = Math.Max(0f, cT - curB);
+                    float hOverlap = Math.Min(curR, cR) - Math.Max(curL, cL);
+                    primaryDist = gapY * 2.6 + (cCy - curCy) * 0.35;
+                    secondaryDist = hOverlap > 0f ? Math.Abs(cCx - curCx) * 0.25 : Math.Abs(cCx - curCx) * 1.15 + 120.0;
+                    break;
+                }
+                default:
+                    continue;
+            }
+
+            double score = primaryDist + secondaryDist;
+            if (score < bestScore)
+            {
+                bestScore = score;
+                best = cand;
+            }
+        }
+
+        if (best != null)
+        {
+            FocusAndScrollIntoView(best, scrollView);
+            return true;
+        }
+
+        // At top or bottom edge: gently scroll if more content exists
+        if (scrollView != null && dir is FocusSearchDirection.Up or FocusSearchDirection.Down)
+        {
+            int delta = Dp(root.Context!, dir == FocusSearchDirection.Down ? 130 : -130);
+            scrollView.SmoothScrollBy(0, delta);
+            return true;
+        }
+
+        return true; // Consume boundary D-pad press cleanly instead of letting Android jump randomly!
+    }
+
+    public static void FocusAndScrollIntoView(View target, ScrollView? scrollView)
+    {
+        // Make sure focus works smoothly even if user recently tapped the touchscreen!
+        if (!target.FocusableInTouchMode && target is not EditText)
+        {
+            target.FocusableInTouchMode = true;
+            target.RequestFocus();
+            target.FocusableInTouchMode = false;
+        }
+        else
+        {
+            target.RequestFocus();
+        }
+
+        if (scrollView != null)
+        {
+            target.Post(() =>
+            {
+                try
+                {
+                    int margin = Dp(target.Context!, 32);
+                    var rect = new Rect(-margin, -margin, target.Width + margin, target.Height + margin);
+                    target.RequestRectangleOnScreen(rect, false);
+                }
+                catch { }
+            });
+        }
+    }
+
+    public static void CollectFocusCandidates(View? view, List<View> output)
+    {
+        if (view == null || view.Visibility != ViewStates.Visible || !view.Enabled) return;
+
+        bool isInteractiveLeaf = view.Focusable && (view.Clickable || view is SeekBar or EditText);
+        if (isInteractiveLeaf && view.Width > 0 && view.Height > 0)
+        {
+            output.Add(view);
+            // If this view blocks descendants (e.g. ToggleRow or Mod Tile), don't descend inside it!
+            if (view is ViewGroup vgBlock && vgBlock.DescendantFocusability == DescendantFocusability.BlockDescendants)
+                return;
+        }
+
+        if (view is ViewGroup vg)
+        {
+            for (int i = 0; i < vg.ChildCount; i++)
+                CollectFocusCandidates(vg.GetChildAt(i), output);
+        }
+    }
+
+    /// <summary>ScrollView that measures WrapContent naturally up to MaxHeightPx — NEVER collapses to 0px inside modals!</summary>
+    private sealed class MaxHeightScrollView : ScrollView
+    {
+        public int MaxHeightPx { get; set; }
+        public MaxHeightScrollView(Context ctx, int maxHeightPx) : base(ctx) => MaxHeightPx = maxHeightPx;
+
+        protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
+        {
+            if (MaxHeightPx > 0)
+            {
+                int mode = (int)MeasureSpec.GetMode(heightMeasureSpec);
+                int size = MeasureSpec.GetSize(heightMeasureSpec);
+                if (mode == (int)MeasureSpecMode.Unspecified || size > MaxHeightPx)
+                    heightMeasureSpec = MeasureSpec.MakeMeasureSpec(MaxHeightPx, MeasureSpecMode.AtMost);
+            }
+            base.OnMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    /// <summary>Custom console Dialog with built-in D-pad, Left Analog Stick, A-confirm, and B-dismiss support.</summary>
+    private sealed class ConsoleModalDialog : Dialog
+    {
+        private readonly bool _cancelable;
+        private View? _navRoot;
+        private ScrollView? _navScroll;
+        private FocusSearchDirection _heldStickDir;
+        private long _lastStickNavMs;
+        private bool _stickFirstRepeatDone;
+
+        public ConsoleModalDialog(Activity activity, bool cancelable)
+            : base(activity, Android.Resource.Style.ThemeTranslucentNoTitleBarFullScreen)
+        {
+            _cancelable = cancelable;
+        }
+
+        public void BindNavigation(View navRoot, ScrollView navScroll)
+        {
+            _navRoot = navRoot;
+            _navScroll = navScroll;
+        }
+
+        public override bool DispatchKeyEvent(KeyEvent e)
+        {
+            if (e.Action == KeyEventActions.Down)
+            {
+                if (e.KeyCode is Keycode.ButtonB or Keycode.Back)
+                {
+                    if (_cancelable) Dismiss();
+                    return true;
+                }
+
+                if (e.KeyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.Enter)
+                {
+                    var cur = CurrentFocus;
+                    if (cur != null && cur is not EditText && cur.Clickable)
+                    {
+                        cur.PerformClick();
+                        return true;
+                    }
+                }
+
+                if (e.KeyCode is Keycode.DpadUp or Keycode.DpadDown or Keycode.DpadLeft or Keycode.DpadRight)
+                {
+                    var dir = e.KeyCode switch
+                    {
+                        Keycode.DpadUp => FocusSearchDirection.Up,
+                        Keycode.DpadDown => FocusSearchDirection.Down,
+                        Keycode.DpadLeft => FocusSearchDirection.Left,
+                        _ => FocusSearchDirection.Right
+                    };
+                    if (MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll))
+                        return true;
+                }
+            }
+            else if (e.Action == KeyEventActions.Up &&
+                     e.KeyCode is Keycode.DpadUp or Keycode.DpadDown or Keycode.DpadLeft or Keycode.DpadRight or Keycode.ButtonB)
+            {
+                return true;
+            }
+            return base.DispatchKeyEvent(e);
+        }
+
+        public override bool OnGenericMotionEvent(MotionEvent e)
+        {
+            if (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad))
+            {
+                // ONLY read left analog stick (Axis.X / Axis.Y) — NEVER HatX/HatY (Android already sends D-pad KeyEvents!)
+                float ax = e.GetAxisValue(Axis.X);
+                float ay = e.GetAxisValue(Axis.Y);
+                const float deadzone = 0.50f;
+                FocusSearchDirection dir = 0;
+
+                if (Math.Abs(ax) >= deadzone || Math.Abs(ay) >= deadzone)
+                {
+                    if (Math.Abs(ax) > Math.Abs(ay))
+                        dir = ax < 0 ? FocusSearchDirection.Left : FocusSearchDirection.Right;
+                    else
+                        dir = ay < 0 ? FocusSearchDirection.Up : FocusSearchDirection.Down;
+                }
+
+                if (dir == 0)
+                {
+                    _heldStickDir = 0;
+                    _stickFirstRepeatDone = false;
+                    return base.OnGenericMotionEvent(e);
+                }
+
+                long now = Android.OS.SystemClock.UptimeMillis();
+                if (dir != _heldStickDir)
+                {
+                    _heldStickDir = dir;
+                    _lastStickNavMs = now;
+                    _stickFirstRepeatDone = false;
+                    MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll);
+                    return true;
+                }
+
+                long interval = _stickFirstRepeatDone ? 145 : 280;
+                if (now - _lastStickNavMs >= interval)
+                {
+                    _lastStickNavMs = now;
+                    _stickFirstRepeatDone = true;
+                    MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll);
+                }
+                return true;
+            }
+            return base.OnGenericMotionEvent(e);
+        }
+    }
+
     // ==================== CUSTOM THEMED CONSOLE MODALS (ZERO STOCK ANDROID POPUPS!) ====================
 
     public static Dialog ShowModal(
@@ -607,13 +910,13 @@ public static class UiKit
         int maxWidthDp = 520)
     {
         var theme = ThemeService.Active;
-        var dlg = new Dialog(activity);
+        var dlg = new ConsoleModalDialog(activity, cancelable);
         dlg.RequestWindowFeature((int)WindowFeatures.NoTitle);
         dlg.SetCancelable(cancelable);
         dlg.SetCanceledOnTouchOutside(cancelable);
 
         var backdrop = new FrameLayout(activity);
-        backdrop.SetBackgroundColor(Color.Argb(205, 0, 0, 0));
+        backdrop.SetBackgroundColor(Color.Argb(195, 0, 0, 0));
         int outerPad = Dp(activity, 20);
         backdrop.SetPadding(outerPad, outerPad, outerPad, outerPad);
         if (cancelable)
@@ -630,7 +933,7 @@ public static class UiKit
             theme.Parse(theme.Surface),
             Dp(activity, 18),
             theme.Parse(theme.Border),
-            Math.Max(2, Dp(activity, 1.2f)));
+            Math.Max(2, Dp(activity, 1.4f)));
         int p = Dp(activity, 20);
         card.SetPadding(p, p, p, p);
 
@@ -656,24 +959,29 @@ public static class UiKit
         card.AddView(header);
         card.AddView(Divider(activity, theme));
 
-        // Scrollable body (unclipped!)
-        var scroll = new ScrollView(activity);
+        // Scrollable body using MaxHeightScrollView + WrapContent (NEVER collapses to 0px!)
+        int screenW = activity.Resources?.DisplayMetrics?.WidthPixels ?? 1080;
+        int screenH = activity.Resources?.DisplayMetrics?.HeightPixels ?? 1080;
+        int maxBodyH = (int)(screenH * 0.62f);
+
+        var scroll = new MaxHeightScrollView(activity, maxBodyH) { FillViewport = false };
         scroll.SetClipChildren(false);
         scroll.SetClipToPadding(false);
-        var scrollLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
-        scroll.LayoutParameters = scrollLp;
+        scroll.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+
         var body = new LinearLayout(activity) { Orientation = Orientation.Vertical };
         body.SetClipChildren(false);
         body.SetClipToPadding(false);
         body.SetPadding(Dp(activity, 4), Dp(activity, 8), Dp(activity, 4), Dp(activity, 8));
         buildBody(body, dlg);
-        scroll.AddView(body);
+        scroll.AddView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         card.AddView(scroll);
 
         // Action footer
+        LinearLayout? footer = null;
         if (actions != null && actions.Length > 0)
         {
-            var footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+            footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
             footer.SetClipChildren(false);
             footer.SetClipToPadding(false);
             footer.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
@@ -700,13 +1008,15 @@ public static class UiKit
             card.AddView(footer);
         }
 
-        int screenW = activity.Resources?.DisplayMetrics?.WidthPixels ?? 1080;
-        int screenH = activity.Resources?.DisplayMetrics?.HeightPixels ?? 1080;
         int targetW = Math.Min(screenW - Dp(activity, 40), Dp(activity, maxWidthDp));
         var cardLp = new FrameLayout.LayoutParams(targetW, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center);
         backdrop.AddView(card, cardLp);
 
+        dlg.BindNavigation(card, scroll);
         dlg.SetContentView(backdrop);
+        dlg.Show();
+
+        // SetLayout AFTER Show() so Android 16's Dialog window never shrinks or clips the modal!
         if (dlg.Window != null)
         {
             dlg.Window.SetBackgroundDrawable(new ColorDrawable(Color.Transparent));
@@ -720,25 +1030,32 @@ public static class UiKit
             }
         }
 
-        card.Alpha = 0f;
-        card.ScaleX = 0.95f;
-        card.ScaleY = 0.95f;
-        card.TranslationY = Dp(activity, 16);
-        dlg.Show();
+        // Smooth pop-in (never starts at invisible 0.0 so even if system animations are off, modal is 100% visible!)
+        card.ScaleX = 0.96f;
+        card.ScaleY = 0.96f;
+        card.TranslationY = Dp(activity, 12);
         card.Animate()
-            ?.Alpha(1f).ScaleX(1f).ScaleY(1f).TranslationY(0f)
-            .SetDuration(190)
+            ?.ScaleX(1f).ScaleY(1f).TranslationY(0f)
+            .SetDuration(165)
             .SetInterpolator(new DecelerateInterpolator(1.8f))
             .Start();
 
-        scroll.Post(() =>
+        // Auto-focus first interactive item inside body (or footer) so D-pad/A work immediately!
+        card.Post(() =>
         {
-            int maxBodyH = (int)(screenH * 0.62f);
-            if (scroll.Height > maxBodyH)
+            var bodyCandidates = new List<View>();
+            CollectFocusCandidates(body, bodyCandidates);
+            if (bodyCandidates.Count > 0)
             {
-                var lp = scroll.LayoutParameters!;
-                lp.Height = maxBodyH;
-                scroll.LayoutParameters = lp;
+                FocusAndScrollIntoView(bodyCandidates[0], scroll);
+                return;
+            }
+            if (footer != null)
+            {
+                var footCandidates = new List<View>();
+                CollectFocusCandidates(footer, footCandidates);
+                if (footCandidates.Count > 0)
+                    FocusAndScrollIntoView(footCandidates[^1], null);
             }
         });
 
@@ -804,7 +1121,11 @@ public static class UiKit
                 for (int i = 0; i < options.Count; i++)
                 {
                     var opt = options[i];
-                    var tile = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+                    var tile = new LinearLayout(activity)
+                    {
+                        Orientation = Orientation.Horizontal,
+                        DescendantFocusability = DescendantFocusability.BlockDescendants
+                    };
                     tile.SetGravity(GravityFlags.CenterVertical);
                     int tp = Dp(activity, 13);
                     tile.SetPadding(tp, tp, tp, tp);
@@ -839,7 +1160,6 @@ public static class UiKit
                         opt.OnClick();
                     };
                     body.AddView(tile);
-                    AnimateRiseUp(tile, i, stepDelayMs: 20, travelDp: 12f);
                 }
             });
     }
