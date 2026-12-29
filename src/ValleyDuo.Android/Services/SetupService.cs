@@ -27,7 +27,7 @@ public sealed class SetupStatus
 /// </summary>
 public static class SetupService
 {
-    public const string BundledValleyDuoModVersion = "1.4.3";
+    public const string BundledValleyDuoModVersion = "1.4.4";
 
     /// <summary>The version of Assets/smapi-internal.zip.</summary>
     public const string BundledSmapiVersion = "4.5.2.5";

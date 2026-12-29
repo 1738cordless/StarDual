@@ -59,6 +59,15 @@ public sealed class Renderer
         if (config.Diagnostics) Note(took);
     }
 
+    /// <summary>Shows the current picture right away. Each picture normally appears one drawing late, so this draws twice.</summary>
+    public void Flush(ISecondScreen screen)
+    {
+        if (w == 0 || h == 0 || screen.Width != screenW || screen.Height != screenH) { Update(screen); return; }
+        Render(screen);
+        Render(screen);
+        owed = 0;
+    }
+
     void Render(ISecondScreen screen)
     {
         double start = clock.Elapsed.TotalMilliseconds;

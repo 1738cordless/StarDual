@@ -163,6 +163,7 @@ public class GameActivity : AndroidGameActivity
         // The finger's "up" goes to whatever covers the game now, so don't wait for it.
         _joypadOverlay?.ForgetPointer();
         Haptics.Stop();
+        TriggerBridge.Reset();
         base.OnPause();
     }
 
@@ -175,6 +176,7 @@ public class GameActivity : AndroidGameActivity
             UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
             _gameView?.RequestFocus();
         }
+        else TriggerBridge.Reset();
     }
 
     /// <summary>
@@ -740,6 +742,8 @@ public class GameActivity : AndroidGameActivity
 
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
+        if (e != null) TriggerBridge.OnKey(e);
+
         if (e != null && e.KeyCode == Keycode.Back && ConfigManager.Current.BackButtonClosesMenu)
         {
             // Cinderbox 0.8.1 fix: Back button / predictive back gesture sends Escape to SDV instead of closing the app!
@@ -766,6 +770,12 @@ public class GameActivity : AndroidGameActivity
         }
 
         return base.DispatchKeyEvent(e);
+    }
+
+    public override bool DispatchGenericMotionEvent(MotionEvent? e)
+    {
+        if (e != null) TriggerBridge.OnMotion(e);
+        return base.DispatchGenericMotionEvent(e);
     }
 
     public override bool OnGenericMotionEvent(MotionEvent? e)

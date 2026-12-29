@@ -92,6 +92,7 @@ public sealed class ModEntry : Mod
         if (standingAside || closing || !Main) return;
         if (Game1.quit) { closing = true; screen.Close(endApp: true); return; }
         if (!screen.Ready) { shell.TopIsWhole(); return; }
+        if (Shell.BetweenNightMenus) return;
         try
         {
             shell.OwnsMoneySound = HudPatches.HidesClock;
@@ -99,7 +100,8 @@ public sealed class ModEntry : Mod
             bumpers.Tick();
             while (screen.TryGetTouch(out var touch)) shell.Touch(touch);
             shell.Tick();
-            renderer.Update(screen);
+            if (shell.Freezing) renderer.Flush(screen);
+            else renderer.Update(screen);
         }
         catch (Exception ex)
         {

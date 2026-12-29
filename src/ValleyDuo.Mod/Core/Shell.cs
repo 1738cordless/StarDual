@@ -163,6 +163,7 @@ public sealed partial class Shell
     public void Tick()
     {
         var now = Pick();
+        var before = current;
         if (now != current)
         {
             if (current == title) TitleView.ClearPadOwnership();
@@ -173,6 +174,7 @@ public sealed partial class Shell
             Redraw();
         }
         try { current.Tick(); } catch (Exception ex) { Failed(current, ex); }
+        TickVeil(before);
         TickTouch();
         TickIdle();
         TickNear();
@@ -186,7 +188,7 @@ public sealed partial class Shell
         {
             if (current == null || Dimmed >= 1f) return 0;
             int n = current.Interval;
-            if (dragging || scrolling != null || gliding != null || MoneyMoving || clockShake) return 2;
+            if (veil is > 0f and < 1f || dragging || scrolling != null || gliding != null || MoneyMoving || clockShake) return 2;
             if (!current.Full && WeaponCooling) return n == 0 ? 4 : Math.Min(n, 4);
             if (!current.Full && Blinking) return n == 0 ? 20 : Math.Min(n, 20);
             return n;
@@ -297,6 +299,7 @@ public sealed partial class Shell
             if (toast != null) DrawToast(b);
             if (dragging) DrawDragged(b);
             else if (pressed is int p && p < hits.Count && hits[p].Glow && scrolling == null) Ui.Fill(b, hits[p].Area, Color.White * 0.28f);
+            if (veil > 0f) Ui.Fill(b, new Rectangle(-8, -8, W + 16, H + 16), Color.Black * veil);
             if (Dimmed > 0f) Ui.Fill(b, new Rectangle(-8, -8, W + 16, H + 16), Color.Black * Dimmed);
             b.End();
         }
@@ -411,6 +414,21 @@ public sealed partial class Shell
         // The game's own arrows, only on sides with more to see.
         if (s.Y > 4) Ui.Cursor(b, Ui.ArrowUp, view.Right - 40, view.Y - 6, 3);
         if (s.Y < s.Max - 4) Ui.Cursor(b, Ui.ArrowDown, view.Right - 40, view.Bottom - 32, 3);
+    }
+
+    /// <summary>Draws only what falls inside a box; touch targets are cut off there too.</summary>
+    public void Clip(SpriteBatch b, Rectangle view, Action draw)
+    {
+        b.End();
+        clip = view;
+        Begin(b);
+        try { draw(); }
+        finally
+        {
+            b.End();
+            clip = null;
+            Begin(b);
+        }
     }
 
     public bool Visible(Rectangle r) => clip is not Rectangle c || r.Intersects(c);
