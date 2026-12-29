@@ -194,15 +194,10 @@ public static class HostPatches
 
                 if (game.Window is AndroidGameWindow androidWindow)
                 {
+                    // Android reports this on its main thread. The game has its own, so it picks this up on its next tick.
+                    var onResize = game1Type.GetMethod("OnClientSizeChanged", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
                     AndroidGameWindow.WindowSizeChangedCallback = (w, h) =>
-                    {
-                        try
-                        {
-                            var onResize = game1Type.GetMethod("OnClientSizeChanged", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                            onResize?.Invoke(game, new object?[] { androidWindow, EventArgs.Empty });
-                        }
-                        catch { }
-                    };
+                        _pendingResize = () => onResize?.Invoke(game, new object?[] { androidWindow, EventArgs.Empty });
                 }
             }
 
@@ -302,9 +297,14 @@ public static class HostPatches
         finally { if (inMenu) _popUiMode!(); }
     }
 
+    private static Action? _pendingResize;
+
     /// <param name="____currentGamepadState">InputState's own field, by Harmony's naming: three underscores and its name.</param>
     private static void Postfix_UpdateStates(ref GamePadState ____currentGamepadState)
     {
+        try { System.Threading.Interlocked.Exchange(ref _pendingResize, null)?.Invoke(); }
+        catch (Exception ex) { HostLog.Once("Resize", ex); }
+
         try
         {
             if (_game1Field?.GetValue(null) is { } game && _isMainInstanceProp?.GetValue(game) is false) return;
