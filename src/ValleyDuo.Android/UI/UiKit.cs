@@ -848,16 +848,20 @@ public static class UiKit
         Activity activity,
         string title,
         string initialMessage,
-        Action? onCancel = null)
+        Action? onCancel = null,
+        Action? onScreenOff = null)
     {
         var theme = ThemeService.Active;
         ProgressBar? barRef = null;
         TextView? msgRef = null;
         TextView? subRef = null;
 
-        var actions = onCancel != null
-            ? new[] { new ModalAction("Cancel", onCancel, DismissOnClick: false) }
-            : null;
+        var actList = new List<ModalAction>();
+        if (onScreenOff != null)
+            actList.Add(new ModalAction("Screen Off", onScreenOff, DismissOnClick: false));
+        if (onCancel != null)
+            actList.Add(new ModalAction("Cancel", onCancel, Danger: true, DismissOnClick: false));
+        var actions = actList.Count > 0 ? actList.ToArray() : null;
 
         var dlg = ShowModal(
             activity,

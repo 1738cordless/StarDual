@@ -122,8 +122,9 @@ public static class SetupService
         using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
         foreach (var entry in zip.Entries)
         {
-            if (string.IsNullOrEmpty(entry.Name)) continue;
-            var target = Path.Combine(AppPaths.Mods, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+            var normalized = entry.FullName.Replace('\\', '/').TrimStart('/');
+            if (string.IsNullOrEmpty(normalized) || normalized.EndsWith('/')) continue;
+            var target = Path.Combine(AppPaths.Mods, normalized.Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             using var src = entry.Open();
             using var dst = File.Create(target);

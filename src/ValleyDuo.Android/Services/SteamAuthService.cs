@@ -39,7 +39,7 @@ public static class SteamAuthService
             using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
             var matrix = data.ModuleMatrix;
             int modules = matrix.Count;
-            int quiet = 2;
+            int quiet = 1;
             int total = modules + quiet * 2;
             int scale = Math.Max(4, pixelSize / total);
             int size = total * scale;

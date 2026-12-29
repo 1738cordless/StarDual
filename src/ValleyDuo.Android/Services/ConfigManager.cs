@@ -27,6 +27,7 @@ public sealed class LauncherConfig
     public bool IncludePrereleaseUpdates { get; set; } = false;
     public string? SkippedUpdateVersion { get; set; } = null;
     public bool EnableLauncherSecondScreen { get; set; } = true;
+    public bool KeepAppRunning { get; set; } = false;
 
     // SteamGridDB Screen Scraper
     public string SteamGridDbApiKey { get; set; } = "";

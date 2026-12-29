@@ -107,6 +107,30 @@ public static class SettingsView
         root.AddView(artCard);
         UiKit.AnimateRiseUp(artCard, animIdx++);
 
+        // 2b. Power, Keep Running & Dual-OLED Screen-Off Mode
+        root.AddView(UiKit.SectionHeader(activity, theme, "Power & Screen-Off Mode"));
+        var powerCard = UiKit.Card(activity, theme, 16);
+        powerCard.AddView(UiKit.ToggleRow(
+            activity,
+            theme,
+            "Keep App Running (Prevent Sleep)",
+            "Holds a background WakeLock & Wi-Fi lock so Android never kills or pauses Valley Duo or long downloads.",
+            cfg.KeepAppRunning,
+            v =>
+            {
+                cfg.KeepAppRunning = v;
+                ConfigManager.Save();
+                activity.ApplyKeepRunningState();
+            },
+            focusKey: "set:tog_keepalive"));
+        powerCard.AddView(UiKit.Divider(activity, theme));
+        var pwrBtnRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)pwrBtnRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 6);
+        pwrBtnRow.AddView(UiKit.SecondaryButton(activity, theme, "Turn Off Both Screens (Keep Running)", () => activity.EnterScreenOffMode(), icon: UiIconKind.DualScreen, focusKey: "set:screen_off"));
+        powerCard.AddView(pwrBtnRow);
+        root.AddView(powerCard);
+        UiKit.AnimateRiseUp(powerCard, animIdx++);
+
         // 3. Appearance & Overhauled OLED + Clean Themes Grid (ZERO teleporting when selecting!)
         root.AddView(UiKit.SectionHeader(activity, theme, "Appearance & Themes"));
         var themeCard = UiKit.Card(activity, theme, 16);
@@ -165,6 +189,20 @@ public static class SettingsView
 
         if (SteamAuthService.IsSignedIn)
         {
+            var redlBtn = UiKit.SecondaryButton(activity, theme, "Force Re-Download", () =>
+            {
+                UiKit.ShowConfirmModal(
+                    activity,
+                    "Re-Download PC Files?",
+                    "Download all Stardew Valley PC files fresh from Steam (useful for clean testing or repairing corrupted files)?",
+                    "Re-Download",
+                    () => activity.OpenSteamGameDownloadFlow(forceRedownload: true));
+            }, icon: UiIconKind.Refresh, focusKey: "set:steam_redl");
+            var rdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+            rdLp.LeftMargin = UiKit.Dp(activity, 8);
+            redlBtn.LayoutParameters = rdLp;
+            stRow2.AddView(redlBtn);
+
             var signOutBtn = UiKit.SecondaryButton(activity, theme, "Sign Out", () =>
             {
                 SteamAuthService.SignOut();

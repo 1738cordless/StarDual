@@ -54,6 +54,7 @@ public class MainActivity : AppCompatActivity
     private ReleaseUpdateInfo? _pendingAppUpdate;
     private FeaturedModHighlight? _featuredHighlight;
     private LauncherSecondScreen? _secondScreen;
+    private Dialog? _screenOffDialog;
     private bool _bootstrapped;
 
     // Refined analog joystick & hat D-pad navigation state (deadzone + repeat rate)
@@ -94,6 +95,7 @@ public class MainActivity : AppCompatActivity
     {
         base.OnResume();
         ApplyImmersiveFullscreen();
+        ApplyKeepRunningState();
         if (HasStoragePermission() && !_bootstrapped)
             BootstrapOnStartupAsync();
         RefreshLauncherSecondScreen();
@@ -102,13 +104,127 @@ public class MainActivity : AppCompatActivity
     protected override void OnPause()
     {
         base.OnPause();
-        _secondScreen?.Dismiss();
+        if (_screenOffDialog == null)
+            _secondScreen?.Dismiss();
     }
 
     protected override void OnDestroy()
     {
+        ExitScreenOffMode();
         _secondScreen?.Dismiss();
         base.OnDestroy();
+    }
+
+    public void ApplyKeepRunningState()
+    {
+        try
+        {
+            if (ConfigManager.Current.KeepAppRunning && _screenOffDialog == null)
+                Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
+            else if (_screenOffDialog == null)
+                Window?.ClearFlags(WindowManagerFlags.KeepScreenOn);
+
+            KeepAliveService.SyncWithConfig(this);
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Dual-OLED Screen-Off Mode: turns BOTH Display 1 & Display 2 100% pure #000000 black at minimum
+    /// brightness while keeping CPU, Wi-Fi, downloads, and tasks running at full speed!
+    /// Double-tap or press B / Back to wake both screens cleanly.
+    /// </summary>
+    public void EnterScreenOffMode()
+    {
+        if (_screenOffDialog != null && _screenOffDialog.IsShowing) return;
+
+        // Hold foreground WakeLock + WifiLock so Android 16 never sleeps downloads while screens are blacked out
+        KeepAliveService.AcquireDownloadHold(this, "Screens off — Valley Duo task running");
+        _secondScreen?.SetBlackout(true);
+
+        var dlg = new Dialog(this);
+        dlg.RequestWindowFeature((int)WindowFeatures.NoTitle);
+        dlg.SetCancelable(true);
+        dlg.SetCanceledOnTouchOutside(false);
+
+        var black = new FrameLayout(this) { Clickable = true, Focusable = true };
+        black.SetBackgroundColor(Color.Black);
+
+        var hint = new TextView(this)
+        {
+            Text = "Both screens off — task keeps running\nDouble-tap or press B to wake",
+            TextSize = 13f,
+            Gravity = GravityFlags.Center
+        };
+        hint.SetTextColor(Color.Argb(150, 220, 215, 205));
+        black.AddView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center));
+
+        long lastTapMs = 0;
+        black.Click += (_, _) =>
+        {
+            long now = SystemClock.UptimeMillis();
+            if (now - lastTapMs <= 420)
+            {
+                ExitScreenOffMode();
+            }
+            else
+            {
+                lastTapMs = now;
+                hint.Alpha = 0.7f;
+                hint.Animate()?.Alpha(0f).SetStartDelay(1400).SetDuration(500).Start();
+            }
+        };
+
+        dlg.KeyPress += (_, e) =>
+        {
+            if (e.Event?.Action == KeyEventActions.Down &&
+                e.KeyCode is Keycode.Back or Keycode.ButtonB or Keycode.ButtonStart or Keycode.ButtonA)
+            {
+                e.Handled = true;
+                ExitScreenOffMode();
+            }
+        };
+
+        dlg.DismissEvent += (_, _) => ExitScreenOffMode();
+
+        dlg.SetContentView(black);
+        if (dlg.Window != null)
+        {
+            dlg.Window.SetBackgroundDrawable(new Android.Graphics.Drawables.ColorDrawable(Color.Black));
+            dlg.Window.SetLayout(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+            dlg.Window.AddFlags(WindowManagerFlags.KeepScreenOn);
+            var lp = dlg.Window.Attributes;
+            if (lp != null)
+            {
+                lp.ScreenBrightness = 0.004f;
+                dlg.Window.Attributes = lp;
+            }
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
+            {
+                dlg.Window.SetDecorFitsSystemWindows(false);
+                dlg.Window.InsetsController?.Hide(WindowInsets.Type.StatusBars() | WindowInsets.Type.NavigationBars());
+            }
+        }
+
+        _screenOffDialog = dlg;
+        dlg.Show();
+
+        // Fade whisper text to 100% pure #000000 black after 2.2s so ZERO OLED pixels stay lit!
+        hint.Animate()?.Alpha(0f).SetStartDelay(2200).SetDuration(600).Start();
+    }
+
+    public void ExitScreenOffMode()
+    {
+        var dlg = _screenOffDialog;
+        _screenOffDialog = null;
+        if (dlg != null)
+        {
+            try { if (dlg.IsShowing) dlg.Dismiss(); } catch { }
+            KeepAliveService.ReleaseDownloadHold(this);
+        }
+        _secondScreen?.SetBlackout(false);
+        ApplyKeepRunningState();
+        ApplyImmersiveFullscreen();
     }
 
     public override void OnWindowFocusChanged(bool hasFocus)
@@ -363,7 +479,8 @@ public class MainActivity : AppCompatActivity
 
             if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack)
             {
-                var prog = new Progress<string>(msg => ShowToast(msg));
+                // Run silently on startup (no spammy bottom Android Toast popups!)
+                var prog = new Progress<string>(msg => Android.Util.Log.Info("ValleyDuo.Setup", msg));
                 await SetupService.EnsureCoreRuntimeExtractedAsync(this, prog);
                 RefreshCurrentTab(preserveState: true);
             }
@@ -389,7 +506,7 @@ public class MainActivity : AppCompatActivity
         }
         catch (Exception ex)
         {
-            ShowToast($"Setup error: {ex.Message}");
+            Android.Util.Log.Warn("ValleyDuo.Setup", $"Bootstrap warning: {ex}");
         }
     }
 
@@ -901,7 +1018,7 @@ public class MainActivity : AppCompatActivity
         options.Add(new ActionMenuOption(
             "Download PC Stardew Valley via Steam",
             "Sign in with QR code or password and pull verified 1.6.15 PC files",
-            OpenSteamGameDownloadFlow,
+            () => OpenSteamGameDownloadFlow(),
             Highlight: !status.HasCinderboxData,
             Icon: UiIconKind.Saves));
         options.Add(new ActionMenuOption(
@@ -1125,13 +1242,13 @@ public class MainActivity : AppCompatActivity
                 qrPanel = new LinearLayout(this) { Orientation = Orientation.Vertical };
                 qrPanel.SetGravity(GravityFlags.CenterHorizontal);
 
-                var qrFrame = new FrameLayout(this);
-                qrFrame.Background = UiKit.RoundedBox(Color.White, UiKit.Dp(this, 14));
-                int qPad = UiKit.Dp(this, 10);
+                var qrFrame = new FrameLayout(this) { ClipToOutline = true };
+                qrFrame.Background = UiKit.RoundedBox(Color.White, UiKit.Dp(this, 10));
+                int qPad = UiKit.Dp(this, 3);
                 qrFrame.SetPadding(qPad, qPad, qPad, qPad);
                 qrImage = new ImageView(this);
                 qrImage.SetScaleType(ImageView.ScaleType.FitCenter);
-                int qrSize = UiKit.Dp(this, 184);
+                int qrSize = UiKit.Dp(this, 196);
                 qrFrame.AddView(qrImage, new FrameLayout.LayoutParams(qrSize, qrSize, GravityFlags.Center));
                 var qfLp = new LinearLayout.LayoutParams(qrSize + qPad * 2, qrSize + qPad * 2);
                 qfLp.BottomMargin = UiKit.Dp(this, 12);
@@ -1250,11 +1367,11 @@ public class MainActivity : AppCompatActivity
         };
     }
 
-    public async void OpenSteamGameDownloadFlow()
+    public async void OpenSteamGameDownloadFlow(bool forceRedownload = false)
     {
         if (!SteamAuthService.IsSignedIn)
         {
-            OpenSteamSignInDialog(onSignedIn: () => OpenSteamGameDownloadFlow());
+            OpenSteamSignInDialog(onSignedIn: () => OpenSteamGameDownloadFlow(forceRedownload));
             return;
         }
 
@@ -1267,14 +1384,14 @@ public class MainActivity : AppCompatActivity
 
             if (branches.Count <= 1)
             {
-                StartSteamDepotDownload(branches.Count == 1 ? branches[0].Name : "public");
+                StartSteamDepotDownload(branches.Count == 1 ? branches[0].Name : "public", forceRedownload);
                 return;
             }
 
             var opts = branches.ConvertAll(b => new ActionMenuOption(
                 b.Name == "public" ? "public (Recommended)" : b.Name,
                 b.Name == "public" ? $"Latest Desktop 1.6.15  •  Build {b.BuildId}" : $"Build {b.BuildId}",
-                () => StartSteamDepotDownload(b.Name),
+                () => StartSteamDepotDownload(b.Name, forceRedownload),
                 Highlight: b.Name == "public"));
 
             UiKit.ShowActionMenu(this, "Select Stardew Valley Branch", "Choose the PC depot branch to download", opts);
@@ -1282,16 +1399,25 @@ public class MainActivity : AppCompatActivity
         catch (Exception ex)
         {
             checkDlg.Dismiss();
-            StartSteamDepotDownload("public");
+            StartSteamDepotDownload("public", forceRedownload);
             ShowToast($"Branch check fallback to public: {ex.Message}");
         }
     }
 
-    private async void StartSteamDepotDownload(string branch)
+    private async void StartSteamDepotDownload(string branch, bool forceRedownload = false)
     {
         var cts = new CancellationTokenSource();
-        var (dlg, bar, msgTv, subTv) = UiKit.ShowProgressModal(this, $"Downloading Stardew Valley ({branch})", "Connecting to Steam CDN...", () => cts.Cancel());
+        KeepAliveService.AcquireDownloadHold(this, $"Downloading Stardew Valley ({branch})...");
+        Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
 
+        var (dlg, bar, msgTv, subTv) = UiKit.ShowProgressModal(
+            this,
+            forceRedownload ? $"Re-Downloading Stardew Valley ({branch})" : $"Downloading Stardew Valley ({branch})",
+            "Connecting to Steam CDN...",
+            onCancel: () => cts.Cancel(),
+            onScreenOff: EnterScreenOffMode);
+
+        long lastNotifMs = 0;
         try
         {
             var svc = new SteamDownloadService();
@@ -1304,25 +1430,44 @@ public class MainActivity : AppCompatActivity
                 {
                     double mbDone = st.DownloadedBytes / (1024.0 * 1024.0);
                     double mbTot = st.TotalBytes / (1024.0 * 1024.0);
-                    double mbps = st.SpeedBytesPerSec / (1024.0 * 1024.0);
-                    subTv.Text = $"{st.Percent}%  •  {mbDone:F1} / {mbTot:F1} MB  •  {mbps:F1} MB/s";
+                    string speedStr = st.SpeedBytesPerSec >= 1024 * 1024
+                        ? $"{st.SpeedBytesPerSec / (1024.0 * 1024.0):F1} MB/s"
+                        : st.SpeedBytesPerSec >= 1024
+                            ? $"{st.SpeedBytesPerSec / 1024.0:F0} KB/s"
+                            : "—";
+                    subTv.Text = $"{st.Percent}%  •  {mbDone:F1} / {mbTot:F1} MB  •  {speedStr}  •  {st.CompletedFiles}/{st.TotalFiles} files";
+
+                    long now = SystemClock.UptimeMillis();
+                    if (now - lastNotifMs >= 1500)
+                    {
+                        lastNotifMs = now;
+                        KeepAliveService.StartOrUpdate(this, $"Stardew Valley {st.Percent}% ({speedStr})");
+                    }
                 }
             }));
 
-            await svc.DownloadStardewValleyAsync(branch, prog, cts.Token);
+            await svc.DownloadStardewValleyAsync(branch, prog, cts.Token, forceRedownload);
             dlg.Dismiss();
+            ExitScreenOffMode();
             ShowToast("Stardew Valley PC files downloaded & verified!");
             RefreshCurrentTab(preserveState: true);
         }
         catch (System.OperationCanceledException)
         {
             dlg.Dismiss();
+            ExitScreenOffMode();
             ShowToast("Steam download cancelled (partial progress saved for resume).");
         }
         catch (Exception ex)
         {
             dlg.Dismiss();
+            ExitScreenOffMode();
             UiKit.ShowMessageModal(this, "Steam Download Error", ex.Message);
+        }
+        finally
+        {
+            KeepAliveService.ReleaseDownloadHold(this);
+            ApplyKeepRunningState();
         }
     }
 

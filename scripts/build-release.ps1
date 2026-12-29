@@ -45,8 +45,16 @@ if (Test-Path "$repo\.refs\mod\Stardew Valley.dll") {
     $bundleZip = "$repo\src\ValleyDuo.Android\Assets\bundled-mods\ValleyDuo.zip"
     New-Item -ItemType Directory -Force -Path (Split-Path $bundleZip) | Out-Null
     Remove-Item $bundleZip -Force -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [System.IO.Compression.ZipFile]::CreateFromDirectory("$repo\src\ValleyDuo.Mod\bin\Release\stage", $bundleZip)
+    $zArchive = [System.IO.Compression.ZipFile]::Open($bundleZip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in Get-ChildItem $stage -File) {
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zArchive, $f.FullName, "ValleyDuo/$($f.Name)", [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally {
+        $zArchive.Dispose()
+    }
 }
 
 Write-Host "=== 3. Building Signed Valley Duo Release APK ($cleanVer / code $versionCode) ==="

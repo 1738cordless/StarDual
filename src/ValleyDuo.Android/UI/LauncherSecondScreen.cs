@@ -26,14 +26,75 @@ public sealed class LauncherSecondScreen
     private ImageView? _marqueeImg;
     private LinearLayout? _fallbackBrand;
     private View? _rootBg;
+    private View? _contentLayer;
+    private bool _blackout;
+    private string _lastSection = "Home";
 
     public LauncherSecondScreen(Activity activity)
     {
         _activity = activity;
     }
 
+    /// <summary>Turns Display 2 100% pure #000000 black (OLED pixels off) while downloads/builds continue.</summary>
+    public void SetBlackout(bool enabled)
+    {
+        _blackout = enabled;
+        _activity.RunOnUiThread(() =>
+        {
+            if (enabled)
+            {
+                // Ensure presentation exists on Display 2 so Display 2 actually turns pure black!
+                if (_presentation == null || !_presentation.IsShowing)
+                {
+                    var display = FindSecondaryDisplay();
+                    if (display != null)
+                    {
+                        try
+                        {
+                            var pres = new Presentation(_activity, display);
+                            pres.Window?.AddFlags(WindowManagerFlags.NotFocusable);
+                            pres.Window?.AddFlags(WindowManagerFlags.Fullscreen);
+                            pres.SetContentView(BuildCompanionView(pres.Context!));
+                            pres.Window?.SetLayout(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
+                            pres.Show();
+                            _presentation = pres;
+                        }
+                        catch { }
+                    }
+                }
+                if (_rootBg != null) _rootBg.SetBackgroundColor(Color.Black);
+                if (_contentLayer != null) _contentLayer.Visibility = ViewStates.Gone;
+                if (_presentation?.Window != null)
+                {
+                    var lp = _presentation.Window.Attributes;
+                    if (lp != null)
+                    {
+                        lp.ScreenBrightness = 0.004f;
+                        _presentation.Window.Attributes = lp;
+                    }
+                }
+            }
+            else
+            {
+                if (_presentation?.Window != null)
+                {
+                    var lp = _presentation.Window.Attributes;
+                    if (lp != null)
+                    {
+                        lp.ScreenBrightness = -1f; // restore system brightness
+                        _presentation.Window.Attributes = lp;
+                    }
+                }
+                if (_contentLayer != null) _contentLayer.Visibility = ViewStates.Visible;
+                ShowOrRefresh(_lastSection);
+            }
+        });
+    }
+
     public void ShowOrRefresh(string currentSectionLabel)
     {
+        _lastSection = currentSectionLabel;
+        if (_blackout) return;
         if (!ConfigManager.Current.EnableLauncherSecondScreen)
         {
             Dismiss();
@@ -81,6 +142,7 @@ public sealed class LauncherSecondScreen
             _marqueeImg = null;
             _fallbackBrand = null;
             _rootBg = null;
+            _contentLayer = null;
         });
     }
 
@@ -108,10 +170,14 @@ public sealed class LauncherSecondScreen
         frame.SetBackgroundColor(theme.IsDark ? Color.Black : theme.Parse(theme.Background));
         _rootBg = frame;
 
+        var inner = new FrameLayout(ctx);
+        _contentLayer = inner;
+        frame.AddView(inner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
         // Ultra-subtle ambient backdrop (kept quiet at 20% opacity so OLED stays restful)
         _backdropImg = new ImageView(ctx) { Alpha = 0.20f };
         _backdropImg.SetScaleType(ImageView.ScaleType.CenterCrop);
-        frame.AddView(_backdropImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        inner.AddView(_backdropImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         // Soft vignette overlay
         var scrim = new View(ctx);
@@ -121,7 +187,7 @@ public sealed class LauncherSecondScreen
             Color.Argb(120, 0, 0, 0),
             Color.Argb(225, 0, 0, 0)
         });
-        frame.AddView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        inner.AddView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         // Centered quiet marquee OR subtle pixel-art emblem
         var centerBox = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
@@ -165,7 +231,7 @@ public sealed class LauncherSecondScreen
         _sectionText.SetPadding(0, UiKit.Dp(ctx, 10), 0, 0);
         centerBox.AddView(_sectionText);
 
-        frame.AddView(centerBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        inner.AddView(centerBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         // Minimal calm bottom telemetry strip
         _telemetryText = new TextView(ctx)
@@ -176,7 +242,7 @@ public sealed class LauncherSecondScreen
         _telemetryText.SetTextColor(Color.ParseColor("#88D4C9B8"));
         _telemetryText.SetPadding(UiKit.Dp(ctx, 16), UiKit.Dp(ctx, 12), UiKit.Dp(ctx, 16), UiKit.Dp(ctx, 14));
         var tLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom);
-        frame.AddView(_telemetryText, tLp);
+        inner.AddView(_telemetryText, tLp);
 
         return frame;
     }

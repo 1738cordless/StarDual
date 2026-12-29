@@ -1,0 +1,186 @@
+using System;
+using Android.App;
+using Android.Content;
+using Android.Content.PM;
+using Android.Net.Wifi;
+using Android.OS;
+
+namespace ValleyDuo.Services;
+
+/// <summary>
+/// Foreground dataSync service + Partial WakeLock + High-Perf Wi-Fi Lock.
+/// Keeps Valley Duo alive when "Keep App Running" is toggled on, during Steam/update downloads,
+/// and while Dual-OLED Screen-Off mode is active so Android 16 never kills or sleeps the process!
+/// </summary>
+[Service(
+    Name = "com.cordless.valleyduo.KeepAliveService",
+    Exported = false,
+    ForegroundServiceType = ForegroundService.TypeDataSync)]
+public sealed class KeepAliveService : Service
+{
+    private const string ChannelId = "valleyduo_keepalive";
+    private const int NotificationId = 41315;
+    public const string ExtraStatus = "status_text";
+
+    private PowerManager.WakeLock? _wakeLock;
+    private WifiManager.WifiLock? _wifiLock;
+
+    public static bool IsRunning { get; private set; }
+    private static int _activeDownloadRefs;
+
+    public static void StartOrUpdate(Context context, string statusText = "Valley Duo is running in the background")
+    {
+        try
+        {
+            var intent = new Intent(context, typeof(KeepAliveService));
+            intent.PutExtra(ExtraStatus, statusText);
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+                context.StartForegroundService(intent);
+            else
+                context.StartService(intent);
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Warn("ValleyDuo.KeepAlive", $"StartOrUpdate skipped: {ex.Message}");
+        }
+    }
+
+    public static void AcquireDownloadHold(Context context, string statusText)
+    {
+        System.Threading.Interlocked.Increment(ref _activeDownloadRefs);
+        StartOrUpdate(context, statusText);
+    }
+
+    public static void ReleaseDownloadHold(Context context)
+    {
+        int rem = System.Threading.Interlocked.Decrement(ref _activeDownloadRefs);
+        if (rem < 0) System.Threading.Interlocked.Exchange(ref _activeDownloadRefs, 0);
+        SyncWithConfig(context);
+    }
+
+    public static void SyncWithConfig(Context context)
+    {
+        if (_activeDownloadRefs > 0 || ConfigManager.Current.KeepAppRunning)
+        {
+            StartOrUpdate(context, _activeDownloadRefs > 0
+                ? "Download active — keeping Valley Duo awake"
+                : "Keep App Running active");
+        }
+        else
+        {
+            Stop(context);
+        }
+    }
+
+    public static void Stop(Context context)
+    {
+        try { context.StopService(new Intent(context, typeof(KeepAliveService))); }
+        catch { }
+    }
+
+    public override IBinder? OnBind(Intent? intent) => null;
+
+    public override void OnCreate()
+    {
+        base.OnCreate();
+        EnsureChannel();
+        AcquireLocks();
+        IsRunning = true;
+    }
+
+    public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
+    {
+        var status = intent?.GetStringExtra(ExtraStatus) ?? "Valley Duo is active";
+        var notif = BuildNotification(status);
+        try
+        {
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.Q)
+                StartForeground(NotificationId, notif, ForegroundService.TypeDataSync);
+            else
+                StartForeground(NotificationId, notif);
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Warn("ValleyDuo.KeepAlive", $"StartForeground warning: {ex.Message}");
+        }
+        return StartCommandResult.Sticky;
+    }
+
+    public override void OnDestroy()
+    {
+        IsRunning = false;
+        ReleaseLocks();
+        base.OnDestroy();
+    }
+
+    private void AcquireLocks()
+    {
+        try
+        {
+            var pm = GetSystemService(PowerService) as PowerManager;
+            _wakeLock = pm?.NewWakeLock(WakeLockFlags.Partial, "ValleyDuo:KeepAlive");
+            if (_wakeLock != null)
+            {
+                _wakeLock.SetReferenceCounted(false);
+                _wakeLock.Acquire();
+            }
+        }
+        catch { }
+
+        try
+        {
+            var wm = ApplicationContext?.GetSystemService(WifiService) as WifiManager;
+            var mode = Build.VERSION.SdkInt >= BuildVersionCodes.Q ? Android.Net.WifiMode.FullLowLatency : Android.Net.WifiMode.FullHighPerf;
+            _wifiLock = wm?.CreateWifiLock(mode, "ValleyDuo:Wifi");
+            if (_wifiLock != null)
+            {
+                _wifiLock.SetReferenceCounted(false);
+                _wifiLock.Acquire();
+            }
+        }
+        catch { }
+    }
+
+    private void ReleaseLocks()
+    {
+        try { if (_wakeLock?.IsHeld == true) _wakeLock.Release(); } catch { }
+        try { if (_wifiLock?.IsHeld == true) _wifiLock.Release(); } catch { }
+        _wakeLock = null;
+        _wifiLock = null;
+    }
+
+    private void EnsureChannel()
+    {
+        if (Build.VERSION.SdkInt < BuildVersionCodes.O) return;
+        var nm = GetSystemService(NotificationService) as NotificationManager;
+        if (nm == null) return;
+        var ch = new NotificationChannel(ChannelId, "Valley Duo Background Tasks", NotificationImportance.Low)
+        {
+            Description = "Keeps downloads and Valley Duo active while screens are off or dimmed."
+        };
+        ch.SetShowBadge(false);
+        nm.CreateNotificationChannel(ch);
+    }
+
+    private Notification BuildNotification(string text)
+    {
+        var launchIntent = new Intent(this, typeof(MainActivity));
+        launchIntent.AddFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
+        var pending = PendingIntent.GetActivity(
+            this, 0, launchIntent,
+            PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);
+
+        var builder = Build.VERSION.SdkInt >= BuildVersionCodes.O
+            ? new Notification.Builder(this, ChannelId)
+            : new Notification.Builder(this);
+
+        builder.SetContentTitle("Valley Duo")
+            .SetContentText(text)
+            .SetSmallIcon(Resource.Mipmap.ic_launcher)
+            .SetOngoing(true)
+            .SetOnlyAlertOnce(true)
+            .SetContentIntent(pending);
+
+        return builder.Build();
+    }
+}
