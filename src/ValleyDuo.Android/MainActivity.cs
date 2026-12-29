@@ -31,7 +31,8 @@ namespace ValleyDuo;
     Label = "Valley Duo",
     MainLauncher = true,
     Exported = true,
-    LaunchMode = LaunchMode.SingleTask,
+    // Not SingleTask: that makes Android close the running game whenever the app icon is tapped.
+    LaunchMode = LaunchMode.SingleTop,
     Theme = "@style/ValleyDuoTheme",
     ConfigurationChanges = ConfigChanges.Orientation
         | ConfigChanges.ScreenSize
@@ -41,7 +42,12 @@ namespace ValleyDuo;
         | ConfigChanges.KeyboardHidden
         | ConfigChanges.Navigation
         | ConfigChanges.UiMode
-        | ConfigChanges.Density)]
+        | ConfigChanges.Density
+        // Without these, changing the text size or language during a download loses its progress window.
+        | ConfigChanges.FontScale
+        | ConfigChanges.FontWeightAdjustment
+        | ConfigChanges.Locale
+        | ConfigChanges.LayoutDirection)]
 public class MainActivity : AppCompatActivity
 {
     private const int RequestStorageCode = 1001;
@@ -62,6 +68,9 @@ public class MainActivity : AppCompatActivity
     private bool _updatePopupShownThisSession;
     private int _renderedTab = -1;
     private bool _launching;
+    private bool _resumed;
+    private Dialog? _storagePrompt;
+    private bool _askedForStorage;
 
     // Left stick and D-pad navigation
     private readonly UiKit.StickNavigator _stickNav;
@@ -81,6 +90,13 @@ public class MainActivity : AppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+
+        // Some home screens open a second launcher on top of the running game. Step aside, so the icon goes back to the game.
+        if (!IsTaskRoot && Intent?.Action == Intent.ActionMain && Intent.HasCategory(Intent.CategoryLauncher))
+        {
+            Finish();
+            return;
+        }
 
         FreezeLog.Start("Launcher");
         ConfigManager.Load();
@@ -119,6 +135,7 @@ public class MainActivity : AppCompatActivity
     protected override void OnResume()
     {
         base.OnResume();
+        _resumed = true;
         ComeBackFromGame();
         ApplyImmersiveFullscreen();
         if (HasStoragePermission() && ConfigManager.ReloadIfChangedByGame())
@@ -126,6 +143,9 @@ public class MainActivity : AppCompatActivity
         ApplyKeepRunningState();
         if (HasStoragePermission() && !_bootstrapped)
             BootstrapOnStartupAsync();
+        // Came back without allowing it. Nothing works without storage, so ask again.
+        if (HasStoragePermission()) _storagePrompt?.Dismiss();
+        else PromptStoragePermission();
         // The farm, mods and log can all be different after playing.
         if (_currentTab == 0 && HasStoragePermission())
             HomeSnapshot.Refresh(OnHomeSnapshotChanged);
@@ -135,6 +155,7 @@ public class MainActivity : AppCompatActivity
     protected override void OnPause()
     {
         base.OnPause();
+        _resumed = false;
         if (_screenOffDialog == null)
             _secondScreen?.Dismiss();
     }
@@ -285,6 +306,7 @@ public class MainActivity : AppCompatActivity
 
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
+        if (e != null && UiKit.IsHeldPress(e)) return true;
         if (e != null && e.Action == KeyEventActions.Down)
         {
             // B button returns cleanly to Home from any sub-page
@@ -455,6 +477,8 @@ public class MainActivity : AppCompatActivity
 
     public void RefreshLauncherSecondScreen()
     {
+        // Something that finishes in the background must not cover the second screen of the game or another app.
+        if (!_resumed && _screenOffDialog == null) return;
         _secondScreen?.ShowOrRefresh();
     }
 
@@ -467,9 +491,10 @@ public class MainActivity : AppCompatActivity
         {
             AppPaths.EnsureDirectories();
             ThemeService.EnsureDefaultThemesExtracted();
+            await Task.Run(ModManagerService.CleanUpInterruptedInstalls);
 
             bool modOutdated = !SetupService.IsBundledModUpToDateOnDisk();
-            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated || !SetupService.IsRuntimeCurrent(this))
+            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated || SetupService.HasUnfinishedInstall || !SetupService.IsRuntimeCurrent(this))
             {
                 // Run silently on startup (no spammy bottom Android Toast popups!)
                 var prog = new Progress<string>(msg => Android.Util.Log.Info("ValleyDuo.Setup", msg));
@@ -487,7 +512,9 @@ public class MainActivity : AppCompatActivity
             {
                 _ = Task.Run(async () =>
                 {
-                    var upd = await AppUpdaterService.CheckAppUpdateAsync(this, ConfigManager.Current.IncludePrereleaseUpdates);
+                    ReleaseUpdateInfo upd;
+                    try { upd = await AppUpdaterService.CheckAppUpdateAsync(this, ConfigManager.Current.IncludePrereleaseUpdates); }
+                    catch (Exception ex) { Android.Util.Log.Info("ValleyDuo.Update", $"Update check skipped: {ex.Message}"); return; }
                     if (upd.IsUpdateAvailable)
                     {
                         _pendingAppUpdate = upd;
@@ -786,6 +813,11 @@ public class MainActivity : AppCompatActivity
         if (SetupService.IsExtracting)
         {
             ShowToast("Still finishing the update. Try again in a few seconds.");
+            return;
+        }
+        if (ModDownloads.IsBusy)
+        {
+            ShowToast("A mod is still installing. Try again when it's done.");
             return;
         }
         if (useSmapi && !AppPaths.HasValidSmapi)
@@ -1961,7 +1993,8 @@ public class MainActivity : AppCompatActivity
                 "Update SMAPI",
                 async () =>
                 {
-                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating SMAPI", "Downloading smapi-internal.zip...");
+                    using var cts = new CancellationTokenSource();
+                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating SMAPI", "Downloading smapi-internal.zip...", () => cts.Cancel());
                     try
                     {
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
@@ -1970,11 +2003,12 @@ public class MainActivity : AppCompatActivity
                             bar.Progress = p.Percent;
                             msgTv.Text = $"Downloading SMAPI... {p.Percent}%";
                         }));
-                        await SetupService.InstallSmapiFromOnlineAsync(info, prog);
+                        await SetupService.InstallSmapiFromOnlineAsync(info, prog, cts.Token);
                         dl.Dismiss();
                         ShowToast($"SMAPI updated to v{info.LatestVersion}!");
                         RefreshCurrentTab(preserveState: true);
                     }
+                    catch (System.OperationCanceledException) { dl.Dismiss(); ShowToast("SMAPI update cancelled."); }
                     catch (Exception ex) { dl.Dismiss(); UiKit.ShowMessageModal(this, "SMAPI Update Failed", ex.Message); }
                 });
         }
@@ -2000,7 +2034,8 @@ public class MainActivity : AppCompatActivity
                 "Update Pack",
                 async () =>
                 {
-                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating Essential Pack", "Downloading cinderbox-pack.zip...");
+                    using var cts = new CancellationTokenSource();
+                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating Essential Pack", "Downloading cinderbox-pack.zip...", () => cts.Cancel());
                     try
                     {
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
@@ -2009,11 +2044,12 @@ public class MainActivity : AppCompatActivity
                             bar.Progress = p.Percent;
                             msgTv.Text = $"Downloading Essential Pack... {p.Percent}%";
                         }));
-                        await SetupService.InstallEssentialPackFromOnlineAsync(info, prog);
+                        await SetupService.InstallEssentialPackFromOnlineAsync(info, prog, cts.Token);
                         dl.Dismiss();
                         ShowToast($"Essential Pack updated to {info.LatestVersion}!");
                         RefreshCurrentTab(preserveState: true);
                     }
+                    catch (System.OperationCanceledException) { dl.Dismiss(); ShowToast("Essential Pack update cancelled."); }
                     catch (Exception ex) { dl.Dismiss(); UiKit.ShowMessageModal(this, "Pack Update Failed", ex.Message); }
                 });
         }
@@ -2060,12 +2096,13 @@ public class MainActivity : AppCompatActivity
                 foreach (var uri in uris)
                 {
                     var name = ResolveDisplayName(uri) ?? "mod.zip";
-                    using var stream = ContentResolver?.OpenInputStream(uri);
-                    if (stream == null) continue;
                     var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
                     // One bad file must not stop the others from installing.
                     try
                     {
+                        // Opening a file from cloud storage can download it first, so not on the screen's thread.
+                        using var stream = await Task.Run(() => ContentResolver?.OpenInputStream(uri))
+                            ?? throw new IOException("Android could not open this file.");
                         var done = await ModManagerService.InstallModArchiveDetailedAsync(stream, name, prog);
                         totalInstalled += done.Installed.Count;
                         problems.AddRange(done.Notes);
@@ -2146,7 +2183,8 @@ public class MainActivity : AppCompatActivity
 
     private void PromptStoragePermission()
     {
-        UiKit.ShowModal(
+        if (_storagePrompt is { IsShowing: true }) return;
+        _storagePrompt = UiKit.ShowModal(
             this,
             "Storage Access Needed",
             "Required for Desktop Stardew Valley files, mods & saves",
@@ -2173,8 +2211,14 @@ public class MainActivity : AppCompatActivity
                             StartActivity(new Intent(Settings.ActionManageAllFilesAccessPermission));
                         }
                     }
+                    else if (_askedForStorage && !ActivityCompat.ShouldShowRequestPermissionRationale(this, Manifest.Permission.WriteExternalStorage))
+                    {
+                        // After "Don't ask again", Android ignores the request. Only its settings page can allow it now.
+                        StartActivity(new Intent(Settings.ActionApplicationDetailsSettings, Android.Net.Uri.Parse($"package:{PackageName}")));
+                    }
                     else
                     {
+                        _askedForStorage = true;
                         ActivityCompat.RequestPermissions(this,
                             new[] { Manifest.Permission.ReadExternalStorage, Manifest.Permission.WriteExternalStorage },
                             RequestStorageCode);

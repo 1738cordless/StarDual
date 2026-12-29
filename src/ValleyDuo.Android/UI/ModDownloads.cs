@@ -15,6 +15,9 @@ public static class ModDownloads
 {
     private static readonly Dictionary<int, string> Running = new();
 
+    /// <summary>Whether a mod is being downloaded or installed. Starting the game now could load it half installed.</summary>
+    public static bool IsBusy => Running.Count > 0;
+
     /// <summary>What to show on the mod's button while it downloads, or null when it isn't downloading.</summary>
     public static string? ProgressOf(int modId) => Running.GetValueOrDefault(modId);
 

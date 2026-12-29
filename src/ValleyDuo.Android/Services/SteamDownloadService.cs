@@ -171,11 +171,15 @@ public sealed class SteamDownloadService
                 }
                 catch (SteamKitWebRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden || ex.StatusCode == HttpStatusCode.Unauthorized)
                 {
-                    var tok = await GetAuthTokenAsync(depotId, srv);
-                    if (!string.IsNullOrEmpty(tok))
-                        manifest = await cdnClient.DownloadManifestAsync(depotId, manifestId, manifestCode, srv, keyResult.DepotKey, cdnAuthToken: tok);
-                    else
-                        lastManifestEx = ex;
+                    lastManifestEx = ex;
+                    try
+                    {
+                        var tok = await GetAuthTokenAsync(depotId, srv);
+                        if (!string.IsNullOrEmpty(tok))
+                            manifest = await cdnClient.DownloadManifestAsync(depotId, manifestId, manifestCode, srv, keyResult.DepotKey, cdnAuthToken: tok);
+                    }
+                    // One failed try must not end the whole download. The next round asks another server.
+                    catch (Exception retryEx) when (retryEx is not System.OperationCanceledException || !ct.IsCancellationRequested) { lastManifestEx = retryEx; }
                 }
                 catch (Exception ex)
                 {
@@ -221,6 +225,7 @@ public sealed class SteamDownloadService
         long downloadedBytes = 0;
         int completedFiles = 0;
         long lastReportMs = 0;
+        int replacing = 0;
 
         // Rolling 2.5-second throughput window for crisp, live MB/s & KB/s readings
         var speedLock = new object();
@@ -303,6 +308,10 @@ public sealed class SteamDownloadService
                     }
                 }
 
+                // From here on, old and new files can be mixed.
+                if (Interlocked.Exchange(ref replacing, 1) == 0)
+                    File.WriteAllText(AppPaths.GameFilesUnfinished, "The game download was not finished.");
+
                 var tmpPath = destPath + ".part";
                 await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
                 {
@@ -330,14 +339,18 @@ public sealed class SteamDownloadService
                                 }
                                 catch (SteamKitWebRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden || ex.StatusCode == HttpStatusCode.Unauthorized)
                                 {
-                                    var tok = await GetAuthTokenAsync(depotId, srv);
-                                    if (!string.IsNullOrEmpty(tok))
-                                    {
-                                        written = await cdnClient.DownloadDepotChunkAsync(depotId, chunk, srv, localBuf, depotKey, cdnAuthToken: tok);
-                                        lastEx = null;
-                                        break;
-                                    }
                                     lastEx = ex;
+                                    try
+                                    {
+                                        var tok = await GetAuthTokenAsync(depotId, srv);
+                                        if (!string.IsNullOrEmpty(tok))
+                                        {
+                                            written = await cdnClient.DownloadDepotChunkAsync(depotId, chunk, srv, localBuf, depotKey, cdnAuthToken: tok);
+                                            lastEx = null;
+                                            break;
+                                        }
+                                    }
+                                    catch (Exception retryEx) when (retryEx is not System.OperationCanceledException || !ct.IsCancellationRequested) { lastEx = retryEx; }
                                 }
                                 catch (Exception ex)
                                 {
@@ -377,6 +390,7 @@ public sealed class SteamDownloadService
         });
 
         await Task.WhenAll(fileTasks);
+        File.Delete(AppPaths.GameFilesUnfinished);
 
         progress.Report(new SteamDownloadProgress
         {

@@ -127,7 +127,11 @@ public static class ModInstaller
 
         // Swap the folders, so that a failure half way leaves the old version working.
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        if (current != null) Directory.Move(target, swapDir);
+        if (current != null)
+        {
+            File.WriteAllText(swapDir + SwapNote, target);
+            Directory.Move(target, swapDir);
+        }
         try
         {
             Directory.Move(mod.Path, target);
@@ -147,6 +151,27 @@ public static class ModInstaller
 
         if (current?.IsDisabled == true)
             result.Notes.Add($"{mod.Name} was updated and is still switched off.");
+    }
+
+    private const string SwapNote = ".txt";
+
+    /// <summary>Puts back every old version in a work folder whose place in Mods is empty, because the update was cut short
+    /// or failed. Returns false if one could not be put back, so the caller must keep the folder.</summary>
+    public static bool RestoreUnfinishedSwaps(string workDir)
+    {
+        bool safe = true;
+        foreach (var old in Directory.GetDirectories(workDir, "swap*"))
+        {
+            try
+            {
+                var target = File.ReadAllText(old + SwapNote);
+                if (Directory.Exists(target)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                Directory.Move(old, target);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { safe = false; }
+        }
+        return safe;
     }
 
     /// <summary>Copies the player's settings and data from the installed version into the new one.</summary>

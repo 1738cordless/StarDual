@@ -318,8 +318,7 @@ public static class ModManagerService
         => Task.Run(() =>
         {
             AppPaths.EnsureDirectories();
-            var work = Path.Combine(AppPaths.Updates, "mod_stage_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(work);
+            var work = NewWorkFolder();
             try
             {
                 // A fixed name: the real one can hold characters that Android's storage refuses.
@@ -328,11 +327,39 @@ public static class ModManagerService
                     archiveStream.CopyTo(fs);
                 return ModInstaller.Install(archive, fileName, AppPaths.Mods, work, AppPaths.ReplacedMods, progress, ct);
             }
-            finally
-            {
-                try { Directory.Delete(work, true); } catch { }
-            }
+            finally { CloseWorkFolder(work); }
         }, ct);
+
+    // ==================== Work folders ====================
+
+    private const string WorkPrefix = "mod_stage_";
+    private static readonly HashSet<string> WorkInUse = new();
+
+    /// <summary>Makes an empty folder on the same storage as Mods, for putting a mod together before it is moved into place.</summary>
+    internal static string NewWorkFolder()
+    {
+        var work = Path.Combine(AppPaths.Updates, WorkPrefix + Guid.NewGuid().ToString("N"));
+        lock (WorkInUse) WorkInUse.Add(work);
+        Directory.CreateDirectory(work);
+        return work;
+    }
+
+    internal static void CloseWorkFolder(string work)
+    {
+        try { if (ModInstaller.RestoreUnfinishedSwaps(work)) Directory.Delete(work, true); } catch { }
+        lock (WorkInUse) WorkInUse.Remove(work);
+    }
+
+    /// <summary>Repairs what an earlier run of the app left behind when it was closed in the middle of installing a mod.</summary>
+    public static void CleanUpInterruptedInstalls()
+    {
+        if (!Directory.Exists(AppPaths.Updates)) return;
+        foreach (var work in Directory.GetDirectories(AppPaths.Updates, WorkPrefix + "*"))
+        {
+            lock (WorkInUse) if (WorkInUse.Contains(work)) continue;
+            CloseWorkFolder(work);
+        }
+    }
 
     // ==================== Nexus Mods API v1 ====================
 

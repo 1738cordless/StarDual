@@ -168,7 +168,10 @@ public sealed class KeepAliveService : Service
     private Notification BuildNotification(string text)
     {
         var launchIntent = new Intent(this, typeof(MainActivity));
-        launchIntent.AddFlags(ActivityFlags.SingleTop | ActivityFlags.ClearTop);
+        // The same request as tapping the app icon, so it goes back to the game if that is open instead of closing it.
+        launchIntent.SetAction(Intent.ActionMain);
+        launchIntent.AddCategory(Intent.CategoryLauncher);
+        launchIntent.AddFlags(ActivityFlags.NewTask | ActivityFlags.ResetTaskIfNeeded);
         var pending = PendingIntent.GetActivity(
             this, 0, launchIntent,
             PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable);

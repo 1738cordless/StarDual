@@ -41,4 +41,19 @@ public sealed class SourceTests
         Assert.NotEqual("", manifest);
         Assert.Equal(manifest, project);
     }
+
+    /// <summary>With singleTask, Android closes the running game when the app icon is tapped, and the day is lost.</summary>
+    [Fact]
+    public void Opening_the_launcher_does_not_close_the_running_game()
+    {
+        var app = Path.Combine(Root, "src", "ValleyDuo.Android");
+        var manifest = System.Xml.Linq.XDocument.Load(Path.Combine(app, "Properties", "AndroidManifest.xml"));
+        System.Xml.Linq.XNamespace android = "http://schemas.android.com/apk/res/android";
+        var launcher = manifest.Descendants("activity")
+            .Single(a => a.Attribute(android + "name")!.Value.EndsWith(".MainActivity"));
+
+        Assert.Equal("singleTop", launcher.Attribute(android + "launchMode")!.Value);
+        Assert.Contains("LaunchMode = LaunchMode.SingleTop", File.ReadAllText(Path.Combine(app, "MainActivity.cs")));
+        Assert.DoesNotContain("ActivityFlags.ClearTop", File.ReadAllText(Path.Combine(app, "Services", "KeepAliveService.cs")));
+    }
 }

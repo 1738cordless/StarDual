@@ -49,10 +49,14 @@ public static class ValleyDuoHubView
             SettingRows.Info(activity, theme, "Status", HomeView.DetectSecondaryDisplay(activity) ? "Connected" : "Not connected. The game uses one screen until it is."),
             SettingRows.Toggle(activity, theme, "Use it in the game", $"Your bag, map, farm and more. Mod version {SetupService.BundledValleyDuoModVersion}.", enabled, _ =>
             {
-                if (!installed)
-                    SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
-                else if (ModManagerService.ScanInstalledMods().Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase)) is { } mod)
-                    ModManagerService.ToggleModEnabled(mod);
+                try
+                {
+                    if (!installed)
+                        SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
+                    else if (ModManagerService.ScanInstalledMods().Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase)) is { } mod)
+                        ModManagerService.ToggleModEnabled(mod);
+                }
+                catch (Exception ex) { activity.ShowToast($"That didn't work: {ex.Message}"); }
                 activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:toggle_mod");
             }, "duo:toggle_mod"),
             SettingRows.Toggle(activity, theme, "Artwork on the second screen", "Shows your artwork, softly blurred, while you're in the app", ConfigManager.Current.EnableLauncherSecondScreen, v =>
@@ -95,7 +99,8 @@ public static class ValleyDuoHubView
         Group("Help",
             SettingRows.Action(activity, theme, "Repair the mod", "Puts its original files back. Your settings stay.", "Repair", () =>
             {
-                SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
+                try { SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true); }
+                catch (Exception ex) { activity.ShowToast($"The repair didn't work: {ex.Message}"); return; }
                 ConfigManager.Current.InstalledValleyDuoModVersion = SetupService.BundledValleyDuoModVersion;
                 ConfigManager.Save();
                 activity.ShowToast("The mod is repaired.");
