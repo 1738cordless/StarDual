@@ -1,7 +1,7 @@
 {
   "Name": "Valley Duo",
   "Author": "Cordless",
-  "Version": "1.4.4",
+  "Version": "1.4.5",
   "Description": "Turns the second screen of a dual-screen handheld into a proper Stardew Valley companion: clock, gold, energy, toolbar, almanac, bag, map, farm, people, touch chests/shops, and title screen. Bundled with the Valley Duo launcher.",
   "UniqueID": "Cordless.ValleyDuo",
   "EntryDll": "ValleyDuo.dll",

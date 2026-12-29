@@ -14,18 +14,19 @@ using Orientation = Android.Widget.Orientation;
 namespace ValleyDuo.UI;
 
 public sealed record ModalAction(string Label, Action OnClick, bool Primary = false, bool Danger = false, bool DismissOnClick = true);
-public sealed record ActionMenuOption(string Title, string Subtitle, Action OnClick, bool Highlight = false, UiIconKind? Icon = null);
+public sealed record ActionMenuOption(string Title, string Subtitle, Action OnClick, bool Highlight = false, UiIconKind? Icon = null, bool Current = false);
 
 /// <summary>
-/// Valley Duo Console UI Design System (v0.13):
-/// - ZERO grey-wash defaultFocusHighlight bugs (disabled on every ScrollView, backdrop, card & control!)
-/// - ZERO ghosting/blur on 120Hz OLED (uses clean StateListDrawable focus borders instead of scale/shadow smearing!)
-/// - Precision 2D spatial focus navigation across Home, Mods, Settings, and every ConsoleModalDialog!
-/// - Deterministic FocusKey tracking so theme switches & toggles stay 100% locked in place with zero flash!
+/// The launcher's shared look. Flat surfaces in the theme's colours, square-ish corners, one-colour icons straight on the
+/// surface, and plain rows with thin lines between them. Cards are for main places only, and never sit inside each other.
+/// The selected item gets a solid outline. Nothing fades between states, which would ghost on a fast OLED.
 /// </summary>
 public static class UiKit
 {
     private const int FocusKeyTagId = 0x7F0A1234;
+
+    /// <summary>The corner radius of every card, button and picture, in dp.</summary>
+    public const float Corner = 4f;
 
     public static bool SuppressEntranceAnimations { get; set; }
 
@@ -118,6 +119,25 @@ public static class UiKit
         return sld;
     }
 
+    /// <summary>For filled buttons: with the focus, the outline sits outside the fill with a gap between them, because
+    /// an outline right on a light fill can't be seen.</summary>
+    public static Drawable SolidStateBox(Context ctx, Color fill, Color outline)
+    {
+        float radius = Dp(ctx, Corner);
+        int line = Math.Max(3, Dp(ctx, 2f)), gap = line * 2;
+        Drawable Ringed(Color inner)
+        {
+            var layers = new LayerDrawable(new Drawable[] { RoundedBox(Color.Transparent, radius + line, outline, line), RoundedBox(inner, radius * 0.6f) });
+            layers.SetLayerInset(1, gap, gap, gap, gap);
+            return layers;
+        }
+        var states = new StateListDrawable();
+        states.AddState(new[] { Android.Resource.Attribute.StatePressed }, Ringed(BlendColors(fill, Color.Gray, 0.2f)));
+        states.AddState(new[] { Android.Resource.Attribute.StateFocused }, Ringed(fill));
+        states.AddState(Array.Empty<int>(), RoundedBox(fill, radius));
+        return states;
+    }
+
     public static Drawable RippleRoundedBox(Color fill, Color ripple, float radiusPx, Color? stroke = null, int strokePx = 0)
     {
         var content = RoundedBox(fill, radiusPx, stroke, strokePx);
@@ -145,33 +165,29 @@ public static class UiKit
             .Start();
     }
 
-    /// <summary>
-    /// Crisp, zero-ghosting, 120Hz-clean console focus border using a single StateListDrawable!
-    /// Never distorts pixels with scale/elevation shadow smearing and never clips card borders.
-    /// </summary>
-    public static void AttachInteractiveLift(
-        View view,
-        ValleyTheme theme,
-        float radiusDp = 14f,
-        bool elevatedSurface = false,
-        bool highlightedBorder = false)
+    /// <summary>Makes a view a flat card that can be picked: a lighter fill and a solid outline while it has the focus.</summary>
+    public static void AttachInteractiveLift(View view, ValleyTheme theme, bool elevatedSurface = false, bool highlightedBorder = false)
     {
         var ctx = view.Context!;
-        float r = Dp(ctx, radiusDp);
-        int bNormal = Math.Max(1, Dp(ctx, highlightedBorder ? 1.5f : 0.85f));
-        int bFocus = Math.Max(3, Dp(ctx, 2.0f));
         var primary = theme.Parse(theme.Primary);
-        var ripple = Color.Argb(38, primary.R, primary.G, primary.B);
-        var normalFill = theme.Parse(elevatedSurface ? theme.SurfaceElevated : theme.Surface);
-        var focusedFill = BlendColors(theme.Parse(theme.SurfaceElevated), primary, theme.IsDark ? 0.10f : 0.06f);
-        var normalBorder = highlightedBorder ? primary : theme.Parse(theme.Border);
-
-        view.Background = FocusableStateBox(normalFill, focusedFill, normalBorder, primary, r, bNormal, bFocus, ripple);
+        var fill = theme.Parse(elevatedSurface ? theme.SurfaceElevated : theme.Surface);
+        view.Background = FocusableStateBox(
+            fill, FocusedFill(theme),
+            highlightedBorder ? theme.Parse(theme.TextMuted) : Color.Transparent, primary,
+            Dp(ctx, Corner), highlightedBorder ? Math.Max(1, Dp(ctx, 1f)) : 0, Math.Max(3, Dp(ctx, 2f)),
+            Color.Transparent);
         view.Focusable = true;
         view.Clickable = true;
         UiMotion.AttachPress(view);
         DisableSystemFocusWash(view);
     }
+
+    public static Color FocusedFill(ValleyTheme theme)
+        => BlendColors(theme.Parse(theme.SurfaceElevated), theme.Parse(theme.TextPrimary), theme.IsDark ? 0.08f : 0.04f);
+
+    /// <summary>The fill of buttons that aren't the main one. Stands out from both kinds of surface.</summary>
+    public static Color ButtonFill(ValleyTheme theme)
+        => BlendColors(theme.Parse(theme.SurfaceElevated), theme.Parse(theme.TextPrimary), theme.IsDark ? 0.07f : 0.06f);
 
     public static Color BlendColors(Color baseColor, Color overlay, float ratio)
     {
@@ -207,9 +223,7 @@ public static class UiKit
         card.SetPadding(p, p, p, p);
         card.Background = RoundedBox(
             theme.Parse(elevated ? theme.SurfaceElevated : theme.Surface),
-            Dp(ctx, 16),
-            theme.Parse(theme.Border),
-            Math.Max(1, Dp(ctx, 0.85f)));
+            Dp(ctx, Corner));
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         lp.BottomMargin = Dp(ctx, 14);
         card.LayoutParameters = lp;
@@ -248,6 +262,7 @@ public static class UiKit
         return tv;
     }
 
+    /// <summary>A short label. Only for text on top of a picture; elsewhere use plain coloured text.</summary>
     public static TextView Pill(Context ctx, string text, Color bg, Color fg)
     {
         var tv = new TextView(ctx)
@@ -258,31 +273,96 @@ public static class UiKit
         };
         tv.SetTextColor(fg);
         tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        tv.SetPadding(Dp(ctx, 10), Dp(ctx, 4), Dp(ctx, 10), Dp(ctx, 4));
-        tv.Background = RoundedBox(bg, Dp(ctx, 20));
+        tv.SetPadding(Dp(ctx, 7), Dp(ctx, 3), Dp(ctx, 7), Dp(ctx, 3));
+        tv.Background = RoundedBox(bg, Dp(ctx, Corner * 0.75f));
         return tv;
     }
 
-    public static FrameLayout IconBadge(Context ctx, UiIconKind icon, Color accent, int boxDp = 38, int iconDp = 19)
+    /// <summary>An icon straight on the surface. 16, 32 and 48 dp come out sharpest.</summary>
+    public static ImageView Icon(Context ctx, UiIconKind icon, Color color, float sizeDp = 32)
     {
-        // A solid tile with the picture cut into it, like an app icon.
-        var frame = new FrameLayout(ctx);
-        var tile = new GradientDrawable(GradientDrawable.Orientation.TlBr, new int[]
-        {
-            BlendColors(accent, Color.White, 0.18f),
-            accent,
-            BlendColors(accent, Color.Black, 0.18f)
-        });
-        tile.SetCornerRadius(Dp(ctx, boxDp * 0.29f));
-        frame.Background = tile;
-        var ink = accent.GetBrightness() > 0.42f ? Color.ParseColor("#17140F") : Color.ParseColor("#FFFDF8");
-        int sz = Dp(ctx, boxDp);
-        frame.LayoutParameters = new LinearLayout.LayoutParams(sz, sz);
+        var view = new ImageView(ctx);
+        view.SetImageDrawable(UiIcons.Create(ctx, icon, color, sizeDp));
+        int size = Dp(ctx, sizeDp);
+        view.LayoutParameters = new LinearLayout.LayoutParams(size, size);
+        return view;
+    }
 
-        var iv = new ImageView(ctx);
-        iv.SetImageDrawable(UiIcons.Create(ctx, icon, ink, iconDp));
-        frame.AddView(iv, new FrameLayout.LayoutParams(Dp(ctx, iconDp), Dp(ctx, iconDp), GravityFlags.Center));
-        return frame;
+    /// <summary>
+    /// A plain row: icon, title, and text beside it (or below it with <paramref name="stacked"/>). Without
+    /// <paramref name="onClick"/> it only shows something. Put a <see cref="RowDivider"/> between rows.
+    /// </summary>
+    public static LinearLayout PlainRow(
+        Context ctx,
+        ValleyTheme theme,
+        UiIconKind? icon,
+        string title,
+        string? detail,
+        Action? onClick = null,
+        string? focusKey = null,
+        Color? detailColor = null,
+        bool stacked = false)
+    {
+        var row = new LinearLayout(ctx) { Orientation = Orientation.Horizontal, Focusable = false };
+        DisableSystemFocusWash(row);
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetMinimumHeight(Dp(ctx, 52));
+        row.SetPadding(Dp(ctx, 12), Dp(ctx, 8), Dp(ctx, 12), Dp(ctx, 8));
+
+        if (icon.HasValue)
+        {
+            var picture = Icon(ctx, icon.Value, theme.Parse(theme.TextPrimary), 20);
+            ((LinearLayout.LayoutParams)picture.LayoutParameters!).RightMargin = Dp(ctx, 14);
+            row.AddView(picture);
+        }
+
+        var name = TitleText(ctx, theme, title, 14.5f);
+        var info = BodyText(ctx, theme, detail ?? "", 12.5f);
+        if (detailColor.HasValue) info.SetTextColor(detailColor.Value);
+        if (stacked)
+        {
+            var text = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+            text.AddView(name);
+            if (!string.IsNullOrWhiteSpace(detail)) text.AddView(info);
+            row.AddView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        }
+        else
+        {
+            foreach (var line in new[] { name, info })
+            {
+                line.SetSingleLine(true);
+                line.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+            }
+            row.AddView(name, new LinearLayout.LayoutParams(Dp(ctx, 132), ViewGroup.LayoutParams.WrapContent));
+            row.AddView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+        }
+
+        if (onClick != null)
+        {
+            row.DescendantFocusability = DescendantFocusability.BlockDescendants;
+            row.Focusable = true;
+            row.Clickable = true;
+            row.Background = FocusableStateBox(
+                Color.Transparent, FocusedFill(theme), Color.Transparent, theme.Parse(theme.Primary),
+                Dp(ctx, Corner), 0, Math.Max(3, Dp(ctx, 2f)), Color.Transparent);
+            row.ContentDescription = string.IsNullOrWhiteSpace(detail) ? title : $"{title}, {detail}";
+            row.Click += (_, _) => onClick();
+            if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(row, focusKey);
+        }
+        return row;
+    }
+
+    /// <summary>The thin line between two plain rows.</summary>
+    public static View RowDivider(Context ctx, ValleyTheme theme)
+    {
+        var line = new View(ctx);
+        line.SetBackgroundColor(theme.Parse(theme.Border));
+        line.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(ctx, 0.75f)))
+        {
+            LeftMargin = Dp(ctx, 12),
+            RightMargin = Dp(ctx, 12)
+        };
+        return line;
     }
 
     public static Button PrimaryButton(
@@ -291,11 +371,14 @@ public static class UiKit
         string text,
         Action onClick,
         UiIconKind? icon = null,
-        string? focusKey = null)
+        string? focusKey = null,
+        bool onArt = false)
     {
-        var primary = theme.Parse(theme.Primary);
-        var fg = theme.Parse(theme.PrimaryText);
-        var focusBorder = theme.IsDark ? Color.White : Color.ParseColor("#0F131A");
+        // On artwork, which can be dark in any theme, the light theme's near-black button would disappear.
+        bool light = onArt && !theme.IsDark;
+        var primary = theme.Parse(light ? theme.Surface : theme.Primary);
+        var fg = theme.Parse(light ? theme.TextPrimary : theme.PrimaryText);
+        var focusBorder = onArt || theme.IsDark ? Color.White : Color.ParseColor("#0F131A");
 
         var btn = new Button(ctx)
         {
@@ -311,14 +394,11 @@ public static class UiKit
         btn.SetTextColor(fg);
         btn.SetPadding(Dp(ctx, 18), Dp(ctx, 10), Dp(ctx, 18), Dp(ctx, 10));
         btn.SetMinimumHeight(Dp(ctx, 42));
-        btn.Background = FocusableStateBox(
-            primary, primary, Color.Transparent, focusBorder,
-            Dp(ctx, 12), 0, Math.Max(3, Dp(ctx, 2.0f)),
-            Color.Argb(65, 255, 255, 255));
+        btn.Background = SolidStateBox(ctx, primary, focusBorder);
 
         if (icon.HasValue)
         {
-            var d = UiIcons.Create(ctx, icon.Value, fg, 16, 2.1f);
+            var d = UiIcons.Create(ctx, icon.Value, fg, 20);
             btn.SetCompoundDrawables(d, null, null, null);
             btn.CompoundDrawablePadding = Dp(ctx, 8);
         }
@@ -339,9 +419,8 @@ public static class UiKit
     {
         var primary = theme.Parse(theme.Primary);
         var fg = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.TextPrimary);
-        var border = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.Border);
         var focusBorder = danger ? theme.Parse(theme.Danger) : primary;
-        var fill = theme.Parse(theme.SurfaceElevated);
+        var fill = ButtonFill(theme);
 
         var btn = new Button(ctx)
         {
@@ -358,13 +437,13 @@ public static class UiKit
         btn.SetPadding(Dp(ctx, 14), Dp(ctx, 9), Dp(ctx, 14), Dp(ctx, 9));
         btn.SetMinimumHeight(Dp(ctx, 40));
         btn.Background = FocusableStateBox(
-            fill, BlendColors(fill, primary, theme.IsDark ? 0.10f : 0.06f), border, focusBorder,
-            Dp(ctx, 11), Math.Max(1, Dp(ctx, 0.85f)), Math.Max(3, Dp(ctx, 2.0f)),
+            fill, FocusedFill(theme), Color.Transparent, focusBorder,
+            Dp(ctx, Corner), 0, Math.Max(3, Dp(ctx, 2.0f)),
             Color.Argb(40, primary.R, primary.G, primary.B));
 
         if (icon.HasValue)
         {
-            var d = UiIcons.Create(ctx, icon.Value, fg, 15, 2.0f);
+            var d = UiIcons.Create(ctx, icon.Value, fg, 20);
             btn.SetCompoundDrawables(d, null, null, null);
             btn.CompoundDrawablePadding = Dp(ctx, 7);
         }
@@ -385,8 +464,8 @@ public static class UiKit
     {
         var primary = theme.Parse(theme.Primary);
         var fg = overlayGlass ? Color.ParseColor("#F5F2EC") : theme.Parse(theme.TextPrimary);
-        var fill = overlayGlass ? Color.Argb(170, 10, 12, 18) : theme.Parse(theme.SurfaceElevated);
-        var border = overlayGlass ? Color.Argb(85, 255, 255, 255) : theme.Parse(theme.Border);
+        var fill = overlayGlass ? Color.Argb(150, 0, 0, 0) : ButtonFill(theme);
+        var outline = overlayGlass ? Color.White : primary;
 
         var pill = new LinearLayout(ctx)
         {
@@ -400,14 +479,12 @@ public static class UiKit
         pill.SetGravity(GravityFlags.Center);
         pill.SetPadding(Dp(ctx, 12), Dp(ctx, 7), Dp(ctx, string.IsNullOrEmpty(label) ? 12 : 14), Dp(ctx, 7));
         pill.Background = FocusableStateBox(
-            fill, overlayGlass ? Color.Argb(205, 16, 18, 26) : BlendColors(fill, primary, theme.IsDark ? 0.10f : 0.06f),
-            border, primary,
-            Dp(ctx, 20), Math.Max(1, Dp(ctx, 0.85f)), Math.Max(3, Dp(ctx, 2.0f)),
+            fill, overlayGlass ? Color.Argb(205, 0, 0, 0) : FocusedFill(theme),
+            Color.Transparent, outline,
+            Dp(ctx, Corner), 0, Math.Max(3, Dp(ctx, 2.0f)),
             Color.Argb(50, 255, 255, 255));
 
-        var iv = new ImageView(ctx);
-        iv.SetImageDrawable(UiIcons.Create(ctx, icon, fg, 15, 2.1f));
-        pill.AddView(iv, new LinearLayout.LayoutParams(Dp(ctx, 15), Dp(ctx, 15)));
+        pill.AddView(Icon(ctx, icon, fg, 20));
 
         if (!string.IsNullOrEmpty(label))
         {
@@ -423,22 +500,6 @@ public static class UiKit
         return pill;
     }
 
-    public static void StyleSwitch(Switch sw, ValleyTheme theme)
-    {
-        var primary = theme.Parse(theme.Primary);
-        var thumbOff = theme.Parse(theme.TextMuted);
-        var trackOn = Color.Argb(130, primary.R, primary.G, primary.B);
-        var trackOff = theme.Parse(theme.Border);
-
-        var states = new int[][]
-        {
-            new[] { Android.Resource.Attribute.StateChecked },
-            Array.Empty<int>()
-        };
-        sw.ThumbTintList = new ColorStateList(states, new int[] { primary.ToArgb(), thumbOff.ToArgb() });
-        sw.TrackTintList = new ColorStateList(states, new int[] { trackOn.ToArgb(), trackOff.ToArgb() });
-    }
-
     public static LinearLayout ToggleRow(
         Context ctx,
         ValleyTheme theme,
@@ -447,116 +508,7 @@ public static class UiKit
         bool initial,
         Action<bool> onChanged,
         string? focusKey = null)
-    {
-        var primary = theme.Parse(theme.Primary);
-        var row = new LinearLayout(ctx)
-        {
-            Orientation = Orientation.Horizontal,
-            Focusable = true,
-            Clickable = true,
-            DescendantFocusability = DescendantFocusability.BlockDescendants
-        };
-        DisableSystemFocusWash(row);
-        row.SetGravity(GravityFlags.CenterVertical);
-        int hPad = Dp(ctx, 10);
-        int vPad = Dp(ctx, 10);
-        row.SetPadding(hPad, vPad, hPad, vPad);
-
-        row.Background = FocusableStateBox(
-            Color.Transparent, theme.Parse(theme.SurfaceElevated),
-            Color.Transparent, primary,
-            Dp(ctx, 11), 0, Math.Max(4, Dp(ctx, 2f)),
-            Color.Argb(40, primary.R, primary.G, primary.B));
-
-        var left = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        left.AddView(TitleText(ctx, theme, title, 14f));
-        if (!string.IsNullOrWhiteSpace(subtitle))
-        {
-            var sub = BodyText(ctx, theme, subtitle, 12f);
-            sub.SetPadding(0, Dp(ctx, 2), Dp(ctx, 12), 0);
-            left.AddView(sub);
-        }
-
-        var sw = new Switch(ctx)
-        {
-            Checked = initial,
-            Focusable = false,
-            Clickable = false
-        };
-        StyleSwitch(sw, theme);
-
-        row.AddView(left);
-        row.AddView(sw);
-
-        row.Click += (_, _) =>
-        {
-            sw.Checked = !sw.Checked;
-            onChanged(sw.Checked);
-        };
-
-        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(row, focusKey);
-        return row;
-    }
-
-    public static LinearLayout SliderRow(
-        Context ctx,
-        ValleyTheme theme,
-        string title,
-        float min,
-        float max,
-        float current,
-        Func<float, string> formatValue,
-        Action<float> onChanged,
-        string? focusKey = null)
-    {
-        var primary = theme.Parse(theme.Primary);
-        var box = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        DisableSystemFocusWash(box);
-        int pad = Dp(ctx, 10);
-        box.SetPadding(pad, Dp(ctx, 8), pad, Dp(ctx, 8));
-
-        var normalBg = RoundedBox(Color.Transparent, Dp(ctx, 11));
-        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 11), primary, Math.Max(4, Dp(ctx, 2f)));
-        box.Background = normalBg;
-
-        var header = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
-        header.SetGravity(GravityFlags.CenterVertical);
-
-        var lbl = TitleText(ctx, theme, title, 14f);
-        lbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        var valTv = BodyText(ctx, theme, formatValue(current), 13f);
-        valTv.SetTextColor(primary);
-        valTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        header.AddView(lbl);
-        header.AddView(valTv);
-        box.AddView(header);
-
-        var seek = new SeekBar(ctx)
-        {
-            Max = 100,
-            Progress = (int)Math.Clamp(Math.Round((current - min) / (max - min) * 100f), 0, 100),
-            Focusable = true
-        };
-        DisableSystemFocusWash(seek);
-        seek.ProgressTintList = ColorStateList.ValueOf(primary);
-        seek.ThumbTintList = ColorStateList.ValueOf(primary);
-        seek.FocusChange += (_, e) => box.Background = e.HasFocus ? focusedBg : normalBg;
-
-        var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        sLp.TopMargin = Dp(ctx, 4);
-        seek.LayoutParameters = sLp;
-        seek.ProgressChanged += (_, e) =>
-        {
-            if (!e.FromUser) return;
-            float val = min + (e.Progress / 100f) * (max - min);
-            valTv.Text = formatValue(val);
-            onChanged(val);
-        };
-        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(seek, focusKey);
-        box.AddView(seek);
-        return box;
-    }
+        => SettingRows.Toggle(ctx, theme, title, subtitle, initial, onChanged, focusKey);
 
     public static View Divider(Context ctx, ValleyTheme theme)
     {
@@ -588,7 +540,7 @@ public static class UiKit
         et.Background = FocusableStateBox(
             theme.Parse(theme.SurfaceElevated), theme.Parse(theme.SurfaceElevated),
             theme.Parse(theme.Border), primary,
-            Dp(ctx, 11), Math.Max(2, Dp(ctx, 1)), Math.Max(4, Dp(ctx, 2.2f)),
+            Dp(ctx, Corner), Math.Max(2, Dp(ctx, 1)), Math.Max(4, Dp(ctx, 2.2f)),
             Color.Argb(30, primary.R, primary.G, primary.B));
         return et;
     }
@@ -899,16 +851,17 @@ public static class UiKit
 
         target.RequestFocus();
 
-        if (scrollView != null && UiMotion.WantsTop(target))
-        {
-            scrollView.Post(() => scrollView.SmoothScrollTo(0, 0));
-        }
-        else if (scrollView != null)
+        if (scrollView != null)
         {
             target.Post(() =>
             {
                 try
                 {
+                    if (UiMotion.PageStop(target, scrollView) is { } stop)
+                    {
+                        scrollView.SmoothScrollTo(0, stop);
+                        return;
+                    }
                     int margin = Dp(target.Context!, 32);
                     var rect = new Rect(-margin, -margin, target.Width + margin, target.Height + margin);
                     target.RequestRectangleOnScreen(rect, false);
@@ -1171,9 +1124,9 @@ public static class UiKit
         card.SetClipToPadding(false);
         card.Background = RoundedBox(
             theme.Parse(theme.Surface),
-            Dp(activity, 18),
+            Dp(activity, Corner),
             theme.Parse(theme.Border),
-            Math.Max(2, Dp(activity, 1.4f)));
+            Math.Max(1, Dp(activity, 1f)));
         int p = Dp(activity, 20);
         card.SetPadding(p, p, p, p);
 
@@ -1343,44 +1296,13 @@ public static class UiKit
                 for (int i = 0; i < options.Count; i++)
                 {
                     var opt = options[i];
-                    var tile = new LinearLayout(activity)
-                    {
-                        Orientation = Orientation.Horizontal,
-                        DescendantFocusability = DescendantFocusability.BlockDescendants
-                    };
-                    tile.SetGravity(GravityFlags.CenterVertical);
-                    int tp = Dp(activity, 13);
-                    tile.SetPadding(tp, tp, tp, tp);
-                    AttachInteractiveLift(tile, theme, radiusDp: 12f, elevatedSurface: opt.Highlight, highlightedBorder: opt.Highlight);
-                    var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-                    lp.BottomMargin = Dp(activity, 8);
-                    tile.LayoutParameters = lp;
-
-                    if (opt.Icon.HasValue)
-                    {
-                        var badge = IconBadge(activity, opt.Icon.Value, opt.Highlight ? theme.Parse(theme.Primary) : theme.Parse(theme.TextSecondary), 34, 17);
-                        ((LinearLayout.LayoutParams)badge.LayoutParameters!).RightMargin = Dp(activity, 12);
-                        tile.AddView(badge);
-                    }
-
-                    var col = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-                    col.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                    var tTv = TitleText(activity, theme, opt.Title, 14.5f);
-                    if (opt.Highlight) tTv.SetTextColor(theme.Parse(theme.Primary));
-                    col.AddView(tTv);
-                    if (!string.IsNullOrWhiteSpace(opt.Subtitle))
-                    {
-                        var sTv = BodyText(activity, theme, opt.Subtitle, 12f);
-                        sTv.SetPadding(0, Dp(activity, 2), 0, 0);
-                        col.AddView(sTv);
-                    }
-                    tile.AddView(col);
-
-                    tile.Click += (_, _) =>
+                    if (i > 0) body.AddView(RowDivider(activity, theme));
+                    var tile = PlainRow(activity, theme, opt.Icon, opt.Title, opt.Subtitle, () =>
                     {
                         dlg.Dismiss();
                         opt.OnClick();
-                    };
+                    }, stacked: true);
+                    if (opt.Current) tile.AddView(Icon(activity, UiIconKind.Check, theme.Parse(theme.TextPrimary), 20));
                     body.AddView(tile);
                 }
             });

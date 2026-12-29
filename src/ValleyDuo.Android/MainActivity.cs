@@ -53,6 +53,7 @@ public class MainActivity : AppCompatActivity
     private FrameLayout? _contentHost;
     private ScrollView? _activeScrollView;
     private ModsView? _modsView;
+    private SettingsView? _settingsView;
     private ReleaseUpdateInfo? _pendingAppUpdate;
     private FeaturedModHighlight? _featuredHighlight;
     private LauncherSecondScreen? _secondScreen;
@@ -72,7 +73,7 @@ public class MainActivity : AppCompatActivity
         0 => "Home",
         1 => "Mods",
         2 => "Dual Screen",
-        3 => SavesAndLogsView.ShowingLogs ? "SMAPI Log" : "Saves & Cloud",
+        3 => SavesAndLogsView.ShowingLogs ? "Game log" : "Saves",
         4 => "Settings",
         _ => "Home"
     };
@@ -312,6 +313,11 @@ public class MainActivity : AppCompatActivity
                     _modsView?.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
                     return true;
                 }
+                if (_settingsView != null)
+                {
+                    _settingsView.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
+                    return true;
+                }
                 if (_currentTab == 3)
                 {
                     SavesAndLogsView.ShowingLogs = !SavesAndLogsView.ShowingLogs;
@@ -355,6 +361,7 @@ public class MainActivity : AppCompatActivity
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
         if (_modsView != null) return _modsView.Move(dir);
+        if (_settingsView != null) return _settingsView.Move(dir);
         var root = Window?.DecorView;
         var cur = CurrentFocus;
         if (cur == null)
@@ -448,7 +455,7 @@ public class MainActivity : AppCompatActivity
 
     public void RefreshLauncherSecondScreen()
     {
-        _secondScreen?.ShowOrRefresh(CurrentTabName);
+        _secondScreen?.ShowOrRefresh();
     }
 
     private async void BootstrapOnStartupAsync()
@@ -585,13 +592,6 @@ public class MainActivity : AppCompatActivity
         title.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         bar.AddView(title);
 
-        var hint = UiKit.Pill(
-            this,
-            "B  BACK",
-            theme.Parse(theme.SurfaceElevated),
-            theme.Parse(theme.TextMuted));
-        bar.AddView(hint);
-
         return bar;
     }
 
@@ -655,6 +655,7 @@ public class MainActivity : AppCompatActivity
             return;
         }
         _modsView = null;
+        _settingsView = null;
 
         bool prevSuppress = UiKit.SuppressEntranceAnimations;
         UiKit.SuppressEntranceAnimations = preserveState;
@@ -667,7 +668,7 @@ public class MainActivity : AppCompatActivity
                 1 => _modsView = new ModsView(this, theme),
                 2 => ValleyDuoHubView.Build(this, theme),
                 3 => SavesAndLogsView.Build(this, theme),
-                4 => SettingsView.Build(this, theme),
+                4 => _settingsView = new SettingsView(this, theme),
                 _ => HomeView.Build(this, theme, _pendingAppUpdate, _featuredHighlight)
             };
         }
@@ -676,10 +677,10 @@ public class MainActivity : AppCompatActivity
             UiKit.SuppressEntranceAnimations = prevSuppress;
         }
 
-        _activeScrollView = screen as ScrollView;
+        _activeScrollView = _settingsView?.Pane ?? screen as ScrollView ?? (screen as HomeView.Page)?.Scroll;
         // Inject sub-page header INSIDE the top of the ScrollView so it scrolls naturally in place
         // (never stays pinned/stuck behind cards when scrolling down!)
-        if (_currentTab != 0 && _activeScrollView?.GetChildAt(0) is LinearLayout scrollContent)
+        if (_currentTab != 0 && _settingsView == null && _activeScrollView?.GetChildAt(0) is LinearLayout scrollContent)
         {
             scrollContent.AddView(BuildSubPageTopBar(theme), 0);
         }
@@ -716,7 +717,7 @@ public class MainActivity : AppCompatActivity
                         }
                     }
 
-                    var initial = UiKit.FindViewByFocusKey(hostRef, _currentTab == 0 ? "home:play" : null)
+                    var initial = UiKit.FindViewByFocusKey(hostRef, _currentTab switch { 0 => "home:play", 4 => SettingsView.OpenSectionKey, _ => null })
                         ?? FindFirstFocusable(hostRef);
                     if (initial != null)
                         UiKit.FocusAndScrollIntoView(initial, scrollRef);
@@ -951,7 +952,7 @@ public class MainActivity : AppCompatActivity
                         var tile = new LinearLayout(this) { Orientation = Orientation.Vertical };
                         int tp = UiKit.Dp(this, 8);
                         tile.SetPadding(tp, tp, tp, tp);
-                        UiKit.AttachInteractiveLift(tile, theme, radiusDp: 12f, elevatedSurface: true);
+                        UiKit.AttachInteractiveLift(tile, theme, elevatedSurface: true);
                         var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                         if (c == 0) tLp.RightMargin = UiKit.Dp(this, 10);
                         tile.LayoutParameters = tLp;
@@ -1067,7 +1068,7 @@ public class MainActivity : AppCompatActivity
                         pDlg.Dismiss();
                         UiKit.ShowMessageModal(this, "Auto-Scrape Failed", ex.Message);
                     }
-                }, icon: UiIconKind.Sparkle);
+                }, icon: UiIconKind.Star);
                 var aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
                 aLp.LeftMargin = UiKit.Dp(this, 8);
                 autoBtn.LayoutParameters = aLp;
@@ -1095,12 +1096,12 @@ public class MainActivity : AppCompatActivity
                     if (heroTabBtn == null || logoTabBtn == null) return;
                     bool isHero = activeKind == "heroes";
                     heroTabBtn.Background = isHero
-                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                     heroTabBtn.SetTextColor(isHero ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
                     logoTabBtn.Background = !isHero
-                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                     logoTabBtn.SetTextColor(!isHero ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
                 }
 
@@ -1423,13 +1424,13 @@ public class MainActivity : AppCompatActivity
                     if (qrTabBtn != null && passTabBtn != null)
                     {
                         qrTabBtn.Background = qr
-                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                         qrTabBtn.SetTextColor(qr ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
 
                         passTabBtn.Background = !qr
-                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                         passTabBtn.SetTextColor(!qr ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
                     }
 
@@ -1610,7 +1611,7 @@ public class MainActivity : AppCompatActivity
                 b.Name == "public" ? "public (Recommended)" : b.Name,
                 b.Name == "public" ? $"Latest Desktop 1.6.15  •  Build {b.BuildId}" : $"Build {b.BuildId}",
                 () => StartSteamDepotDownload(b.Name, forceRedownload),
-                Highlight: b.Name == "public"));
+                Current: b.Name == "public"));
 
             UiKit.ShowActionMenu(this, "Select Stardew Valley Branch", "Choose the PC depot branch to download", opts);
         }
