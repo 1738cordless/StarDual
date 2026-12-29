@@ -186,7 +186,7 @@ public static class HomeView
         var cards = new[]
         {
             Card(activity, theme, "hub:mods", UiIconKind.Mods, "Mods", ModsLine(home), () => activity.NavigateToTab(1, returnFocusKey: "hub:mods")),
-            Card(activity, theme, "hub:dual", UiIconKind.DualScreen, "Dual Screen", DetectSecondaryDisplay(activity) ? "Second screen ready" : "No second screen found",
+            Card(activity, theme, "hub:dual", UiIconKind.DualScreen, "Dual Screen", DetectSecondaryDisplay(activity) ? "Second screen ready" : "No second screen",
                 () => activity.NavigateToTab(2, returnFocusKey: "hub:dual")),
             Card(activity, theme, "hub:saves", UiIconKind.Saves, "Saves", home.FarmName == null ? "No farms yet" : home.FarmName,
                 () => activity.NavigateToTab(3, openLogsSubTab: false, returnFocusKey: "hub:saves")),
