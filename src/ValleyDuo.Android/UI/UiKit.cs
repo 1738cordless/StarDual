@@ -952,6 +952,14 @@ public static class UiKit
             DisableSystemFocusWash(this);
         }
 
+        // The card around this view lets its children draw outside it, so without this a long list
+        // slides over the title and the buttons.
+        protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
+        {
+            base.OnSizeChanged(w, h, oldw, oldh);
+            ClipBounds = new Rect(0, 0, w, h);
+        }
+
         protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
         {
             if (MaxHeightPx > 0)
