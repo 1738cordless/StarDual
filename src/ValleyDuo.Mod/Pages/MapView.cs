@@ -27,17 +27,34 @@ public sealed class MapView : View, IForget
     /// <summary>The part of the page that shows map, and where the whole map lies behind it.</summary>
     Rectangle window, whole;
     readonly List<(Rectangle area, string name)> faces = new();
-    Point grabbedAt, wholeAt;
+    Point grabbedAt;
+    Vector2 placeAt;
     bool grabbed, panned;
 
+    /// <summary>Where the zoom started, and how far it has come: 1 is there.</summary>
+    float zoomFrom = 1f, zoomed = 1f;
+    /// <summary>The map's exact place, between whole pixels, so slow movement doesn't jerk.</summary>
+    Vector2 place;
+    /// <summary>How far a flicked map still moves each tick.</summary>
+    Vector2 glide;
+    Point lastAt;
+    int lastTick;
+    readonly SmoothMap smooth = new();
+    readonly List<MapAreaTexture> parts = new();
+    static readonly RasterizerState Cut = new() { ScissorTestEnable = true, CullMode = CullMode.None };
+
     bool Zoomed => step > 0 || shown > 1f;
-    public override int Interval => shown != Steps[step] ? 2 : 0;
+    public override bool Lively => zoomed < 1f || glide != Vector2.Zero || grabbed && panned && Game1.ticks - lastTick < 10;
+    public override int Interval => Lively ? 1 : 0;
 
     void Zoom(int to)
     {
         to = Math.Clamp(to, 0, Steps.Length - 1);
         if (to == step) return;
         step = to;
+        zoomFrom = shown;
+        zoomed = 0f;
+        glide = Vector2.Zero;
         if (step == 0) look = null;
         Game1.playSound("drumkit6");
         S.Redraw();
@@ -65,14 +82,20 @@ public sealed class MapView : View, IForget
                 grabbed = Zoomed && window.Contains(x, y);
                 panned = false;
                 grabbedAt = new Point(x, y);
-                wholeAt = whole.Location;
+                placeAt = place;
+                glide = Vector2.Zero;
+                lastAt = grabbedAt;
+                lastTick = Game1.ticks;
                 return grabbed;
             case TouchKind.Move when grabbed:
                 int dx = x - grabbedAt.X, dy = y - grabbedAt.Y;
                 if (!panned && Math.Abs(dx) + Math.Abs(dy) <= 18) break;
                 panned = true;
-                var at = Inside(new Point(wholeAt.X + dx, wholeAt.Y + dy), whole.Size);
-                look = new Vector2((window.Center.X - at.X) / (float)whole.Width, (window.Center.Y - at.Y) / (float)whole.Height);
+                LookFrom(placeAt + new Vector2(dx, dy));
+                float ticks = Math.Max(1, Game1.ticks - lastTick);
+                glide = Vector2.Lerp(glide, new Vector2(x - lastAt.X, y - lastAt.Y) / ticks, 0.5f);
+                lastAt = new Point(x, y);
+                lastTick = Game1.ticks;
                 break;
             case TouchKind.Up when grabbed && !panned:
                 string name = faces.LastOrDefault(f => f.area.Contains(x, y)).name;
@@ -81,33 +104,53 @@ public sealed class MapView : View, IForget
                 grabbed = false;
                 break;
             default:
+                // Let go while moving, it glides on; let go after a rest, it stays.
+                if (kind != TouchKind.Up || !panned || glide.Length() < 2f || Game1.ticks - lastTick >= 6) glide = Vector2.Zero;
                 grabbed = false;
                 break;
         }
         return true;
     }
 
+    /// <summary>Puts the map's corner there, as far as its edges allow.</summary>
+    void LookFrom(Vector2 corner)
+    {
+        var at = Inside(corner, whole.Size.ToVector2());
+        look = new Vector2((window.Center.X - at.X) / whole.Width, (window.Center.Y - at.Y) / whole.Height);
+        place = at;
+    }
+
     /// <summary>Keeps the map's edges outside the window, so there's never an empty strip.</summary>
-    Point Inside(Point at, Point size) => new(
-        size.X <= window.Width ? window.X + (window.Width - size.X) / 2 : Math.Clamp(at.X, window.Right - size.X, window.X),
-        size.Y <= window.Height ? window.Y + (window.Height - size.Y) / 2 : Math.Clamp(at.Y, window.Bottom - size.Y, window.Y));
+    Vector2 Inside(Vector2 at, Vector2 size) => new(
+        size.X <= window.Width ? window.X + (window.Width - size.X) / 2f : Math.Clamp(at.X, window.Right - size.X, window.X),
+        size.Y <= window.Height ? window.Y + (window.Height - size.Y) / 2f : Math.Clamp(at.Y, window.Bottom - size.Y, window.Y));
 
     // ---------- who is where ----------
 
-    public void Forget() { step = 0; shown = 1f; look = null; faces.Clear(); found.Clear(); pick = null; me = null; foundAt = -999; region = null; }
+    public void Forget() { step = 0; shown = zoomFrom = zoomed = 1f; glide = Vector2.Zero; look = null; smooth.Forget(); faces.Clear(); found.Clear(); pick = null; me = null; foundAt = -999; region = null; }
 
     /// <summary>Opens the map with one villager marked.</summary>
-    public void Show(NPC npc) { pick = npc.Name; look = null; foundAt = -999; S.Open("Map"); }
+    public void Show(NPC npc) { pick = npc.Name; look = null; glide = Vector2.Zero; foundAt = -999; S.Open("Map"); }
 
-    public override void Opened() => foundAt = -999;
+    public override void Opened() { foundAt = -999; glide = Vector2.Zero; grabbed = false; }
 
     // Everyone's position is looked up once a second; walking every location is the dearest thing on this page.
     public override void Tick()
     {
-        if (shown != Steps[step])
+        if (zoomed < 1f)
         {
-            shown = MathHelper.Lerp(shown, Steps[step], 0.25f);
-            if (Math.Abs(shown - Steps[step]) < 0.01f) shown = Steps[step];
+            // Starts and ends gently, and grows by an even share each tick in between.
+            zoomed = Math.Min(1f, zoomed + 1f / 18f);
+            shown = zoomed >= 1f ? Steps[step] : zoomFrom * MathF.Pow(Steps[step] / zoomFrom, MathHelper.SmoothStep(0f, 1f, zoomed));
+            // Each picture shows one drawing late, so the last one is asked for by itself.
+            if (zoomed >= 1f) S.Redraw();
+        }
+        if (!grabbed && glide != Vector2.Zero)
+        {
+            var before = place;
+            LookFrom(place + glide);
+            glide *= 0.93f;
+            if (glide.Length() < 0.5f || place == before) { glide = Vector2.Zero; S.Redraw(); }
         }
         if (Game1.ticks - foundAt < 60 && Game1.ticks >= foundAt) return;
         foundAt = Game1.ticks;
@@ -127,6 +170,7 @@ public sealed class MapView : View, IForget
     public override void Key(ref HashCode h)
     {
         h.Add(pick);
+        h.Add(smooth.Ready);
         if (me is MapAreaPositionWithContext m) h.Add(m.GetMapPixelPosition());
         h.Add(Game1.currentLocation?.NameOrUniqueName);
         foreach (var (npc, at) in found) { h.Add(npc.Name); h.Add(at.GetMapPixelPosition()); }
@@ -142,9 +186,16 @@ public sealed class MapView : View, IForget
         if (region == null) { Ui.Text(b, "There's no map of this place.", r.X + 8, r.Y + 8, Ui.Faint); return; }
         var size = region.GetMapPixelBounds();
         int stripH = 104;
-        // Whole steps of the map's own pixels keep it sharp.
+        parts.Clear();
+        if (region.GetBaseTexture() is MapAreaTexture ground) parts.Add(ground);
+        foreach (var area in region.GetAreas())
+            foreach (var t in area.GetTextures()) if (t.Texture != null) parts.Add(t);
+        Texture2D picture = null;
+        try { picture = smooth.Of(b.GraphicsDevice, region, parts, S.Quality < 1f ? 2 : 4); }
+        catch (Exception ex) { S.Monitor.LogOnce($"Couldn't smooth the map, so it's drawn as it is: {ex}", StardewModdingAPI.LogLevel.Warn); }
+        // Drawn as it is, whole steps of the map's own pixels keep it sharp.
         float k = Math.Min(r.Width / (float)size.Width, (r.Height - stripH) / (float)size.Height);
-        float Whole(float scale) => scale >= 0.5f ? MathF.Floor(scale * 4f) / 4f : scale;
+        float Whole(float scale) => picture == null && !smooth.Working && scale >= 0.5f ? MathF.Floor(scale * 4f) / 4f : scale;
         k = Whole(k);
         int fitH = (int)(size.Height * k);
         k = shown == Steps[step] ? Whole(k * shown) : k * shown;
@@ -157,7 +208,8 @@ public sealed class MapView : View, IForget
         var spot = pick != null && picked.npc != null ? picked.at : me;
         var middle = look ?? (spot is MapAreaPositionWithContext s0 && s0.Data.Region.Id == region.Id
             ? s0.GetMapPixelPosition() / 4f / new Vector2(size.Width, size.Height) : new Vector2(0.5f));
-        var map = whole = new Rectangle(Inside(new Point((int)(window.Center.X - middle.X * w), (int)(window.Center.Y - middle.Y * h)), new Point(w, h)), new Point(w, h));
+        place = Inside(new Vector2(window.Center.X - middle.X * w, window.Center.Y - middle.Y * h), new Vector2(w, h));
+        var map = whole = new Rectangle((int)MathF.Round(place.X), (int)MathF.Round(place.Y), w, h);
         faces.Clear();
 
         Ui.Fill(b, new Rectangle(window.X - 8, window.Y - 8, seenW + 16, seenH + 16), Theme.Edge);
@@ -167,11 +219,17 @@ public sealed class MapView : View, IForget
             var a = t.MapPixelArea;
             b.Draw(Theme.Map(t.Texture), new Rectangle(map.X + (int)(a.X * at4), map.Y + (int)(a.Y * at4), (int)(a.Width * at4), (int)(a.Height * at4)), t.SourceRect, Color.White);
         }
+        if (picture != null)
+            S.Raw(b, window, (matrix, cut) =>
+            {
+                b.GraphicsDevice.ScissorRectangle = cut;
+                b.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, null, Cut, null, matrix);
+                b.Draw(picture, place, null, Color.White, 0f, Vector2.Zero, new Vector2(w / (float)picture.Width, h / (float)picture.Height), SpriteEffects.None, 0f);
+                b.End();
+            });
         S.Clip(b, window, () =>
         {
-            if (region.GetBaseTexture() is MapAreaTexture ground) Part(ground);
-            foreach (var area in region.GetAreas())
-                foreach (var t in area.GetTextures()) Part(t);
+            if (picture == null) foreach (var t in parts) Part(t);
 
             S.Hot(window, () => pick = null, glow: false);
             // People standing together fan out, so every face can be seen and tapped.

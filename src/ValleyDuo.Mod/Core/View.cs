@@ -17,6 +17,9 @@ public abstract class View
     /// <summary>Ticks between redraws while something moves; 0 = only when something changes.</summary>
     public virtual int Interval => 0;
 
+    /// <summary>Follows a finger right now, so it may take more of the game's time than usual to keep up.</summary>
+    public virtual bool Lively => false;
+
     public abstract void Draw(SpriteBatch b, Rectangle r);
 
     /// <summary>Adds what this view shows to the fingerprint that decides whether to redraw.</summary>
