@@ -38,7 +38,8 @@ public static class UiIcons
     public static Drawable Create(Context ctx, UiIconKind kind, Color color, int sizeDp = 20, float strokeDp = 2.0f)
     {
         int px = UiKit.Dp(ctx, sizeDp);
-        float sw = Math.Max(2.2f, UiKit.Dp(ctx, strokeDp));
+        // Thinner lines on small icons, or their details run together.
+        float sw = Math.Max(2.2f, Math.Min(strokeDp, sizeDp * 0.095f) * (ctx.Resources?.DisplayMetrics?.Density ?? 2.5f));
         var d = new VectorCanvasDrawable(kind, color, px, sw);
         d.SetBounds(0, 0, px, px);
         return d;
