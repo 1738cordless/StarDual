@@ -442,8 +442,15 @@ public static class AppUpdaterService
             }
             else if (status != (int)PackageInstallStatus.FailureAborted)
             {
-                _activity.RunOnUiThread(() =>
-                    _onError?.Invoke(string.IsNullOrWhiteSpace(msg) ? $"Install failed (code {status})." : msg));
+                string friendly = string.IsNullOrWhiteSpace(msg) ? $"Install failed (code {status})." : msg;
+                if (friendly.Contains("INCOMPATIBLE", StringComparison.OrdinalIgnoreCase) ||
+                    friendly.Contains("signatures do not match", StringComparison.OrdinalIgnoreCase))
+                {
+                    friendly = "Your installed Valley Duo build was signed by an older temporary key.\n\n" +
+                               "Uninstall Valley Duo once (your /ValleyDuo/ game files, saves, and mods are stored on external storage and stay 100% safe!), " +
+                               "then install the latest release APK from GitHub. Every future in-app update will install cleanly!";
+                }
+                _activity.RunOnUiThread(() => _onError?.Invoke(friendly));
             }
         }
     }
