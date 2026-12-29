@@ -1255,9 +1255,13 @@ public class MainActivity : AppCompatActivity
         try
         {
             var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
-            await SetupService.ImportFromCinderboxAsync(includeGameFiles, includeSaves, includeMods, prog);
+            var keptSaves = await SetupService.ImportFromCinderboxAsync(includeGameFiles, includeSaves, includeMods, prog);
             dlg.Dismiss();
-            ShowToast("Import from Cinderbox complete!");
+            if (keptSaves.Count > 0)
+                UiKit.ShowMessageModal(this, "Import Finished",
+                    $"These saves were not copied, because Valley Duo already has a different save with the same name:\n\n{string.Join("\n", keptSaves)}\n\nYour Valley Duo saves were not changed.");
+            else
+                ShowToast("Import from Cinderbox complete!");
             RefreshCurrentTab(preserveState: true);
         }
         catch (Exception ex)
