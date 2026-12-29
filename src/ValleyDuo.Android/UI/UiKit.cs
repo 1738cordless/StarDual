@@ -168,6 +168,51 @@ public static class UiKit
         return row;
     }
 
+    public static LinearLayout SliderRow(
+        Context ctx,
+        ValleyTheme theme,
+        string title,
+        float min,
+        float max,
+        float current,
+        Func<float, string> formatValue,
+        Action<float> onChanged)
+    {
+        var box = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        box.SetPadding(0, Dp(ctx, 8), 0, Dp(ctx, 8));
+
+        var header = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+        header.SetGravity(GravityFlags.CenterVertical);
+
+        var lbl = TitleText(ctx, theme, title, 14f);
+        lbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        var valTv = BodyText(ctx, theme, formatValue(current), 13f);
+        valTv.SetTextColor(theme.Parse(theme.Primary));
+        valTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        header.AddView(lbl);
+        header.AddView(valTv);
+        box.AddView(header);
+
+        var seek = new SeekBar(ctx)
+        {
+            Max = 100,
+            Progress = (int)Math.Clamp(Math.Round((current - min) / (max - min) * 100f), 0, 100),
+            Focusable = true
+        };
+        var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        sLp.TopMargin = Dp(ctx, 4);
+        seek.LayoutParameters = sLp;
+        seek.ProgressChanged += (_, e) =>
+        {
+            if (!e.FromUser) return;
+            float val = min + (e.Progress / 100f) * (max - min);
+            valTv.Text = formatValue(val);
+            onChanged(val);
+        };
+        box.AddView(seek);
+        return box;
+    }
+
     public static View Divider(Context ctx, ValleyTheme theme)
     {
         var v = new View(ctx);

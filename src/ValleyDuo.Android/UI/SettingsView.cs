@@ -72,10 +72,17 @@ public static class SettingsView
         stLp.TopMargin = UiKit.Dp(activity, 10);
         stBtns.LayoutParameters = stLp;
 
-        stBtns.AddView(UiKit.PrimaryButton(activity, theme, "Steam Download / Sign In", () => activity.OpenSteamDownloadDialog()));
+        stBtns.AddView(UiKit.PrimaryButton(activity, theme,
+            SteamAuthService.IsSignedIn ? "Download / Verify PC Files" : "Sign in with Steam",
+            () =>
+            {
+                if (SteamAuthService.IsSignedIn) activity.OpenSteamGameDownloadFlow();
+                else activity.OpenSteamSignInDialog();
+            }));
+
         if (AppPaths.HasCinderboxGameFiles)
         {
-            var imp = UiKit.SecondaryButton(activity, theme, "Import from Cinderbox", () => activity.PromptImportFromCinderbox());
+            var imp = UiKit.SecondaryButton(activity, theme, "Import Cinderbox", () => activity.PromptImportFromCinderbox());
             var ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             ilp.LeftMargin = UiKit.Dp(activity, 8);
             imp.LayoutParameters = ilp;
@@ -83,22 +90,27 @@ public static class SettingsView
         }
         steamCard.AddView(stBtns);
 
-        if (!string.IsNullOrWhiteSpace(cfg.SteamAccountName))
+        var stRow2 = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var st2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        st2Lp.TopMargin = UiKit.Dp(activity, 8);
+        stRow2.LayoutParameters = st2Lp;
+
+        stRow2.AddView(UiKit.SecondaryButton(activity, theme, "Import Folder / microSD", () => activity.PromptImportGameFilesFolder()));
+
+        if (SteamAuthService.IsSignedIn)
         {
-            var signOutBtn = UiKit.SecondaryButton(activity, theme, "Sign Out of Steam", () =>
+            var signOutBtn = UiKit.SecondaryButton(activity, theme, "Sign Out", () =>
             {
-                cfg.SteamAccountName = "";
-                cfg.SteamRefreshToken = "";
-                cfg.SteamGuardData = "";
-                ConfigManager.Save();
+                SteamAuthService.SignOut();
                 activity.ShowToast("Signed out of Steam.");
                 activity.RefreshCurrentTab();
             }, danger: true);
             var soLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-            soLp.TopMargin = UiKit.Dp(activity, 8);
+            soLp.LeftMargin = UiKit.Dp(activity, 8);
             signOutBtn.LayoutParameters = soLp;
-            steamCard.AddView(signOutBtn);
+            stRow2.AddView(signOutBtn);
         }
+        steamCard.AddView(stRow2);
         root.AddView(steamCard);
 
         // 3. Controls & Fixes (full Cinderbox control parity + enhancements)
@@ -140,6 +152,10 @@ public static class SettingsView
         ctrlCard.AddView(styleRow);
 
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Auto-Hide Joypad with Physical Controller", "Hides on-screen stick & buttons the moment a handheld gamepad is pressed.", cfg.AutoHideJoypadWithController, v => { cfg.AutoHideJoypadWithController = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joystick Sensitivity", 0.5f, 2.0f, cfg.JoystickSensitivity, v => $"{v:F2}x", v => { cfg.JoystickSensitivity = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joypad Opacity", 0.2f, 1.0f, cfg.JoypadOpacity, v => $"{(int)(v * 100)}%", v => { cfg.JoypadOpacity = v; ConfigManager.Save(); }));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Hold-to-Split & Attach/Detach Bait", "Long-press an inventory slot to split stacks or attach bait/tackle (same-slot guarded).", cfg.EnableHoldToSplit, v => { cfg.EnableHoldToSplit = v; ConfigManager.Save(); }));
         ctrlCard.AddView(UiKit.Divider(activity, theme));

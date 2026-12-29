@@ -22,6 +22,44 @@ public enum CloudSyncState
     LocalNewer
 }
 
+public sealed class CloudFileDescriptor
+{
+    public string FileName { get; set; } = "";
+    public string PathPrefix { get; set; } = "";
+    public byte[] Sha1 { get; set; } = Array.Empty<byte>();
+    public long SizeBytes { get; set; }
+    public DateTimeOffset Timestamp { get; set; }
+
+    public string FullPath
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(PathPrefix)) return FileName;
+            return PathPrefix.EndsWith("/") ? $"{PathPrefix}{FileName}" : $"{PathPrefix}/{FileName}";
+        }
+    }
+
+    public string BaseName
+    {
+        get
+        {
+            var norm = FileName.Replace('\\', '/');
+            int slash = norm.LastIndexOf('/');
+            return slash >= 0 ? norm.Substring(slash + 1) : norm;
+        }
+    }
+
+    public string? SaveFolderName
+    {
+        get
+        {
+            var parts = FullPath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            // Canonical path: "%WinAppDataRoaming%StardewValley/Saves/<SaveFolder>/<File>"
+            return parts.Length >= 2 ? parts[^2] : null;
+        }
+    }
+}
+
 public sealed class CloudSaveSlotStatus
 {
     public string FolderName { get; set; } = "";
@@ -30,7 +68,7 @@ public sealed class CloudSaveSlotStatus
     public DateTimeOffset? LocalTimestamp { get; set; }
     public long CloudTotalBytes { get; set; }
     public long LocalTotalBytes { get; set; }
-    public List<string> CloudFiles { get; set; } = new();
+    public List<CloudFileDescriptor> CloudFiles { get; set; } = new();
     public string StateLabel => State switch
     {
         CloudSyncState.InSync => "In Sync",
@@ -43,18 +81,19 @@ public sealed class CloudSaveSlotStatus
 }
 
 /// <summary>
-/// Steam Cloud Save Sync for Stardew Valley (AppID 413150) powered by SteamKit2 CCloud unified messages.
-/// Supports enumerating cloud saves, conflict detection (Cloud vs Local timestamps), pulling from Steam Cloud
-/// (with automatic local backup before overwrite), and pushing local saves back to Steam Cloud.
+/// Full Stardew Valley (AppID 413150) Steam Cloud Save Sync using SteamKit2 CCloud Auto-Cloud protocol:
+/// - Enumerates via Cloud.GetAppFileChangelist#1 (preserving exact %WinAppDataRoaming%StardewValley/Saves/ prefixes!)
+/// - SHA-1 comparison + timestamp conflict detection
+/// - Pull with automatic pre-overwrite ZIP backup and GZip/ZIP decompression for SDV 1.6+ XML saves
+/// - Delta Push preserving canonical %WinAppDataRoaming%StardewValley/Saves/<Folder>/<File> paths so PC & Steam Deck see saves immediately!
 /// </summary>
 public static class SteamCloudSyncService
 {
     private const uint StardewAppId = 413150;
+    private const string CanonicalPrefix = "%WinAppDataRoaming%StardewValley/Saves";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    public static bool HasSavedSteamSession =>
-        !string.IsNullOrWhiteSpace(ConfigManager.Current.SteamAccountName) &&
-        !string.IsNullOrWhiteSpace(ConfigManager.Current.SteamRefreshToken);
+    public static bool HasSavedSteamSession => SteamAuthService.IsSignedIn;
 
     private sealed class CloudSession : IDisposable
     {
@@ -84,10 +123,10 @@ public static class SteamCloudSyncService
 
         public static async Task<CloudSession> ConnectAndLogOnAsync(CancellationToken ct)
         {
-            var cfg = ConfigManager.Current;
-            if (string.IsNullOrWhiteSpace(cfg.SteamAccountName) || string.IsNullOrWhiteSpace(cfg.SteamRefreshToken))
-                throw new InvalidOperationException("Please sign in with Steam first (in Settings > Steam or Game Setup).");
+            if (!SteamAuthService.IsSignedIn)
+                throw new InvalidOperationException("Please sign in with Steam first.");
 
+            var cfg = ConfigManager.Current;
             var steamCfg = SteamConfiguration.Create(b => b.WithProtocolTypes(ProtocolTypes.WebSocket));
             var client = new SteamClient(steamCfg);
             var callbacks = new CallbackManager(client);
@@ -126,7 +165,7 @@ public static class SteamCloudSyncService
 
                 var logon = await loggedOnTcs.Task.WaitAsync(TimeSpan.FromSeconds(25), ct);
                 if (logon.Result != EResult.OK)
-                    throw new Exception($"Steam sign-in failed ({logon.Result}). Please re-authenticate in Settings > Steam.");
+                    throw new Exception($"Steam sign-in failed ({logon.Result}). Please re-authenticate in Settings.");
 
                 return new CloudSession(client, unified, pumpTask, pumpCts);
             }
@@ -139,33 +178,73 @@ public static class SteamCloudSyncService
             }
         }
 
-        public async Task<List<CCloud_UserFile>> EnumerateAllFilesAsync(CancellationToken ct)
+        public async Task<List<CloudFileDescriptor>> ListCloudFilesAsync(CancellationToken ct)
         {
-            var all = new List<CCloud_UserFile>();
-            uint startIndex = 0;
-            const uint pageSize = 500;
-
-            while (true)
+            var results = new List<CloudFileDescriptor>();
+            try
             {
-                ct.ThrowIfCancellationRequested();
-                var body = await SendCloudAsync<CCloud_EnumerateUserFiles_Request, CCloud_EnumerateUserFiles_Response>(
-                    "EnumerateUserFiles",
-                    new CCloud_EnumerateUserFiles_Request
+                var body = await SendCloudAsync<CCloud_GetAppFileChangelist_Request, CCloud_GetAppFileChangelist_Response>(
+                    "GetAppFileChangelist",
+                    new CCloud_GetAppFileChangelist_Request
                     {
                         appid = StardewAppId,
-                        start_index = startIndex,
-                        count = pageSize
+                        synced_change_number = 0
                     });
 
-                if (body.files == null || body.files.Count == 0)
-                    break;
+                var prefixes = body.path_prefixes ?? new List<string>();
+                foreach (var f in body.files ?? Enumerable.Empty<CCloud_AppFileInfo>())
+                {
+                    // Skip deleted/forgotten entries
+                    if (f.persist_state != ECloudStoragePersistState.k_ECloudStoragePersistStatePersisted)
+                        continue;
 
-                all.AddRange(body.files);
-                startIndex += (uint)body.files.Count;
-                if (body.files.Count < pageSize)
-                    break;
+                    string prefix = (int)f.path_prefix_index < prefixes.Count
+                        ? prefixes[(int)f.path_prefix_index]
+                        : "";
+
+                    results.Add(new CloudFileDescriptor
+                    {
+                        FileName = (f.file_name ?? "").Replace('\\', '/'),
+                        PathPrefix = prefix.Replace('\\', '/'),
+                        Sha1 = f.sha_file ?? Array.Empty<byte>(),
+                        SizeBytes = f.raw_file_size,
+                        Timestamp = DateTimeOffset.FromUnixTimeSeconds((long)f.time_stamp)
+                    });
+                }
             }
-            return all;
+            catch
+            {
+                // Fallback to EnumerateUserFiles if GetAppFileChangelist is unavailable
+                uint startIndex = 0;
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var body = await SendCloudAsync<CCloud_EnumerateUserFiles_Request, CCloud_EnumerateUserFiles_Response>(
+                        "EnumerateUserFiles",
+                        new CCloud_EnumerateUserFiles_Request
+                        {
+                            appid = StardewAppId,
+                            start_index = startIndex,
+                            count = 500
+                        });
+                    if (body.files == null || body.files.Count == 0) break;
+                    foreach (var f in body.files)
+                    {
+                        results.Add(new CloudFileDescriptor
+                        {
+                            FileName = (f.filename ?? "").Replace('\\', '/'),
+                            PathPrefix = "",
+                            Sha1 = Array.Empty<byte>(),
+                            SizeBytes = f.file_size,
+                            Timestamp = DateTimeOffset.FromUnixTimeSeconds((long)f.timestamp)
+                        });
+                    }
+                    startIndex += (uint)body.files.Count;
+                    if (body.files.Count < 500) break;
+                }
+            }
+
+            return results;
         }
 
         public void Dispose()
@@ -181,22 +260,21 @@ public static class SteamCloudSyncService
     {
         AppPaths.EnsureDirectories();
         using var session = await CloudSession.ConnectAndLogOnAsync(ct);
-        var cloudFiles = await session.EnumerateAllFilesAsync(ct);
+        var allCloudFiles = await session.ListCloudFilesAsync(ct);
 
-        var cloudBySlot = new Dictionary<string, List<CCloud_UserFile>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in cloudFiles)
-        {
-            var norm = (f.filename ?? "").Replace('\\', '/').TrimStart('/');
-            if (norm.StartsWith("Saves/", StringComparison.OrdinalIgnoreCase))
-                norm = norm.Substring(6);
-            int slash = norm.IndexOf('/');
-            if (slash <= 0) continue;
-
-            var slot = norm.Substring(0, slash);
-            if (!cloudBySlot.TryGetValue(slot, out var list))
-                cloudBySlot[slot] = list = new();
-            list.Add(f);
-        }
+        // Group by save folder name & deduplicate preferring canonical %WinAppDataRoaming% prefix
+        var cloudBySlot = allCloudFiles
+            .Where(f => !string.IsNullOrWhiteSpace(f.SaveFolderName)
+                && !f.SaveFolderName!.Equals("Saves", StringComparison.OrdinalIgnoreCase)
+                && !f.SaveFolderName!.Equals("StardewValley", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(f => f.SaveFolderName!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.GroupBy(x => x.BaseName, StringComparer.OrdinalIgnoreCase)
+                    .Select(dupes => dupes.FirstOrDefault(d => d.FullPath.Contains("%WinAppDataRoaming%", StringComparison.OrdinalIgnoreCase))
+                                     ?? dupes.OrderByDescending(d => d.Timestamp).First())
+                    .ToList(),
+                StringComparer.OrdinalIgnoreCase);
 
         var localSlots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (Directory.Exists(AppPaths.Saves))
@@ -214,26 +292,39 @@ public static class SteamCloudSyncService
             bool hasCloud = cloudBySlot.TryGetValue(slot, out var cFiles) && cFiles.Count > 0;
             bool hasLocal = localSlots.TryGetValue(slot, out var localDir) && Directory.Exists(localDir);
 
-            DateTimeOffset? cloudTs = hasCloud
-                ? DateTimeOffset.FromUnixTimeSeconds(cFiles!.Max(x => (long)x.timestamp))
-                : null;
-            long cloudBytes = hasCloud ? cFiles!.Sum(x => (long)x.file_size) : 0;
+            DateTimeOffset? cloudTs = hasCloud ? cFiles!.Max(x => x.Timestamp) : null;
+            long cloudBytes = hasCloud ? cFiles!.Sum(x => x.SizeBytes) : 0;
 
             DateTimeOffset? localTs = null;
             long localBytes = 0;
+            bool shaExactMatch = false;
+
             if (hasLocal)
             {
-                var lFiles = Directory.GetFiles(localDir!, "*", SearchOption.AllDirectories);
+                var lFiles = Directory.GetFiles(localDir!, "*", SearchOption.TopDirectoryOnly)
+                    .Where(f => !Path.GetFileName(f).EndsWith("_old", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+
                 if (lFiles.Length > 0)
                 {
                     localTs = lFiles.Select(f => new DateTimeOffset(File.GetLastWriteTimeUtc(f), TimeSpan.Zero)).Max();
                     localBytes = lFiles.Sum(f => new FileInfo(f).Length);
+
+                    // Check exact SHA-1 match against cloud SaveGameInfo + main save file
+                    if (hasCloud && cFiles!.All(cf => cf.Sha1.Length == 20))
+                    {
+                        var localByBase = lFiles.ToDictionary(Path.GetFileName, f => f, StringComparer.OrdinalIgnoreCase);
+                        shaExactMatch = cFiles!.All(cf =>
+                            localByBase.TryGetValue(cf.BaseName, out var lp) &&
+                            SHA1.HashData(File.ReadAllBytes(lp)).SequenceEqual(cf.Sha1));
+                    }
                 }
             }
 
             CloudSyncState state;
             if (hasCloud && !hasLocal) state = CloudSyncState.CloudOnly;
             else if (!hasCloud && hasLocal) state = CloudSyncState.LocalOnly;
+            else if (shaExactMatch) state = CloudSyncState.InSync;
             else if (cloudTs.HasValue && localTs.HasValue)
             {
                 var diff = (cloudTs.Value - localTs.Value).TotalSeconds;
@@ -251,7 +342,7 @@ public static class SteamCloudSyncService
                 LocalTimestamp = localTs,
                 CloudTotalBytes = cloudBytes,
                 LocalTotalBytes = localBytes,
-                CloudFiles = hasCloud ? cFiles!.Select(x => x.filename).ToList() : new()
+                CloudFiles = hasCloud ? cFiles! : new()
             });
         }
 
@@ -277,18 +368,18 @@ public static class SteamCloudSyncService
         Directory.CreateDirectory(localDir);
 
         int idx = 0;
-        foreach (var cloudFileName in slot.CloudFiles)
+        foreach (var cf in slot.CloudFiles)
         {
             ct.ThrowIfCancellationRequested();
             idx++;
-            progress?.Report($"Pulling {idx}/{slot.CloudFiles.Count}: {Path.GetFileName(cloudFileName)}...");
+            progress?.Report($"Pulling {idx}/{slot.CloudFiles.Count}: {cf.BaseName}...");
 
             var body = await session.SendCloudAsync<CCloud_ClientFileDownload_Request, CCloud_ClientFileDownload_Response>(
                 "ClientFileDownload",
                 new CCloud_ClientFileDownload_Request
                 {
                     appid = StardewAppId,
-                    filename = cloudFileName
+                    filename = cf.FullPath
                 });
             if (string.IsNullOrWhiteSpace(body.url_host)) continue;
 
@@ -303,33 +394,12 @@ public static class SteamCloudSyncService
             httpResp.EnsureSuccessStatusCode();
             var data = await httpResp.Content.ReadAsByteArrayAsync(ct);
 
-            if (body.raw_file_size > 0 && body.raw_file_size != body.file_size
-                && data.Length >= 4 && data[0] == 0x50 && data[1] == 0x4B && data[2] == 0x03 && data[3] == 0x04)
-            {
-                using var ms = new MemoryStream(data);
-                using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
-                var entry = zip.Entries.FirstOrDefault();
-                if (entry != null)
-                {
-                    using var es = entry.Open();
-                    using var outMs = new MemoryStream();
-                    es.CopyTo(outMs);
-                    data = outMs.ToArray();
-                }
-            }
+            data = DecompressIfNeeded(data);
 
-            var norm = cloudFileName.Replace('\\', '/').TrimStart('/');
-            if (norm.StartsWith("Saves/", StringComparison.OrdinalIgnoreCase))
-                norm = norm.Substring(6);
-
-            var destPath = Path.Combine(AppPaths.Saves, norm.Replace('/', Path.DirectorySeparatorChar));
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            var destPath = Path.Combine(localDir, cf.BaseName);
             await File.WriteAllBytesAsync(destPath, data, ct);
 
-            if (slot.CloudTimestamp.HasValue)
-            {
-                try { File.SetLastWriteTimeUtc(destPath, slot.CloudTimestamp.Value.UtcDateTime); } catch { }
-            }
+            try { File.SetLastWriteTimeUtc(destPath, cf.Timestamp.UtcDateTime); } catch { }
         }
 
         progress?.Report($"Pulled '{slot.FolderName}' from Steam Cloud!");
@@ -344,138 +414,201 @@ public static class SteamCloudSyncService
         if (!Directory.Exists(localDir))
             throw new DirectoryNotFoundException($"Local save folder '{folderName}' not found.");
 
-        var files = Directory.GetFiles(localDir, "*", SearchOption.AllDirectories)
-            .Where(f => !Path.GetFileName(f).EndsWith("_old", StringComparison.OrdinalIgnoreCase))
+        var localFiles = Directory.GetFiles(localDir, "*", SearchOption.TopDirectoryOnly)
+            .Where(f => !Path.GetFileName(f).EndsWith("_old", StringComparison.OrdinalIgnoreCase)
+                     && !Path.GetFileName(f).StartsWith(".", StringComparison.Ordinal))
             .ToList();
 
-        if (files.Count == 0)
-            throw new InvalidOperationException("No files found inside this save folder.");
+        if (localFiles.Count == 0)
+            throw new InvalidOperationException("No save files found inside this folder.");
 
         using var session = await CloudSession.ConnectAndLogOnAsync(ct);
+        var existingAll = await session.ListCloudFilesAsync(ct);
 
-        var existing = await session.EnumerateAllFilesAsync(ct);
-        bool useSavesPrefix = existing.Any(f => (f.filename ?? "").StartsWith("Saves/", StringComparison.OrdinalIgnoreCase));
+        // Match Cinderbox-Companion's CloudUploadPlan: preserve canonical %WinAppDataRoaming%StardewValley/Saves/<Folder>/<File>
+        var existingInSlot = existingAll
+            .Where(f => string.Equals(f.SaveFolderName, folderName, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(f => f.BaseName, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                g => g.Key,
+                g => g.FirstOrDefault(x => x.FullPath.Contains("%WinAppDataRoaming%", StringComparison.OrdinalIgnoreCase)) ?? g.First(),
+                StringComparer.OrdinalIgnoreCase);
 
-        var uploadItems = files.Select(f =>
+        var targetDirectory = existingInSlot.Values
+            .FirstOrDefault(x => x.FullPath.Contains("%WinAppDataRoaming%", StringComparison.OrdinalIgnoreCase))
+            ?.FullPath is string canonPath && canonPath.Contains('/')
+                ? canonPath.Substring(0, canonPath.LastIndexOf('/'))
+                : $"{CanonicalPrefix}/{folderName}";
+
+        var uploadPlan = new List<(string LocalPath, string CloudFullPath, byte[] Data, byte[] Sha1)>();
+        foreach (var filePath in localFiles)
         {
-            var rel = Path.GetRelativePath(AppPaths.Saves, f).Replace('\\', '/');
-            var cloudPath = useSavesPrefix ? $"Saves/{rel}" : rel;
-            return (LocalPath: f, CloudPath: cloudPath);
-        }).ToList();
+            var baseName = Path.GetFileName(filePath);
+            var bytes = await File.ReadAllBytesAsync(filePath, ct);
+            var sha = SHA1.HashData(bytes);
+
+            if (existingInSlot.TryGetValue(baseName, out var remote) && remote.Sha1.SequenceEqual(sha))
+                continue; // Already identical on Steam Cloud!
+
+            var cloudFullPath = remote?.FullPath ?? $"{targetDirectory}/{baseName}";
+            uploadPlan.Add((filePath, cloudFullPath, bytes, sha));
+        }
+
+        if (uploadPlan.Count == 0)
+        {
+            progress?.Report($"'{folderName}' is already up to date on Steam Cloud!");
+            return;
+        }
 
         ulong batchId = 0;
+        var batchReq = new CCloud_BeginAppUploadBatch_Request
+        {
+            appid = StardewAppId,
+            machine_name = "ValleyDuo-Android"
+        };
+        foreach (var item in uploadPlan)
+            batchReq.files_to_upload.Add(item.CloudFullPath);
+
+        var batchResp = await session.SendCloudAsync<CCloud_BeginAppUploadBatch_Request, CCloud_BeginAppUploadBatch_Response>(
+            "BeginAppUploadBatch", batchReq);
+        batchId = batchResp.batch_id;
+
+        bool batchOk = false;
         try
         {
-            var batchReq = new CCloud_BeginAppUploadBatch_Request
+            int idx = 0;
+            foreach (var (localPath, cloudFullPath, bytes, sha1) in uploadPlan)
             {
-                appid = StardewAppId,
-                machine_name = "ValleyDuo-Android"
-            };
-            foreach (var item in uploadItems)
-                batchReq.files_to_upload.Add(item.CloudPath);
+                ct.ThrowIfCancellationRequested();
+                idx++;
+                progress?.Report($"Pushing {idx}/{uploadPlan.Count}: {Path.GetFileName(localPath)}...");
 
-            var batchResp = await session.SendCloudAsync<CCloud_BeginAppUploadBatch_Request, CCloud_BeginAppUploadBatch_Response>(
-                "BeginAppUploadBatch", batchReq);
-            batchId = batchResp.batch_id;
-        }
-        catch { }
-
-        int idx = 0;
-        foreach (var (localPath, cloudPath) in uploadItems)
-        {
-            ct.ThrowIfCancellationRequested();
-            idx++;
-            progress?.Report($"Pushing {idx}/{uploadItems.Count}: {Path.GetFileName(localPath)}...");
-
-            var bytes = await File.ReadAllBytesAsync(localPath, ct);
-            var sha1 = SHA1.HashData(bytes);
-            var ts = (ulong)new DateTimeOffset(File.GetLastWriteTimeUtc(localPath), TimeSpan.Zero).ToUnixTimeSeconds();
-
-            var beginReq = new CCloud_ClientBeginFileUpload_Request
-            {
-                appid = StardewAppId,
-                filename = cloudPath,
-                file_size = (uint)bytes.Length,
-                raw_file_size = (uint)bytes.Length,
-                file_sha = sha1,
-                time_stamp = ts,
-                can_encrypt = false,
-                is_shared_file = false,
-                upload_batch_id = batchId
-            };
-
-            CCloud_ClientBeginFileUpload_Response beginBody;
-            try
-            {
-                beginBody = await session.SendCloudAsync<CCloud_ClientBeginFileUpload_Request, CCloud_ClientBeginFileUpload_Response>(
-                    "ClientBeginFileUpload", beginReq);
-            }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("DuplicateRequest", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            bool ok = false;
-            try
-            {
-                foreach (var block in beginBody.block_requests)
+                var ts = (ulong)new DateTimeOffset(File.GetLastWriteTimeUtc(localPath), TimeSpan.Zero).ToUnixTimeSeconds();
+                var beginReq = new CCloud_ClientBeginFileUpload_Request
                 {
-                    var scheme = block.use_https ? "https" : "http";
-                    var url = $"{scheme}://{block.url_host}{block.url_path}";
-                    var method = block.http_method == 2 ? HttpMethod.Post : HttpMethod.Put;
+                    appid = StardewAppId,
+                    filename = cloudFullPath,
+                    file_size = (uint)bytes.Length,
+                    raw_file_size = (uint)bytes.Length,
+                    file_sha = sha1,
+                    time_stamp = ts,
+                    can_encrypt = false,
+                    is_shared_file = false,
+                    upload_batch_id = batchId
+                };
 
-                    byte[] payload = block.explicit_body_data?.Length > 0
-                        ? block.explicit_body_data
-                        : bytes[(int)block.block_offset..((int)block.block_offset + (int)block.block_length)];
-
-                    using var req = new HttpRequestMessage(method, url)
-                    {
-                        Content = new ByteArrayContent(payload)
-                    };
-                    req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-                    req.Content.Headers.ContentLength = payload.Length;
-                    foreach (var h in block.request_headers)
-                        req.Headers.TryAddWithoutValidation(h.name, h.value);
-
-                    using var httpResp = await Http.SendAsync(req, ct);
-                    httpResp.EnsureSuccessStatusCode();
-                }
-                ok = true;
-            }
-            finally
-            {
+                CCloud_ClientBeginFileUpload_Response beginBody;
                 try
+                {
+                    beginBody = await session.SendCloudAsync<CCloud_ClientBeginFileUpload_Request, CCloud_ClientBeginFileUpload_Response>(
+                        "ClientBeginFileUpload", beginReq);
+                }
+                catch (InvalidOperationException ex) when (ex.Message.Contains("DuplicateRequest", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                bool fileOk = false;
+                try
+                {
+                    foreach (var block in beginBody.block_requests)
+                    {
+                        var scheme = block.use_https ? "https" : "http";
+                        var url = $"{scheme}://{block.url_host}{block.url_path}";
+                        var method = block.http_method == 2 ? HttpMethod.Post : HttpMethod.Put;
+
+                        byte[] payload = block.explicit_body_data?.Length > 0
+                            ? block.explicit_body_data
+                            : bytes[(int)block.block_offset..((int)block.block_offset + (int)block.block_length)];
+
+                        using var req = new HttpRequestMessage(method, url)
+                        {
+                            Content = new ByteArrayContent(payload)
+                        };
+                        req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                        req.Content.Headers.ContentLength = payload.Length;
+                        foreach (var h in block.request_headers)
+                            req.Headers.TryAddWithoutValidation(h.name, h.value);
+
+                        using var httpResp = await Http.SendAsync(req, ct);
+                        httpResp.EnsureSuccessStatusCode();
+                    }
+                    fileOk = true;
+                }
+                finally
                 {
                     await session.SendCloudAsync<CCloud_ClientCommitFileUpload_Request, CCloud_ClientCommitFileUpload_Response>(
                         "ClientCommitFileUpload",
                         new CCloud_ClientCommitFileUpload_Request
                         {
-                            transfer_succeeded = ok,
+                            transfer_succeeded = fileOk,
                             appid = StardewAppId,
                             file_sha = sha1,
-                            filename = cloudPath
+                            filename = cloudFullPath
+                        });
+                }
+            }
+
+            batchOk = true;
+            progress?.Report($"Pushed '{folderName}' ({uploadPlan.Count} changed file(s)) to Steam Cloud!");
+        }
+        finally
+        {
+            if (batchId != 0)
+            {
+                try
+                {
+                    await session.SendCloudAsync<CCloud_CompleteAppUploadBatch_Request, CCloud_CompleteAppUploadBatch_Response>(
+                        "CompleteAppUploadBatchBlocking",
+                        new CCloud_CompleteAppUploadBatch_Request
+                        {
+                            appid = StardewAppId,
+                            batch_id = batchId,
+                            batch_eresult = (uint)(batchOk ? EResult.OK : EResult.Fail)
                         });
                 }
                 catch { }
             }
         }
+    }
 
-        if (batchId != 0)
+    private static byte[] DecompressIfNeeded(byte[] raw)
+    {
+        if (raw.Length < 4) return raw;
+
+        // GZip magic header: 1F 8B (Stardew Valley 1.6+ Steam Cloud saves)
+        if (raw[0] == 0x1F && raw[1] == 0x8B)
         {
             try
             {
-                await session.SendCloudAsync<CCloud_CompleteAppUploadBatch_Request, CCloud_CompleteAppUploadBatch_Response>(
-                    "CompleteAppUploadBatchBlocking",
-                    new CCloud_CompleteAppUploadBatch_Request
-                    {
-                        appid = StardewAppId,
-                        batch_id = batchId,
-                        batch_eresult = (uint)EResult.OK
-                    });
+                using var ms = new MemoryStream(raw);
+                using var gz = new GZipStream(ms, CompressionMode.Decompress);
+                using var outMs = new MemoryStream();
+                gz.CopyTo(outMs);
+                return outMs.ToArray();
             }
-            catch { }
+            catch { return raw; }
         }
 
-        progress?.Report($"Pushed '{folderName}' to Steam Cloud!");
+        // ZIP magic header: PK\x03\x04
+        if (raw[0] == 0x50 && raw[1] == 0x4B && raw[2] == 0x03 && raw[3] == 0x04)
+        {
+            try
+            {
+                using var ms = new MemoryStream(raw);
+                using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
+                var entry = zip.Entries.FirstOrDefault();
+                if (entry != null)
+                {
+                    using var es = entry.Open();
+                    using var outMs = new MemoryStream();
+                    es.CopyTo(outMs);
+                    return outMs.ToArray();
+                }
+            }
+            catch { return raw; }
+        }
+
+        return raw;
     }
 }

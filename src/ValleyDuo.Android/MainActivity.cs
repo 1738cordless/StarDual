@@ -181,14 +181,11 @@ public class MainActivity : AppCompatActivity
 
     private sealed class SafeInsetsListener : Java.Lang.Object, IOnApplyWindowInsetsListener
     {
-        public WindowInsetsCompat? OnApplyWindowInsets(View? v, WindowInsetsCompat? insets)
+        public WindowInsetsCompat OnApplyWindowInsets(View v, WindowInsetsCompat insets)
         {
-            if (v != null && insets != null)
-            {
-                var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.DisplayCutout());
-                if (bars != null)
-                    v.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
-            }
+            var bars = insets.GetInsets(WindowInsetsCompat.Type.SystemBars() | WindowInsetsCompat.Type.DisplayCutout());
+            if (bars != null)
+                v.SetPadding(bars.Left, bars.Top, bars.Right, bars.Bottom);
             return insets;
         }
     }
@@ -198,7 +195,14 @@ public class MainActivity : AppCompatActivity
         var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
         bar.SetGravity(GravityFlags.CenterVertical);
         bar.SetBackgroundColor(theme.Parse(theme.NavBackground));
-        bar.SetPadding(UiKit.Dp(this, 16), UiKit.Dp(this, 12), UiKit.Dp(this, 16), UiKit.Dp(this, 12));
+        bar.SetPadding(UiKit.Dp(this, 14), UiKit.Dp(this, 10), UiKit.Dp(this, 16), UiKit.Dp(this, 10));
+
+        var logo = new ImageView(this);
+        logo.SetImageResource(Resource.Mipmap.ic_launcher);
+        var logoLp = new LinearLayout.LayoutParams(UiKit.Dp(this, 30), UiKit.Dp(this, 30));
+        logoLp.RightMargin = UiKit.Dp(this, 10);
+        logo.LayoutParameters = logoLp;
+        bar.AddView(logo);
 
         var brand = UiKit.TitleText(this, theme, "VALLEY DUO", 16f);
         brand.SetTextColor(theme.Parse(theme.Primary));
@@ -221,18 +225,28 @@ public class MainActivity : AppCompatActivity
 
         if (isLandscape)
         {
-            nav.LayoutParameters = new LinearLayout.LayoutParams(UiKit.Dp(this, 184), ViewGroup.LayoutParams.MatchParent);
-            nav.SetPadding(UiKit.Dp(this, 12), UiKit.Dp(this, 16), UiKit.Dp(this, 12), UiKit.Dp(this, 16));
+            nav.LayoutParameters = new LinearLayout.LayoutParams(UiKit.Dp(this, 196), ViewGroup.LayoutParams.MatchParent);
+            nav.SetPadding(UiKit.Dp(this, 12), UiKit.Dp(this, 14), UiKit.Dp(this, 12), UiKit.Dp(this, 14));
 
-            var brand = UiKit.TitleText(this, theme, "VALLEY DUO", 16.5f);
+            var brandRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            brandRow.SetGravity(GravityFlags.CenterVertical);
+            brandRow.SetPadding(UiKit.Dp(this, 4), 0, 0, UiKit.Dp(this, 14));
+
+            var logo = new ImageView(this);
+            logo.SetImageResource(Resource.Mipmap.ic_launcher);
+            var logoLp = new LinearLayout.LayoutParams(UiKit.Dp(this, 36), UiKit.Dp(this, 36));
+            logoLp.RightMargin = UiKit.Dp(this, 10);
+            logo.LayoutParameters = logoLp;
+            brandRow.AddView(logo);
+
+            var brandCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+            var brand = UiKit.TitleText(this, theme, "VALLEY DUO", 15f);
             brand.SetTextColor(theme.Parse(theme.Primary));
-            brand.LetterSpacing = 0.08f;
-            brand.SetPadding(UiKit.Dp(this, 8), 0, 0, UiKit.Dp(this, 2));
-            nav.AddView(brand);
-
-            var sub = UiKit.BodyText(this, theme, $"v{AppUpdaterService.GetInstalledAppVersion(this)}  •  SMAPI", 11f, muted: true);
-            sub.SetPadding(UiKit.Dp(this, 8), 0, 0, UiKit.Dp(this, 16));
-            nav.AddView(sub);
+            brand.LetterSpacing = 0.06f;
+            brandCol.AddView(brand);
+            brandCol.AddView(UiKit.BodyText(this, theme, $"v{AppUpdaterService.GetInstalledAppVersion(this)}  •  SMAPI", 10.5f, muted: true));
+            brandRow.AddView(brandCol);
+            nav.AddView(brandRow);
         }
         else
         {
@@ -347,7 +361,8 @@ public class MainActivity : AppCompatActivity
         var status = SetupService.Inspect();
         var options = new System.Collections.Generic.List<string>
         {
-            "Download PC Stardew Valley via Steam Login (Recommended)",
+            "Download PC Stardew Valley via Steam (QR or Password)",
+            "Import PC GameFiles from Local Folder / microSD",
             "Extract / Repair SMAPI + Essential Pack + Valley Duo Mod"
         };
         if (status.HasCinderboxData)
@@ -361,7 +376,9 @@ public class MainActivity : AppCompatActivity
                 if (chosen.Contains("Cinderbox"))
                     PromptImportFromCinderbox();
                 else if (chosen.Contains("Steam"))
-                    OpenSteamDownloadDialog();
+                    OpenSteamGameDownloadFlow();
+                else if (chosen.Contains("microSD"))
+                    PromptImportGameFilesFolder();
                 else
                     RunCoreExtraction(force: true);
             })
@@ -440,9 +457,109 @@ public class MainActivity : AppCompatActivity
             .Show();
     }
 
-    // ==================== Steam Login & DepotDownloader ====================
+    // ==================== Steam Sign-In (Credentials + One-Tap Steam App / QR) & Game Downloader ====================
 
-    public void OpenSteamDownloadDialog()
+    public void OpenSteamSignInDialog(Action? onSignedIn = null)
+    {
+        var methods = new[]
+        {
+            "Sign in with Steam App / QR Link (No Password Needed)",
+            "Sign in with Steam Username & Password (2FA / Steam Guard)"
+        };
+
+        new AlertDialog.Builder(this)
+            .SetTitle("Sign in to Steam")
+            .SetItems(methods, (_, e) =>
+            {
+                if (e.Which == 0)
+                    StartSteamQrSignIn(onSignedIn);
+                else
+                    OpenSteamPasswordSignInDialog(onSignedIn);
+            })
+            .SetNegativeButton("Cancel", (_, _) => { })
+            .Show();
+    }
+
+    private async void StartSteamQrSignIn(Action? onSignedIn)
+    {
+        var theme = ThemeService.Active;
+        var cts = new CancellationTokenSource();
+        string latestUrl = "";
+
+        var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        int p = UiKit.Dp(this, 18);
+        box.SetPadding(p, p, p, p);
+
+        var statusTv = UiKit.BodyText(this, theme, "Connecting to Steam...", 13f);
+        box.AddView(statusTv);
+
+        var openSteamBtn = UiKit.PrimaryButton(this, theme, "Open in Steam Mobile App", () =>
+        {
+            if (!string.IsNullOrEmpty(latestUrl))
+                OpenExternalUrl(latestUrl);
+        });
+        openSteamBtn.Enabled = false;
+        var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        bLp.TopMargin = UiKit.Dp(this, 14);
+        openSteamBtn.LayoutParameters = bLp;
+        box.AddView(openSteamBtn);
+
+        var copyBtn = UiKit.SecondaryButton(this, theme, "Copy Sign-In Link", () =>
+        {
+            if (!string.IsNullOrEmpty(latestUrl))
+            {
+                CopyToClipboard("Steam Login Link", latestUrl);
+                ShowToast("Steam sign-in link copied!");
+            }
+        });
+        copyBtn.Enabled = false;
+        var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        cLp.TopMargin = UiKit.Dp(this, 8);
+        copyBtn.LayoutParameters = cLp;
+        box.AddView(copyBtn);
+
+        var dlg = new AlertDialog.Builder(this)
+            .SetTitle("Steam App / QR Sign-In")
+            .SetView(box)
+            .SetCancelable(false)
+            .SetNegativeButton("Cancel", (_, _) => cts.Cancel())
+            .Show();
+
+        try
+        {
+            var res = await SteamAuthService.SignInWithQrAsync(
+                url => RunOnUiThread(() =>
+                {
+                    latestUrl = url;
+                    openSteamBtn.Enabled = true;
+                    copyBtn.Enabled = true;
+                    statusTv.Text = "Tap 'Open in Steam Mobile App' below to approve sign-in on this device, or copy the link to approve from another phone/PC.";
+                }),
+                msg => RunOnUiThread(() => statusTv.Text = msg),
+                cts.Token);
+
+            dlg?.Dismiss();
+            ShowToast($"Signed in to Steam as {res.AccountName}!");
+            RefreshCurrentTab();
+            onSignedIn?.Invoke();
+        }
+        catch (System.OperationCanceledException)
+        {
+            dlg?.Dismiss();
+            ShowToast("Steam sign-in cancelled.");
+        }
+        catch (Exception ex)
+        {
+            dlg?.Dismiss();
+            new AlertDialog.Builder(this)
+                .SetTitle("Steam Sign-In Error")
+                .SetMessage(ex.Message)
+                .SetPositiveButton("OK", (_, _) => { })
+                .Show();
+        }
+    }
+
+    private void OpenSteamPasswordSignInDialog(Action? onSignedIn)
     {
         var theme = ThemeService.Active;
         var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -450,8 +567,7 @@ public class MainActivity : AppCompatActivity
         box.SetPadding(p, p, p, p);
 
         box.AddView(UiKit.BodyText(this, theme,
-            "Sign in with a Steam account that owns Desktop Stardew Valley (AppID 413150). " +
-            "Your session also enables Steam Cloud Save Sync.", 12.5f));
+            "Sign in with your Steam account (supports Steam Guard Email, Mobile Authenticator TOTP, and Steam App Approval).", 12.5f));
 
         var userEt = UiKit.InputBox(this, theme, "Steam Username", ConfigManager.Current.SteamAccountName);
         var uLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
@@ -459,30 +575,28 @@ public class MainActivity : AppCompatActivity
         userEt.LayoutParameters = uLp;
         box.AddView(userEt);
 
-        var passEt = UiKit.InputBox(this, theme,
-            SteamCloudSyncService.HasSavedSteamSession ? "Password (leave blank to reuse saved session)" : "Steam Password",
-            "", password: true);
+        var passEt = UiKit.InputBox(this, theme, "Steam Password", "", password: true);
         var pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         pLp.TopMargin = UiKit.Dp(this, 8);
         passEt.LayoutParameters = pLp;
         box.AddView(passEt);
 
         new AlertDialog.Builder(this)
-            .SetTitle("Steam — Download Stardew Valley PC")
+            .SetTitle("Steam Sign-In")
             .SetView(box)
-            .SetPositiveButton("Sign In & Download", async (_, _) =>
+            .SetPositiveButton("Sign In", async (_, _) =>
             {
                 var user = (userEt.Text ?? "").Trim();
                 var pass = passEt.Text ?? "";
-                if (string.IsNullOrEmpty(user))
+                if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
                 {
-                    ShowToast("Please enter your Steam username.");
+                    ShowToast("Enter both your Steam username and password.");
                     return;
                 }
 
                 var cts = new CancellationTokenSource();
                 var dlg = new AlertDialog.Builder(this)
-                    .SetTitle("Downloading from Steam")
+                    .SetTitle("Signing in to Steam")
                     .SetMessage("Connecting to Steam...")
                     .SetCancelable(false)
                     .SetNegativeButton("Cancel", (_, _) => cts.Cancel())
@@ -490,28 +604,25 @@ public class MainActivity : AppCompatActivity
 
                 try
                 {
-                    var svc = new SteamDownloadService();
-                    var prog = new Progress<SteamDownloadProgress>(st => RunOnUiThread(() =>
-                    {
-                        var pct = st.TotalBytes > 0 ? $" ({st.Percent}%)" : "";
-                        dlg?.SetMessage($"{st.StatusMessage}{pct}");
-                    }));
-
-                    await svc.DownloadStardewValleyAsync(user, pass, PromptSteam2FaAsync, prog, cts.Token);
+                    var res = await SteamAuthService.SignInWithCredentialsAsync(
+                        user, pass, PromptSteam2FaAsync,
+                        msg => RunOnUiThread(() => dlg?.SetMessage(msg)),
+                        cts.Token);
                     dlg?.Dismiss();
-                    ShowToast("Stardew Valley PC downloaded & verified!");
+                    ShowToast($"Signed in to Steam as {res.AccountName}!");
                     RefreshCurrentTab();
+                    onSignedIn?.Invoke();
                 }
                 catch (System.OperationCanceledException)
                 {
                     dlg?.Dismiss();
-                    ShowToast("Steam download cancelled.");
+                    ShowToast("Steam sign-in cancelled.");
                 }
                 catch (Exception ex)
                 {
                     dlg?.Dismiss();
                     new AlertDialog.Builder(this)
-                        .SetTitle("Steam Download Error")
+                        .SetTitle("Steam Sign-In Error")
                         .SetMessage(ex.Message)
                         .SetPositiveButton("OK", (_, _) => { })
                         .Show();
@@ -519,6 +630,166 @@ public class MainActivity : AppCompatActivity
             })
             .SetNegativeButton("Cancel", (_, _) => { })
             .Show();
+    }
+
+    public async void OpenSteamGameDownloadFlow()
+    {
+        if (!SteamAuthService.IsSignedIn)
+        {
+            OpenSteamSignInDialog(onSignedIn: () => OpenSteamGameDownloadFlow());
+            return;
+        }
+
+        var checkDlg = ShowProgressDialog("Steam — Stardew Valley", "Fetching available PC branches...");
+        try
+        {
+            var svc = new SteamDownloadService();
+            var branches = await svc.FetchBranchesAsync();
+            checkDlg.Dismiss();
+
+            if (branches.Count <= 1)
+            {
+                StartSteamDepotDownload(branches.Count == 1 ? branches[0].Name : "public");
+                return;
+            }
+
+            var labels = branches.ConvertAll(b =>
+                b.Name == "public"
+                    ? $"public (Recommended — Latest 1.6.15, Build {b.BuildId})"
+                    : $"{b.Name} (Build {b.BuildId})").ToArray();
+
+            new AlertDialog.Builder(this)
+                .SetTitle("Select Stardew Valley PC Branch")
+                .SetItems(labels, (_, e) => StartSteamDepotDownload(branches[e.Which].Name))
+                .SetNegativeButton("Cancel", (_, _) => { })
+                .Show();
+        }
+        catch (Exception ex)
+        {
+            checkDlg.Dismiss();
+            StartSteamDepotDownload("public");
+            ShowToast($"Branch check fallback to public: {ex.Message}");
+        }
+    }
+
+    private async void StartSteamDepotDownload(string branch)
+    {
+        var cts = new CancellationTokenSource();
+        var (dlg, bar, msgTv, subTv) = ShowDeterminateProgressDialog($"Downloading Stardew Valley ({branch})", "Connecting to Steam CDN...", () => cts.Cancel());
+
+        try
+        {
+            var svc = new SteamDownloadService();
+            var prog = new Progress<SteamDownloadProgress>(st => RunOnUiThread(() =>
+            {
+                bar.Indeterminate = st.TotalBytes <= 0;
+                bar.Progress = st.Percent;
+                msgTv.Text = st.StatusMessage;
+                if (st.TotalBytes > 0)
+                {
+                    double mbDone = st.DownloadedBytes / (1024.0 * 1024.0);
+                    double mbTot = st.TotalBytes / (1024.0 * 1024.0);
+                    double mbps = st.SpeedBytesPerSec / (1024.0 * 1024.0);
+                    subTv.Text = $"{st.Percent}%  •  {mbDone:F1} / {mbTot:F1} MB  •  {mbps:F1} MB/s";
+                }
+            }));
+
+            await svc.DownloadStardewValleyAsync(branch, prog, cts.Token);
+            dlg.Dismiss();
+            ShowToast("Stardew Valley PC files downloaded & verified!");
+            RefreshCurrentTab();
+        }
+        catch (System.OperationCanceledException)
+        {
+            dlg.Dismiss();
+            ShowToast("Steam download cancelled (partial progress saved for resume).");
+        }
+        catch (Exception ex)
+        {
+            dlg.Dismiss();
+            new AlertDialog.Builder(this)
+                .SetTitle("Steam Download Error")
+                .SetMessage(ex.Message)
+                .SetPositiveButton("OK", (_, _) => { })
+                .Show();
+        }
+    }
+
+    public void PromptImportGameFilesFolder()
+    {
+        var theme = ThemeService.Active;
+        var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        int p = UiKit.Dp(this, 18);
+        box.SetPadding(p, p, p, p);
+        box.AddView(UiKit.BodyText(this, theme,
+            "Enter the folder path containing PC Stardew Valley ('Stardew Valley.dll' and 'Content/' folder) — e.g. on internal storage or microSD:", 12.5f));
+        var et = UiKit.InputBox(this, theme, "/storage/emulated/0/Download/Stardew Valley", "/storage/emulated/0/Download/Stardew Valley");
+        var eLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        eLp.TopMargin = UiKit.Dp(this, 10);
+        et.LayoutParameters = eLp;
+        box.AddView(et);
+
+        new AlertDialog.Builder(this)
+            .SetTitle("Import PC GameFiles Folder")
+            .SetView(box)
+            .SetPositiveButton("Import", async (_, _) =>
+            {
+                var path = (et.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(path)) return;
+                var dlg = ShowProgressDialog("Importing GameFiles", "Copying PC Stardew Valley files...");
+                try
+                {
+                    var prog = new Progress<string>(m => RunOnUiThread(() => dlg.SetMessage(m)));
+                    await SetupService.ImportGameFilesFromFolderAsync(path, prog);
+                    dlg.Dismiss();
+                    ShowToast("PC Stardew Valley files imported!");
+                    RefreshCurrentTab();
+                }
+                catch (Exception ex)
+                {
+                    dlg.Dismiss();
+                    ShowToast($"Import failed: {ex.Message}");
+                }
+            })
+            .SetNegativeButton("Cancel", (_, _) => { })
+            .Show();
+    }
+
+    private (AlertDialog Dialog, ProgressBar Bar, TextView Message, TextView SubText) ShowDeterminateProgressDialog(
+        string title,
+        string initialMessage,
+        Action onCancel)
+    {
+        var theme = ThemeService.Active;
+        var box = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        int p = UiKit.Dp(this, 20);
+        box.SetPadding(p, UiKit.Dp(this, 14), p, UiKit.Dp(this, 10));
+
+        var msgTv = UiKit.BodyText(this, theme, initialMessage, 13.5f);
+        box.AddView(msgTv);
+
+        var bar = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        {
+            Max = 100,
+            Progress = 0,
+            Indeterminate = true
+        };
+        var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        bLp.TopMargin = UiKit.Dp(this, 12);
+        bar.LayoutParameters = bLp;
+        box.AddView(bar);
+
+        var subTv = UiKit.BodyText(this, theme, "", 12f, muted: true);
+        subTv.SetPadding(0, UiKit.Dp(this, 6), 0, 0);
+        box.AddView(subTv);
+
+        var dlg = new AlertDialog.Builder(this)
+            .SetTitle(title)
+            .SetView(box)
+            .SetCancelable(false)
+            .SetNegativeButton("Cancel", (_, _) => onCancel())
+            .Show()!;
+        return (dlg, bar, msgTv, subTv);
     }
 
     private Task<string> PromptSteam2FaAsync(string promptMessage, bool previousWrong)
@@ -591,37 +862,36 @@ public class MainActivity : AppCompatActivity
                 }
 
                 var cts = new CancellationTokenSource();
-                var dlDlg = new AlertDialog.Builder(this)
-                    .SetTitle($"Updating to v{info.LatestVersion}")
-                    .SetMessage("Starting download...")
-                    .SetCancelable(false)
-                    .SetNegativeButton("Cancel", (_, _) => cts.Cancel())
-                    .Show();
+                var (dlDlg, bar, msgTv, subTv) = ShowDeterminateProgressDialog($"Updating to v{info.LatestVersion}", "Starting download...", () => cts.Cancel());
 
                 try
                 {
                     var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
                     {
-                        double mbDone = p.BytesDownloaded / (1024.0 * 1024.0);
-                        double mbTot = p.TotalBytes / (1024.0 * 1024.0);
-                        double mbps = p.SpeedBytesPerSec / (1024.0 * 1024.0);
-                        dlDlg?.SetMessage(p.TotalBytes > 1
-                            ? $"{p.Stage} {p.Percent}%\n{mbDone:F1} / {mbTot:F1} MB  ({mbps:F1} MB/s)"
-                            : p.Stage);
+                        bar.Indeterminate = p.TotalBytes <= 1;
+                        bar.Progress = p.Percent;
+                        msgTv.Text = p.Stage;
+                        if (p.TotalBytes > 1)
+                        {
+                            double mbDone = p.BytesDownloaded / (1024.0 * 1024.0);
+                            double mbTot = p.TotalBytes / (1024.0 * 1024.0);
+                            double mbps = p.SpeedBytesPerSec / (1024.0 * 1024.0);
+                            subTv.Text = $"{p.Percent}%  •  {mbDone:F1} / {mbTot:F1} MB  •  {mbps:F1} MB/s";
+                        }
                     }));
 
                     var verifiedApk = await AppUpdaterService.DownloadAndVerifyApkAsync(this, info, prog, cts.Token);
-                    dlDlg?.Dismiss();
+                    dlDlg.Dismiss();
                     AppUpdaterService.LaunchApkInstaller(this, verifiedApk);
                 }
                 catch (System.OperationCanceledException)
                 {
-                    dlDlg?.Dismiss();
+                    dlDlg.Dismiss();
                     ShowToast("Update download cancelled.");
                 }
                 catch (Exception ex)
                 {
-                    dlDlg?.Dismiss();
+                    dlDlg.Dismiss();
                     new AlertDialog.Builder(this)
                         .SetTitle("Update Error")
                         .SetMessage(ex.Message)

@@ -84,10 +84,16 @@ public static class SavesAndLogsView
                     activity.ShowToast($"Steam Cloud error: {ex.Message}");
                 }
             }));
+
+            var switchBtn = UiKit.SecondaryButton(activity, theme, "Switch Account", () => activity.OpenSteamSignInDialog());
+            var swLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+            swLp.LeftMargin = UiKit.Dp(activity, 8);
+            switchBtn.LayoutParameters = swLp;
+            cloudBtnRow.AddView(switchBtn);
         }
         else
         {
-            cloudBtnRow.AddView(UiKit.PrimaryButton(activity, theme, "Sign in with Steam", () => activity.OpenSteamDownloadDialog()));
+            cloudBtnRow.AddView(UiKit.PrimaryButton(activity, theme, "Sign in with Steam (QR / Password)", () => activity.OpenSteamSignInDialog()));
         }
 
         cloudCard.AddView(cloudBtnRow);
@@ -104,10 +110,28 @@ public static class SavesAndLogsView
 
                 var info = new LinearLayout(activity) { Orientation = Orientation.Vertical };
                 info.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                info.AddView(UiKit.TitleText(activity, theme, cs.FolderName, 14f));
-                string times = $"Status: {cs.StateLabel}";
-                if (cs.CloudTimestamp.HasValue) times += $"  •  Cloud: {cs.CloudTimestamp.Value.LocalDateTime:MMM d HH:mm}";
-                if (cs.LocalTimestamp.HasValue) times += $"  •  Local: {cs.LocalTimestamp.Value.LocalDateTime:MMM d HH:mm}";
+
+                var namePillRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+                namePillRow.SetGravity(GravityFlags.CenterVertical);
+                namePillRow.AddView(UiKit.TitleText(activity, theme, cs.FolderName, 14f));
+                var stateBg = cs.State switch
+                {
+                    CloudSyncState.InSync => theme.Parse(theme.Success),
+                    CloudSyncState.CloudNewer or CloudSyncState.CloudOnly => theme.Parse(theme.Primary),
+                    CloudSyncState.LocalNewer => theme.Parse(theme.Warning),
+                    _ => theme.Parse(theme.Surface)
+                };
+                var stateFg = cs.State == CloudSyncState.LocalOnly ? theme.Parse(theme.TextSecondary) : theme.Parse(theme.PrimaryText);
+                var pill = UiKit.Pill(activity, cs.StateLabel, stateBg, stateFg);
+                var pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                pLp.LeftMargin = UiKit.Dp(activity, 8);
+                pill.LayoutParameters = pLp;
+                namePillRow.AddView(pill);
+                info.AddView(namePillRow);
+
+                string times = "";
+                if (cs.CloudTimestamp.HasValue) times += $"Cloud: {cs.CloudTimestamp.Value.LocalDateTime:MMM d HH:mm}";
+                if (cs.LocalTimestamp.HasValue) times += (times.Length > 0 ? "  •  " : "") + $"Local: {cs.LocalTimestamp.Value.LocalDateTime:MMM d HH:mm}";
                 info.AddView(UiKit.BodyText(activity, theme, times, 11.5f));
                 row.AddView(info);
 
@@ -194,6 +218,23 @@ public static class SavesAndLogsView
 
             row.AddView(col);
             row.AddView(bakBtn);
+
+            if (SteamCloudSyncService.HasSavedSteamSession)
+            {
+                var pushLocalBtn = UiKit.SecondaryButton(activity, theme, "Push Cloud", () =>
+                {
+                    ConfirmPushCloud(activity, new CloudSaveSlotStatus
+                    {
+                        FolderName = save.FolderName,
+                        State = CloudSyncState.LocalNewer,
+                        LocalTimestamp = new DateTimeOffset(save.LastModified.ToUniversalTime(), TimeSpan.Zero)
+                    });
+                });
+                var plLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                plLp.LeftMargin = UiKit.Dp(activity, 6);
+                pushLocalBtn.LayoutParameters = plLp;
+                row.AddView(pushLocalBtn);
+            }
             card.AddView(row);
             root.AddView(card);
         }

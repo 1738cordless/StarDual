@@ -135,8 +135,8 @@ public static class HomeView
         root.AddView(UiKit.SectionHeader(activity, theme, "Installation Status"));
         var healthCard = UiKit.Card(activity, theme, 16);
         healthCard.AddView(StatusRow(activity, theme, "PC Stardew Valley Files",
-            status.HasGameFiles ? AppPaths.GameFiles : "Download via Steam or import from Cinderbox / PC",
-            status.HasGameFiles, status.HasGameFiles ? null : "Get Files", () => activity.OpenSteamDownloadDialog()));
+            status.HasGameFiles ? AppPaths.GameFiles : "Download via Steam or import from Cinderbox / microSD",
+            status.HasGameFiles, status.HasGameFiles ? null : "Get Files", () => activity.OpenSteamGameDownloadFlow()));
         healthCard.AddView(UiKit.Divider(activity, theme));
         healthCard.AddView(StatusRow(activity, theme, "SMAPI Modding Runtime",
             status.HasSmapi ? $"v{ConfigManager.Current.InstalledSmapiVersion} ready in smapi-internal/" : "Not extracted yet",
