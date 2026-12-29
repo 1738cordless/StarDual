@@ -1,0 +1,68 @@
+name: Prepare to build Valley Duo
+description: Installs the build tools and fetches the libraries that are too large to keep in git. Used by the checks and the release workflow.
+
+runs:
+  using: composite
+  steps:
+    - name: Set up JDK 21
+      uses: actions/setup-java@v6
+      with:
+        distribution: microsoft
+        java-version: "21"
+
+    - name: Set up .NET 10
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: "10.0.x"
+
+    - name: Install the .NET Android workload
+      shell: bash
+      run: dotnet workload install android
+
+    - name: Download the runtime libraries, SMAPI and the Essential Pack
+      shell: bash
+      run: |
+        deps="$RUNNER_TEMP/deps"
+        assets=src/ValleyDuo.Android/Assets
+        patch="$assets/smapi-internal/patch-deps"
+        mkdir -p "$deps" libs/managed libs/native/arm64-v8a libs/runtime/android-arm64 libs/smapi "$patch"
+
+        # Each file must match its checksum, so a replaced download can't slip into the app.
+        get() {
+          curl -fsSL --retry 3 -o "$deps/$1" "$2"
+          echo "$3  $deps/$1" | sha256sum -c -
+        }
+        get build-deps.zip     https://github.com/Ekyso/Cinderbox/releases/download/build-deps-v3/cinderbox-build-deps-v3.zip aa1c309f3998020d686c2702c3bbc606d08da3a5ea246a9f03af1e75ccb8fefe
+        get smapi-internal.zip https://github.com/Ekyso/SMAPI-For-Cinderbox/releases/download/4.5.2.5/smapi-internal.zip ce64411b32a3e5e153bad359356bea9b6599cf6e5ead8653ad5dd59a90b85475
+        get cinderbox-pack.zip https://github.com/Ekyso/cinderbox-essentials/releases/download/pack-v11/cinderbox-pack.zip 411d2795eedffa19fc70dd26ec1790df4e3681c881997f0a9c3bed384d90ff57
+        get netcore-ref.zip    https://api.nuget.org/v3-flatcontainer/microsoft.netcore.app.ref/10.0.16/microsoft.netcore.app.ref.10.0.16.nupkg a77bf9e3cd00f9872931e4bc510edf7130a9cbb9c1975cfadcd83c66c3d95819
+
+        unzip -qo "$deps/build-deps.zip" -d "$deps/build-deps"
+        unzip -qo "$deps/smapi-internal.zip" -d "$deps/smapi"
+        unzip -qo "$deps/netcore-ref.zip" 'ref/*' -d "$deps/netcore-ref"
+
+        cp "$deps/build-deps/managed/MonoGame.Framework.dll" libs/managed/
+        cp "$deps"/build-deps/native/arm64-v8a/*.so libs/native/arm64-v8a/
+        cp "$deps/build-deps/nuget/monogame.library.openal/1.24.3.2/android-arm64/libopenal.so" libs/native/arm64-v8a/
+        cp "$deps"/build-deps/runtime/android-arm64/* libs/runtime/android-arm64/
+        cp "$deps"/smapi/{StardewModdingAPI,SMAPI.Toolkit.CoreInterfaces,0Harmony}.dll libs/smapi/
+        cp "$deps/smapi-internal.zip" "$deps/cinderbox-pack.zip" "$assets/"
+
+        # The 28 files SMAPI needs to adapt PC mods. Without them the app builds, but mods fail to load.
+        cp libs/managed/MonoGame.Framework.dll libs/runtime/android-arm64/System.Private.CoreLib.dll "$patch/"
+        for name in System System.Buffers System.Collections System.Collections.NonGeneric System.Collections.Specialized \
+            System.ComponentModel.Primitives System.ComponentModel.TypeConverter System.Console System.Core \
+            System.Diagnostics.Tracing System.IO System.Linq System.Linq.Expressions System.Memory System.Numerics \
+            System.ObjectModel System.Runtime System.Runtime.InteropServices System.Text.Json \
+            System.Text.RegularExpressions System.Threading System.Threading.Tasks.Extensions System.Threading.Thread \
+            System.Xml mscorlib netstandard; do
+          cp "$deps/netcore-ref/ref/net10.0/$name.dll" "$patch/"
+        done
+
+    - name: Build the stub assemblies
+      shell: bash
+      run: |
+        for stub in TextCopy Steamworks.NET GalaxyCSharp; do
+          dotnet build "src/Stubs/$stub/$stub.csproj" -c Release -o "src/Stubs/$stub/bin/Release/out"
+          cp "src/Stubs/$stub/bin/Release/out/$stub.dll" src/ValleyDuo.Android/Assets/stubs/
+        done

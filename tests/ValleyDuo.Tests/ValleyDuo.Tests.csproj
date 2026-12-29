@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the launcher's own service code on an ordinary computer, with no device or emulator.
+    The source files are compiled in directly. Mono.Android.dll is only there so Android types resolve;
+    any test that really calls into Android will throw.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <AndroidRuntimePack>36.1.69</AndroidRuntimePack>
+    <NoWarn>CA1416;CA1422;CS0618;CS1570;NU1902</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
+    <PackageReference Include="SharpCompress" Version="0.47.4" />
+    <PackageReference Include="SteamKit2" Version="3.4.0" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageDownload Include="Microsoft.Android.Runtime.36.android" Version="[$(AndroidRuntimePack)]" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="$(NuGetPackageRoot)microsoft.android.runtime.36.android/$(AndroidRuntimePack)/runtimes/android/lib/net10.0/*.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../src/ValleyDuo.Android/Services/*.cs" Exclude="../../src/ValleyDuo.Android/Services/KeepAliveService.cs" LinkBase="App" />
+  </ItemGroup>
+</Project>
