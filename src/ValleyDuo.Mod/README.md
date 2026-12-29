@@ -1,9 +1,7 @@
-# Stardual 1.3.0
+# Valley Duo second-screen mod 1.4.4
 
-*Called Valley Duo until version 1.2.1.*
-
-A second-screen companion for Stardew Valley on dual-screen Android handhelds, for
-Cinderbox (Stardew Valley 1.6.15 with SMAPI 4).
+A second-screen companion for Stardew Valley (1.6.15, SMAPI 4) on dual-screen Android handhelds. It comes with the
+[Valley Duo app](https://github.com/1738cordless/ValleyDuo), and was called Stardual in version 1.3.
 
 The clock, gold, energy, health, buffs and toolbar move to the second screen and stay there. The top screen is just
 the game: no darkening and no second toolbar popping up. Everything is drawn from the game's own art, straight from
@@ -11,16 +9,10 @@ your copy.
 
 ## Install
 
-1. Back up your saves.
-2. Coming from Valley Duo? Delete its `ValleyDuo` folder. To keep your settings, first copy `config.json` from it into
-   the new `Stardual` folder.
-3. Remove (or move out of the Mods folder) any other dual-screen mod: Stardual Valley, Thor Dual Screen or SVDualScreen. If one is
-   still there, Stardual stays off and says so in the SMAPI log.
-4. Unzip, and copy the `Stardual` folder into Cinderbox's Mods folder:
-   `StardewValley/desktop/Mods/Stardual`
-5. Start the game.
+There's nothing to install. Valley Duo puts the mod in its Mods folder and keeps it up to date with the app.
 
-To remove it, delete the `Stardual` folder. Nothing is added to your saves.
+If another dual-screen mod is there (Stardual Valley, Thor Dual Screen or SVDualScreen), or an old `Stardual` folder,
+this mod stays off and says so in the SMAPI log. Remove the other one to use it. Nothing is added to your saves.
 
 ## Colours and recolour mods
 
@@ -81,7 +73,7 @@ SoManyButtons, SoManyElements, SoManyToolbars, UI Info Suite 2 Redux and Console
 - **SoManyToolbars:** toolbars that only show your bag are hidden on top, since the bag bar is down here. Its action
   buttons stay.
 - **UI Info Suite 2 Redux:** its energy and health bars are hidden on top; its icons and experience bar stay.
-- Menus Stardual doesn't know stay on the top screen.
+- Menus Valley Duo doesn't know stay on the top screen.
 
 The colours were tested with stand-ins for the recolour mods, not with the mods themselves.
 
@@ -92,40 +84,21 @@ The colours were tested with stand-ins for the recolour mods, not with the mods 
   Retroid settings. That isn't caused by this mod.
 - For a problem report, include the SMAPI log.
 
-## What's new in 1.3.0
+## What's new
 
-- New name.
-- Seeds in a shop say how long they take and whether there's still time to plant them.
-- Smoother with big farms and lots of chests; tidier labels and lists.
-
-## What was new in 1.2.1
-
-- Fixed a thin line at the left edge of the second screen, most visible on the title screen.
-- The second screen no longer shows an empty first frame when the game starts.
-
-## What was new in 1.2.0
-
-- The Almanac: item lookup with search, and a finder for everything you've stored.
-- Progress for your collections, a Plant list, fruit trees, pets and hay.
-- Night colours, swiping between pages, the villager next to you, and protection for OLED screens.
-- Stays off next to more dual-screen mods.
-
-## What was new in 1.1.0
-
-- Colours that follow your interface mod, or match Earthy Recolour.
-- A Fish list on the Farm page, an Eat button, and a fuller "Coming up".
-- Hills in the colours of the season, soft shadows, and easier-to-read tabs.
+See the [release notes](https://github.com/1738cordless/ValleyDuo/releases).
 
 ## Credits and licence
 
 Ideas, but no code or files, came from Stardual Valley and SVDualScreen by amn-96 (screen protection, "not shipped yet"
 notes, planting dates).
 
-GPL-3.0, see `LICENSE`. The source is in `Stardual-source.zip`; how to build it is in `BUILDING.md`.
+GPL-3.0, see `LICENSE`. The source is in
+`src/ValleyDuo.Mod` of the [Valley Duo repository](https://github.com/1738cordless/ValleyDuo); how to build it is in `BUILDING.md`.
 
 - [Thor Dual Screen](https://github.com/hung-eggie-do-covergo/stardew-thor-dual-screen) by Hung (GPL-3.0): the title
-  screen, and the way frames reach the second screen, come from it. Changed for Stardual, December 2026.
+  screen, and the way frames reach the second screen, come from it. Changed for Valley Duo, December 2026.
 - Cinderbox and its mods by Ekyso. SMAPI by Pathoschild. Stardew Valley by ConcernedApe.
 
-No game files are included. Not affiliated with ConcernedApe, and not the same mod as Stardual Valley, which is by
+No game files are included. Not affiliated with ConcernedApe or Cinderbox, and not the same mod as Stardual Valley, which is by
 someone else.
