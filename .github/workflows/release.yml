@@ -4,9 +4,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 0.12)"
+        description: "Release version (e.g. 0.20)"
         required: true
-        default: "0.12"
 
 permissions:
   contents: write
@@ -16,56 +15,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Setup JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: microsoft
-          java-version: "21"
-
-      - name: Setup .NET 10
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Install .NET Android Workload
-        run: dotnet workload install android
-
-      - name: Download Cinderbox runtime dependencies, SMAPI & Essential Pack
+      - name: Read the version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TYPED: ${{ inputs.version }}
         run: |
-          mkdir -p /tmp/deps libs/managed libs/native/arm64-v8a libs/runtime/android-arm64 libs/smapi \
-                   src/ValleyDuo.Android/Assets/smapi-internal/patch-deps \
-                   src/ValleyDuo.Android/Assets/stubs
-          gh release download build-deps-v3 -R Ekyso/Cinderbox --dir /tmp/deps
-          gh release download 4.5.2.5 -R Ekyso/SMAPI-For-Cinderbox --dir /tmp/deps
-          gh release download pack-v11 -R Ekyso/cinderbox-essentials --dir /tmp/deps
+          VERSION="${TYPED#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TYPED' is not a version like 0.20."; exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+            echo "::error::You typed $VERSION but ran this from the tag $GITHUB_REF_NAME."; exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$(( 10#${VERSION%.*} * 1000 + 10#${VERSION#*.} ))" >> "$GITHUB_ENV"
 
-          unzip -o /tmp/deps/cinderbox-build-deps-v3.zip -d /tmp/deps/build-deps
-          unzip -o /tmp/deps/smapi-internal.zip -d /tmp/deps/smapi
-
-          cp /tmp/deps/build-deps/managed/MonoGame.Framework.dll libs/managed/
-          cp /tmp/deps/build-deps/native/arm64-v8a/*.so libs/native/arm64-v8a/
-          cp /tmp/deps/build-deps/nuget/monogame.library.openal/1.24.3.2/android-arm64/libopenal.so libs/native/arm64-v8a/
-          cp /tmp/deps/build-deps/runtime/android-arm64/* libs/runtime/android-arm64/
-
-          cp /tmp/deps/smapi/StardewModdingAPI.dll libs/smapi/
-          cp /tmp/deps/smapi/SMAPI.Toolkit.CoreInterfaces.dll libs/smapi/
-          cp /tmp/deps/smapi/0Harmony.dll libs/smapi/
-
-          cp /tmp/deps/smapi-internal.zip src/ValleyDuo.Android/Assets/smapi-internal.zip
-          cp /tmp/deps/cinderbox-pack.zip src/ValleyDuo.Android/Assets/cinderbox-pack.zip
-          cp /tmp/deps/build-deps/runtime/android-arm64/System.Private.CoreLib.dll src/ValleyDuo.Android/Assets/smapi-internal/patch-deps/
-          cp /tmp/deps/build-deps/managed/MonoGame.Framework.dll src/ValleyDuo.Android/Assets/smapi-internal/patch-deps/
-
-      - name: Build Stub Assemblies
-        run: |
-          for stub in TextCopy Steamworks.NET GalaxyCSharp; do
-            dotnet build "src/Stubs/$stub/$stub.csproj" -c Release -o "src/Stubs/$stub/bin/Release/out"
-            cp "src/Stubs/$stub/bin/Release/out/$stub.dll" src/ValleyDuo.Android/Assets/stubs/
-          done
+      - name: Prepare to build
+        uses: ./.github/actions/prepare-build
 
       - name: Decode Signing Keystore (required for consistent in-app updates)
         run: |
@@ -77,11 +44,6 @@ jobs:
 
       - name: Build Signed Release APK
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ -z "$VERSION" ] || [ "$GITHUB_REF_TYPE" != "tag" ]; then VERSION="0.1"; fi
-          MAJOR=$(echo "$VERSION" | cut -d. -f1)
-          MINOR=$(echo "$VERSION" | cut -d. -f2 | sed 's/[^0-9].*//')
-          VERSION_CODE=$(( MAJOR * 1000 + MINOR ))
           dotnet build src/ValleyDuo.Android/ValleyDuo.Android.csproj -c Release \
             -p:ApplicationDisplayVersion="$VERSION" \
             -p:ApplicationVersion="$VERSION_CODE"
@@ -89,6 +51,19 @@ jobs:
           APK=$(find src/ValleyDuo.Android/bin/Release -name "*-Signed.apk" | head -n 1)
           cp "$APK" "release-out/ValleyDuo-${VERSION}.apk"
           (cd release-out && sha256sum "ValleyDuo-${VERSION}.apk" > "ValleyDuo-${VERSION}.apk.sha256")
+
+      # Android refuses an update signed with another key. Same fingerprint as scripts/publish-release.ps1.
+      - name: Check the signing key
+        run: |
+          keytool -printcert -jarfile "release-out/ValleyDuo-${VERSION}.apk" | tr -d ':' \
+            | grep -qi F16BEAB22009B44136BEF8C3C667F334569778D1D9BDA08746A1CF019150536B \
+            || { echo "::error::The APK is not signed with the permanent release key."; exit 1; }
+
+      - name: Keep the APK with this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: ValleyDuo-${{ env.VERSION }}
+          path: release-out/
 
       - name: Publish GitHub Release
         if: github.ref_type == 'tag'

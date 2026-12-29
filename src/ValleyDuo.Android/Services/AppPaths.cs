@@ -16,10 +16,15 @@ public static class AppPaths
     public const string PackageId = "com.cordless.valleyduo";
     public const string FileProviderAuthority = "com.cordless.valleyduo.fileprovider";
 
+    /// <summary>Points every path at another folder. Only the tests set this.</summary>
+    internal static string? ExternalStorageRootOverride { get; set; }
+
     public static string ExternalStorageRoot
     {
         get
         {
+            if (ExternalStorageRootOverride != null)
+                return ExternalStorageRootOverride;
             try
             {
                 var dir = Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath;
