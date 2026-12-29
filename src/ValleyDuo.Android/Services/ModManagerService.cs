@@ -8,42 +8,9 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using ValleyDuo.Services.Mods;
 
 namespace ValleyDuo.Services;
-
-public sealed class InstalledModInfo
-{
-    public string FolderPath { get; set; } = "";
-    public string FolderName { get; set; } = "";
-    public string Name { get; set; } = "";
-    public string Author { get; set; } = "";
-    public string Version { get; set; } = "";
-    public string Description { get; set; } = "";
-    public string UniqueId { get; set; } = "";
-    public string? ContentPackFor { get; set; }
-    public bool IsEnabled { get; set; } = true;
-    public bool IsCoreOrBundled { get; set; }
-    public int? NexusModId { get; set; }
-    public string? AvailableUpdateVersion { get; set; }
-    public string? UpdateUrl { get; set; }
-    public List<string> RequiredDependencies { get; set; } = new();
-    public List<string> MissingDependencies { get; set; } = new();
-}
-
-public sealed class NexusModSummary
-{
-    public int ModId { get; set; }
-    public string Name { get; set; } = "";
-    public string Summary { get; set; } = "";
-    public string Author { get; set; } = "";
-    public string Version { get; set; } = "";
-    public string Category { get; set; } = "";
-    public string PictureUrl { get; set; } = "";
-    public long Endorsements { get; set; }
-    public long UniqueDownloads { get; set; }
-    public string NexusUrl => $"https://www.nexusmods.com/stardewvalley/mods/{ModId}";
-    public bool IsInstalled { get; set; }
-}
 
 public sealed class NexusModFileInfo
 {
@@ -75,28 +42,48 @@ public static class ModManagerService
         return c;
     }
 
-    /// <summary>Curated essentials & top Stardew Valley PC mods for instant discovery even without an API key.</summary>
-    public static readonly NexusModSummary[] CuratedPopularMods =
-    {
-        new() { ModId = 1915, Name = "Content Patcher", Author = "Pathoschild", Category = "Framework", Version = "2.5+", Summary = "Loads content packs that change game images, data, and maps. Required by most visual and expansion mods." },
-        new() { ModId = 5098, Name = "Generic Mod Config Menu", Author = "spacechase0", Category = "Framework", Version = "1.14+", Summary = "Adds an in-game UI to edit other mods' config options right from the title screen or Options tab." },
-        new() { ModId = 1348, Name = "SpaceCore", Author = "spacechase0", Category = "Framework", Version = "1.27+", Summary = "Core framework required by many skills, cooking, and content mods." },
-        new() { ModId = 3231, Name = "Farm Type Manager (FTM)", Author = "Esca", Category = "Framework", Version = "1.24+", Summary = "Allows players and modders to spawn customizable forage, ore, and monsters." },
-        new() { ModId = 3753, Name = "Stardew Valley Expanded", Author = "FlashShifter", Category = "Expansion", Version = "1.15+", Summary = "Massive fan-made expansion adding 28+ NPCs, 58 locations, 270+ events, new crops, and quests." },
-        new() { ModId = 541, Name = "Lookup Anything", Author = "Pathoschild", Category = "QoL", Version = "1.46+", Summary = "See live metadata about anything under your cursor: villager gifts, crop timers, sell prices, recipes." },
-        new() { ModId = 1063, Name = "Automate", Author = "Pathoschild", Category = "QoL", Version = "2.3+", Summary = "Place a chest next to a machine to automatically pull raw items and push finished products." },
-        new() { ModId = 518, Name = "Chests Anywhere", Author = "Pathoschild", Category = "QoL", Version = "1.25+", Summary = "Access your chests from anywhere and organize them by category." },
-        new() { ModId = 1401, Name = "Tractor Mod", Author = "Pathoschild", Category = "Gameplay", Version = "4.20+", Summary = "Buy a tractor to clear twigs, rocks, weeds, till soil, plant seeds, water, and harvest efficiently." },
-        new() { ModId = 5255, Name = "DaisyNiko's Earthy Recolour", Author = "DaisyNiko", Category = "Visuals", Version = "1.4+", Summary = "Warm, muted, earthy world palette. Valley Duo's second screen automatically adapts its colours to match!" },
-        new() { ModId = 13658, Name = "DaisyNiko's Earthy Interface", Author = "DaisyNiko", Category = "Visuals", Version = "1.2+", Summary = "Cozy parchment and weathered wood UI recolour that Valley Duo mirrors on the bottom screen." },
-        new() { ModId = 7286, Name = "Ridgeside Village", Author = "Rafseazz", Category = "Expansion", Version = "2.5+", Summary = "Huge expansion adding 50+ new NPCs, a mountain village, cable car, quests, shops, and festivals." },
-        new() { ModId = 9246, Name = "Alternative Textures", Author = "PeacefulEnd", Category = "Framework", Version = "8.0+", Summary = "Framework allowing texture variations for craftables, buildings, crops, and furniture." },
-        new() { ModId = 9969, Name = "Fashion Sense", Author = "PeacefulEnd", Category = "Visuals", Version = "7.0+", Summary = "Framework for custom hairstyles, accessories, shirts, pants, sleeves, and animated apparel." },
-        new() { ModId = 8897, Name = "Visible Fish", Author = "shekurika", Category = "Visuals", Version = "0.4+", Summary = "Shows fish swimming in the water that can currently be caught in that location and weather." },
-        new() { ModId = 963, Name = "Skull Cavern Elevator", Author = "Lestoph", Category = "QoL", Version = "1.6+", Summary = "Adds an elevator to the Skull Cavern every 5 floors." }
-    };
+    private static readonly object ScanLock = new();
+    private static (string Signature, List<InstalledModInfo> Mods) _lastScan = ("", new());
 
+    /// <summary>
+    /// Lists the installed mods. Several screens ask for this on every redraw, so the manifests are only
+    /// read again when something in the Mods folder or the SMAPI log has changed.
+    /// </summary>
     public static List<InstalledModInfo> ScanInstalledMods()
+    {
+        lock (ScanLock)
+        {
+            var signature = ModsFolderSignature();
+            if (signature != _lastScan.Signature) _lastScan = (signature, ReadInstalledMods());
+            return _lastScan.Mods.ToList();
+        }
+    }
+
+    private static string ModsFolderSignature()
+    {
+        var hash = new HashCode();
+        void Add(string dir, int depth)
+        {
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                hash.Add(sub, StringComparer.Ordinal);
+                var manifest = Path.Combine(sub, "manifest.json");
+                if (File.Exists(manifest))
+                {
+                    hash.Add(File.GetLastWriteTimeUtc(manifest));
+                    hash.Add(File.GetLastWriteTimeUtc(Path.Combine(sub, "content.json")));
+                }
+                else if (depth < 5) Add(sub, depth + 1);
+            }
+        }
+        try { if (Directory.Exists(AppPaths.Mods)) Add(AppPaths.Mods, 0); }
+        catch { return Guid.NewGuid().ToString(); }
+        hash.Add(File.GetLastWriteTimeUtc(AppPaths.SmapiLatestLog));
+        hash.Add(File.Exists(Path.Combine(AppPaths.SmapiInternal, "metadata.json")));
+        return hash.ToHashCode().ToString();
+    }
+
+    private static List<InstalledModInfo> ReadInstalledMods()
     {
         AppPaths.EnsureDirectories();
         var mods = new List<InstalledModInfo>();
@@ -106,24 +93,57 @@ public static class ModManagerService
 
         ScanDirectory(AppPaths.Mods, parentDisabled: false, mods, logUpdates);
 
-        var loadedIds = new HashSet<string>(
-            mods.Where(m => m.IsEnabled && !string.IsNullOrWhiteSpace(m.UniqueId)).Select(m => m.UniqueId),
-            StringComparer.OrdinalIgnoreCase);
-
-        foreach (var mod in mods)
-        {
-            foreach (var dep in mod.RequiredDependencies)
-            {
-                if (!loadedIds.Contains(dep))
-                    mod.MissingDependencies.Add(dep);
-            }
-        }
+        ModCompatibility.Analyse(
+            mods,
+            KnownStatuses,
+            File.Exists(AppPaths.SmapiLatestLog) ? ReadSkippedModsFromLatestLog() : new(),
+            GetReplacedAssets,
+            ModCompatibility.AssemblyVersion(Path.Combine(AppPaths.SmapiInternal, "StardewModdingAPI.dll"), "4.5.2"),
+            ModCompatibility.AssemblyVersion(Path.Combine(AppPaths.GameFiles, "Stardew Valley.dll"), "1.6.15"));
 
         return mods
             .OrderByDescending(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(m => !string.IsNullOrEmpty(m.AvailableUpdateVersion))
             .ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static List<KnownModStatus>? _knownStatuses;
+
+    /// <summary>SMAPI's own list of broken mods, which ships with the runtime.</summary>
+    public static IReadOnlyList<KnownModStatus> KnownStatuses
+    {
+        get
+        {
+            if (_knownStatuses is { Count: > 0 } known) return known;
+            return _knownStatuses = ModCompatibility.LoadKnownStatuses(Path.Combine(AppPaths.SmapiInternal, "metadata.json"));
+        }
+    }
+
+    private static Dictionary<(string Name, string Version), string> ReadSkippedModsFromLatestLog()
+    {
+        try
+        {
+            using var fs = new FileStream(AppPaths.SmapiLatestLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var sr = new StreamReader(fs);
+            var lines = new List<string>();
+            // SMAPI writes this list before the save loads, so the start of the log is enough.
+            while (lines.Count < 6000 && sr.ReadLine() is { } line) lines.Add(line);
+            return ModCompatibility.ReadSkippedMods(lines);
+        }
+        catch { return new(); }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Stamp, HashSet<string> Assets)> ReplacedAssetsCache = new();
+
+    private static HashSet<string> GetReplacedAssets(InstalledModInfo mod)
+    {
+        var stamp = File.GetLastWriteTimeUtc(Path.Combine(mod.FolderPath, "content.json"));
+        var key = $"{mod.FolderPath}|{mod.Version}";
+        if (ReplacedAssetsCache.TryGetValue(key, out var hit) && hit.Stamp == stamp) return hit.Assets;
+        var assets = ModCompatibility.ReadReplacedAssets(mod.FolderPath);
+        ReplacedAssetsCache[key] = (stamp, assets);
+        return assets;
     }
 
     private static void ScanDirectory(
@@ -191,25 +211,23 @@ public static class ModManagerService
                 }
             }
 
-            var reqDeps = new List<string>();
-            if (!string.IsNullOrWhiteSpace(contentPackFor))
-                reqDeps.Add(contentPackFor);
-            if (TryGetPropertyCI(root, "Dependencies", out var deps) && deps.ValueKind == JsonValueKind.Array)
+            var deps = new List<ModDependency>();
+            if (TryGetPropertyCI(root, "Dependencies", out var depList) && depList.ValueKind == JsonValueKind.Array)
             {
-                foreach (var d in deps.EnumerateArray())
+                foreach (var d in depList.EnumerateArray())
                 {
-                    if (d.ValueKind != JsonValueKind.Object) continue;
-                    bool isRequired = true;
-                    if (TryGetPropertyCI(d, "IsRequired", out var ir) && (ir.ValueKind == JsonValueKind.True || ir.ValueKind == JsonValueKind.False))
-                        isRequired = ir.GetBoolean();
-                    if (isRequired)
-                    {
-                        var depUid = GetString(d, "UniqueID");
-                        if (!string.IsNullOrWhiteSpace(depUid))
-                            reqDeps.Add(depUid);
-                    }
+                    if (d.ValueKind != JsonValueKind.Object || GetString(d, "UniqueID") is not { } depUid || string.IsNullOrWhiteSpace(depUid)) continue;
+                    bool isRequired = !TryGetPropertyCI(d, "IsRequired", out var ir) || !string.Equals(ir.ToString(), "false", StringComparison.OrdinalIgnoreCase);
+                    deps.Add(new ModDependency(depUid.Trim(), GetString(d, "MinimumVersion"), isRequired));
                 }
             }
+            if (!string.IsNullOrWhiteSpace(contentPackFor))
+            {
+                deps.RemoveAll(d => d.UniqueId.Equals(contentPackFor, StringComparison.OrdinalIgnoreCase) && !d.Required);
+                if (!deps.Any(d => d.UniqueId.Equals(contentPackFor, StringComparison.OrdinalIgnoreCase)))
+                    deps.Insert(0, new ModDependency(contentPackFor, GetString(cpf, "MinimumVersion"), true));
+            }
+            var entryDll = GetString(root, "EntryDll");
 
             bool isCore = uid.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase)
                 || uid.StartsWith("Cinderbox.", StringComparison.OrdinalIgnoreCase)
@@ -231,7 +249,10 @@ public static class ModManagerService
                 IsEnabled = !isDisabled,
                 IsCoreOrBundled = isCore,
                 NexusModId = nexusId,
-                RequiredDependencies = reqDeps
+                Dependencies = deps,
+                MinimumApiVersion = GetString(root, "MinimumApiVersion"),
+                MinimumGameVersion = GetString(root, "MinimumGameVersion"),
+                EntryDllMissing = !string.IsNullOrWhiteSpace(entryDll) && !File.Exists(Path.Combine(folderPath, entryDll))
             };
 
             if (logUpdates.TryGetValue(name, out var upd) || logUpdates.TryGetValue(uid, out upd))
@@ -336,43 +357,6 @@ public static class ModManagerService
         }
     }
 
-    public static async Task<List<NexusModSummary>> FetchNexusFeedAsync(string feed, string apiKey, CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(apiKey))
-            return CuratedPopularMods.ToList();
-
-        var endpoint = feed switch
-        {
-            "latest_added" => "https://api.nexusmods.com/v1/games/stardewvalley/mods/latest_added.json",
-            "latest_updated" => "https://api.nexusmods.com/v1/games/stardewvalley/mods/latest_updated.json",
-            _ => "https://api.nexusmods.com/v1/games/stardewvalley/mods/trending.json"
-        };
-
-        using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
-        req.Headers.Add("apikey", apiKey.Trim());
-        using var resp = await Http.SendAsync(req, ct);
-        resp.EnsureSuccessStatusCode();
-
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-        var list = new List<NexusModSummary>();
-        foreach (var el in doc.RootElement.EnumerateArray())
-        {
-            var m = ParseNexusSummary(el);
-            if (m != null) list.Add(m);
-        }
-        return list;
-    }
-
-    public static async Task<NexusModSummary?> FetchNexusModByIdAsync(int modId, string apiKey, CancellationToken ct = default)
-    {
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.nexusmods.com/v1/games/stardewvalley/mods/{modId}.json");
-        req.Headers.Add("apikey", apiKey.Trim());
-        using var resp = await Http.SendAsync(req, ct);
-        if (!resp.IsSuccessStatusCode) return null;
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
-        return ParseNexusSummary(doc.RootElement);
-    }
-
     public static async Task<List<NexusModFileInfo>> FetchNexusModFilesAsync(int modId, string apiKey, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.nexusmods.com/v1/games/stardewvalley/mods/{modId}/files.json?category=main,optional");
@@ -401,9 +385,11 @@ public static class ModManagerService
         return result.OrderByDescending(f => f.IsPrimary).ThenByDescending(f => f.FileId).ToList();
     }
 
-    public static async Task<string?> GetNexusDownloadLinkAsync(int modId, int fileId, string apiKey, CancellationToken ct = default)
+    public static async Task<string?> GetNexusDownloadLinkAsync(int modId, int fileId, string apiKey, NxmLink? nxm = null, CancellationToken ct = default)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.nexusmods.com/v1/games/stardewvalley/mods/{modId}/files/{fileId}/download_link.json");
+        // Free accounts can only ask for a link with the one-time key from the website's "Mod manager download" button.
+        var pass = nxm == null ? "" : $"?key={Uri.EscapeDataString(nxm.Key)}&expires={Uri.EscapeDataString(nxm.Expires)}";
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.nexusmods.com/v1/games/stardewvalley/mods/{modId}/files/{fileId}/download_link.json{pass}");
         req.Headers.Add("apikey", apiKey.Trim());
         using var resp = await Http.SendAsync(req, ct);
         if (!resp.IsSuccessStatusCode) return null;
@@ -414,7 +400,7 @@ public static class ModManagerService
         return null;
     }
 
-    public static async Task<List<string>> DownloadAndInstallFromUrlAsync(
+    public static async Task<ModInstallResult> DownloadAndInstallFromUrlAsync(
         string downloadUrl,
         string fileName,
         IProgress<string>? progress = null,
@@ -428,7 +414,7 @@ public static class ModManagerService
         try
         {
             await using var fs = File.OpenRead(tmpFile);
-            return await InstallModArchiveAsync(fs, fileName, progress, ct);
+            return await InstallModArchiveDetailedAsync(fs, fileName, progress, ct);
         }
         finally
         {
@@ -446,125 +432,6 @@ public static class ModManagerService
         }
         catch { }
         return new FeaturedModHighlight();
-    }
-
-    // ==================== Mod Cover Image Cache (for Cinematic Discover Mods) ====================
-
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Android.Graphics.Bitmap?> ThumbMemCache = new();
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task<Android.Graphics.Bitmap?>> ThumbInFlight = new();
-
-    public static Android.Graphics.Bitmap? GetCachedModThumbnail(int modId)
-    {
-        if (ThumbMemCache.TryGetValue(modId, out var bmp) && bmp != null && !bmp.IsRecycled)
-            return bmp;
-
-        try
-        {
-            var path = Path.Combine(AppPaths.Artwork, "mod-thumbs", $"{modId}.jpg");
-            if (File.Exists(path))
-            {
-                var loaded = Android.Graphics.BitmapFactory.DecodeFile(path);
-                if (loaded != null)
-                {
-                    ThumbMemCache[modId] = loaded;
-                    return loaded;
-                }
-            }
-        }
-        catch { }
-        return null;
-    }
-
-    public static Task<Android.Graphics.Bitmap?> LoadModThumbnailAsync(int modId, string? pictureUrl)
-    {
-        var cached = GetCachedModThumbnail(modId);
-        if (cached != null) return Task.FromResult<Android.Graphics.Bitmap?>(cached);
-
-        return ThumbInFlight.GetOrAdd(modId, _ => FetchAndCacheModThumbnailCoreAsync(modId, pictureUrl));
-    }
-
-    private static async Task<Android.Graphics.Bitmap?> FetchAndCacheModThumbnailCoreAsync(int modId, string? pictureUrl)
-    {
-        try
-        {
-            string? url = pictureUrl;
-
-            // If curated mod has no PictureUrl yet, try Nexus API (if key set) or scrape public og:image cleanly
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                var apiKey = ConfigManager.Current.NexusApiKey;
-                if (!string.IsNullOrWhiteSpace(apiKey))
-                {
-                    var info = await FetchNexusModByIdAsync(modId, apiKey);
-                    url = info?.PictureUrl;
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(url))
-            {
-                try
-                {
-                    using var pageReq = new HttpRequestMessage(HttpMethod.Get, $"https://www.nexusmods.com/stardewvalley/mods/{modId}");
-                    using var pageResp = await Http.SendAsync(pageReq, HttpCompletionOption.ResponseHeadersRead);
-                    if (pageResp.IsSuccessStatusCode)
-                    {
-                        var html = await pageResp.Content.ReadAsStringAsync();
-                        var m = Regex.Match(html, @"<meta\s+(?:property=""og:image""\s+content=""([^""]+)""|content=""([^""]+)""\s+property=""og:image"")", RegexOptions.IgnoreCase);
-                        if (m.Success)
-                            url = !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value;
-                    }
-                }
-                catch { }
-            }
-
-            if (string.IsNullOrWhiteSpace(url)) return null;
-
-            var bytes = await Http.GetByteArrayAsync(url);
-            if (bytes == null || bytes.Length < 256) return null;
-
-            // Downsample cleanly to crisp 480px card width to stay fast & memory-light on 120Hz scrolling
-            var bounds = new Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
-            Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, bounds);
-            int sample = 1;
-            while (bounds.OutWidth / (sample * 2) >= 480) sample *= 2;
-
-            var opts = new Android.Graphics.BitmapFactory.Options { InSampleSize = sample };
-            var bmp = Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, opts);
-            if (bmp == null) return null;
-
-            var dir = Path.Combine(AppPaths.Artwork, "mod-thumbs");
-            Directory.CreateDirectory(dir);
-            var diskPath = Path.Combine(dir, $"{modId}.jpg");
-            await using (var fs = File.Create(diskPath))
-                bmp.Compress(Android.Graphics.Bitmap.CompressFormat.Jpeg!, 86, fs);
-
-            ThumbMemCache[modId] = bmp;
-            return bmp;
-        }
-        catch
-        {
-            return null;
-        }
-        finally
-        {
-            ThumbInFlight.TryRemove(modId, out _);
-        }
-    }
-
-    private static NexusModSummary? ParseNexusSummary(JsonElement el)
-    {
-        if (!el.TryGetProperty("mod_id", out var idProp)) return null;
-        return new NexusModSummary
-        {
-            ModId = idProp.GetInt32(),
-            Name = GetString(el, "name") ?? $"Mod #{idProp.GetInt32()}",
-            Summary = GetString(el, "summary") ?? "",
-            Author = GetString(el, "author") ?? "",
-            Version = GetString(el, "version") ?? "",
-            PictureUrl = GetString(el, "picture_url") ?? "",
-            Endorsements = el.TryGetProperty("endorsement_count", out var ec) && ec.ValueKind == JsonValueKind.Number ? ec.GetInt64() : 0,
-            UniqueDownloads = el.TryGetProperty("mod_unique_downloads", out var ud) && ud.ValueKind == JsonValueKind.Number ? ud.GetInt64() : 0,
-        };
     }
 
     private static bool TryGetPropertyCI(JsonElement obj, string name, out JsonElement val)

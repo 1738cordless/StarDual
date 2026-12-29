@@ -19,6 +19,7 @@ using AndroidX.Core.App;
 using AndroidX.Core.Content;
 using AndroidX.Core.View;
 using ValleyDuo.Services;
+using ValleyDuo.Services.Mods;
 using ValleyDuo.UI;
 using Orientation = Android.Widget.Orientation;
 using Path = System.IO.Path;
@@ -51,6 +52,7 @@ public class MainActivity : AppCompatActivity
     private LinearLayout? _shellRoot;
     private FrameLayout? _contentHost;
     private ScrollView? _activeScrollView;
+    private ModsView? _modsView;
     private ReleaseUpdateInfo? _pendingAppUpdate;
     private FeaturedModHighlight? _featuredHighlight;
     private LauncherSecondScreen? _secondScreen;
@@ -92,7 +94,25 @@ public class MainActivity : AppCompatActivity
         {
             BootstrapOnStartupAsync();
         }
+        if (savedInstanceState == null) ContinueNexusDownload(Intent);
     }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        ContinueNexusDownload(intent);
+    }
+
+    /// <summary>The Nexus website opens nxm:// links with this app when "Mod manager download" is pressed.</summary>
+    private void ContinueNexusDownload(Intent? intent)
+    {
+        if (intent?.Action != Intent.ActionView || NexusCatalog.ParseNxmLink(intent.DataString) is not { } link) return;
+        intent.SetData(null);
+        if (_currentTab != 1) NavigateToTab(1);
+        _ = ModDownloads.ContinueFromWebsiteAsync(this, link);
+    }
+
+    public void ModDownloadChanged() => RunOnUiThread(() => _modsView?.DownloadChanged());
 
     protected override void OnResume()
     {
@@ -250,6 +270,7 @@ public class MainActivity : AppCompatActivity
 
     public override void OnBackPressed()
     {
+        if (_modsView?.HandleBack() == true) return;
         if (_currentTab != 0)
         {
             NavigateBackToHome();
@@ -267,7 +288,7 @@ public class MainActivity : AppCompatActivity
             // B button returns cleanly to Home from any sub-page
             if (e.KeyCode == Keycode.ButtonB && _currentTab != 0)
             {
-                NavigateBackToHome();
+                if (_modsView?.HandleBack() != true) NavigateBackToHome();
                 return true;
             }
 
@@ -287,7 +308,7 @@ public class MainActivity : AppCompatActivity
             {
                 if (_currentTab == 1)
                 {
-                    ModsView.ToggleSubTab(this);
+                    _modsView?.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
                     return true;
                 }
                 if (_currentTab == 3)
@@ -332,6 +353,7 @@ public class MainActivity : AppCompatActivity
 
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
+        if (_modsView != null) return _modsView.Move(dir);
         var root = Window?.DecorView;
         var cur = CurrentFocus;
         if (cur == null)
@@ -625,6 +647,14 @@ public class MainActivity : AppCompatActivity
     {
         if (_contentHost == null) return;
         var theme = ThemeService.Active;
+        if (_currentTab == 1 && preserveState && _modsView != null && ReferenceEquals(_modsView.Theme, theme))
+        {
+            // The mods page updates itself in place, so its scroll position and pictures stay put.
+            _modsView.Reload();
+            return;
+        }
+        _modsView = null;
+
         bool prevSuppress = UiKit.SuppressEntranceAnimations;
         UiKit.SuppressEntranceAnimations = preserveState;
         View screen;
@@ -633,7 +663,7 @@ public class MainActivity : AppCompatActivity
             screen = _currentTab switch
             {
                 0 => HomeView.Build(this, theme, _pendingAppUpdate, _featuredHighlight),
-                1 => ModsView.Build(this, theme),
+                1 => _modsView = new ModsView(this, theme),
                 2 => ValleyDuoHubView.Build(this, theme),
                 3 => SavesAndLogsView.Build(this, theme),
                 4 => SettingsView.Build(this, theme),
@@ -656,6 +686,8 @@ public class MainActivity : AppCompatActivity
             : _currentTab == 0 ? PageMove.Back : PageMove.Forward;
         _renderedTab = _currentTab;
         UiMotion.SwapPage(_contentHost, screen, move);
+
+        if (_modsView != null) return; // It looks after its own focus and scrolling.
 
         // Restore exact ScrollY & FocusKey BEFORE the first frame paints (ZERO flash or jump!)
         var scrollRef = _activeScrollView;

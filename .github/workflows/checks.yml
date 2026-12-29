@@ -24,6 +24,7 @@ jobs:
           dotnet-version: "10.0.x"
       - run: dotnet test tests/ValleyDuo.Tests
       - run: dotnet test tests/ValleyDuo.Saves.Tests
+      - run: dotnet test tests/ValleyDuo.Mods.Tests
 
   app:
     name: Build the app
