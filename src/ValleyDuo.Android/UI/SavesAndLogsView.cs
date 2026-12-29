@@ -15,7 +15,7 @@ namespace ValleyDuo.UI;
 public static class SavesAndLogsView
 {
     public static bool ShowingLogs { get; set; }
-    private static string _logFilter = "all"; // all, errors, warnings
+    private static string _logFilter = "simple"; // simple, all, errors, warnings
     private static List<CloudSaveSlotStatus>? _cloudSlots;
 
     public static View Build(MainActivity activity, ValleyTheme theme)
@@ -375,56 +375,17 @@ public static class SavesAndLogsView
         bar.AddView(shareBtn);
         root.AddView(bar);
 
-        // Surface last-crash.txt right inside the Logs tab if a launch crash occurred
-        var crashFile = System.IO.Path.Combine(AppPaths.Logs, "last-crash.txt");
-        if (System.IO.File.Exists(crashFile))
-        {
-            string crashText = "";
-            try { crashText = System.IO.File.ReadAllText(crashFile); } catch { }
-            if (!string.IsNullOrWhiteSpace(crashText))
-            {
-                var crashCard = UiKit.Card(activity, theme, 14, elevated: true);
-                var cHead = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-                cHead.SetGravity(GravityFlags.CenterVertical);
-                var cTitle = UiKit.TitleText(activity, theme, "Last Launch Crash Report", 14.5f);
-                cTitle.SetTextColor(theme.Parse(theme.Danger));
-                cTitle.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                cHead.AddView(cTitle);
-                cHead.AddView(UiKit.SecondaryButton(activity, theme, "Copy", () =>
-                {
-                    activity.CopyToClipboard("Valley Duo Crash Log", crashText);
-                    activity.ShowToast("Crash report copied!");
-                }));
-                var clrBtn = UiKit.SecondaryButton(activity, theme, "Clear", () =>
-                {
-                    try { System.IO.File.Delete(crashFile); } catch { }
-                    activity.RefreshCurrentTab();
-                });
-                var clrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-                clrLp.LeftMargin = UiKit.Dp(activity, 6);
-                clrBtn.LayoutParameters = clrLp;
-                cHead.AddView(clrBtn);
-                crashCard.AddView(cHead);
-
-                var preview = crashText.Length > 1800 ? crashText.Substring(0, 1800) + "..." : crashText;
-                var cBody = new TextView(activity) { Text = preview, TextSize = 11f };
-                cBody.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
-                cBody.SetTextColor(theme.Parse(theme.TextSecondary));
-                cBody.SetPadding(0, UiKit.Dp(activity, 8), 0, 0);
-                crashCard.AddView(cBody);
-                root.AddView(crashCard);
-                UiKit.AnimateRiseUp(crashCard, 0);
-            }
-        }
+        AddCrashCard(activity, theme, root);
 
         // Focus-aware Filter Chips
         var chipRow = UiKit.GridRow(activity, bottomMarginDp: 8);
 
         foreach (var (id, label) in new[]
         {
-            ("all", $"All ({summary.Entries.Count})"),
-            ("errors", $"Errors ({summary.ErrorCount})"),
-            ("warnings", $"Warnings ({summary.WarningCount})")
+            ("simple", "Simple"),
+            ("all", "Full log"),
+            ("errors", "Error lines"),
+            ("warnings", "Warning lines")
         })
         {
             bool sel = _logFilter == id;
@@ -448,6 +409,12 @@ public static class SavesAndLogsView
             logCard.AddView(UiKit.BodyText(activity, theme, "No SMAPI-latest.txt log exists yet. Launch Stardew Valley once to generate a log.", 13f));
             root.AddView(logCard);
             UiKit.AnimateRiseUp(logCard, 0);
+            return;
+        }
+
+        if (_logFilter == "simple")
+        {
+            BuildProblemCards(activity, theme, root, summary);
             return;
         }
 
@@ -479,5 +446,130 @@ public static class SavesAndLogsView
         }
         root.AddView(logCard);
         UiKit.AnimateRiseUp(logCard, 0);
+    }
+
+    private const int MaxProblemCards = 40;
+
+    private static void BuildProblemCards(MainActivity activity, ValleyTheme theme, LinearLayout root, SmapiLogSummary summary)
+    {
+        var counts = LogExplainer.CountText(summary.ErrorCount, summary.WarningCount);
+        var intro = UiKit.Card(activity, theme, 14, elevated: true);
+        intro.AddView(UiKit.TitleText(activity, theme, counts.Length == 0 ? "No problems found" : counts, 15.5f));
+        var when = UiKit.BodyText(activity, theme, $"From your last game on {summary.LastModified:d MMM, HH:mm}", 12f, muted: true);
+        when.SetPadding(0, UiKit.Dp(activity, 3), 0, 0);
+        intro.AddView(when);
+        root.AddView(intro);
+        UiKit.AnimateRiseUp(intro, 0);
+
+        int index = 1;
+        foreach (var p in summary.Problems.Take(MaxProblemCards))
+        {
+            var card = BuildProblemCard(activity, theme, p, p.Title, $"log:problem_{index}", () => ShowProblemDetails(activity, theme, p));
+            root.AddView(card);
+            UiKit.AnimateRiseUp(card, Math.Min(index++, 8));
+        }
+
+        int hidden = summary.Problems.Count - MaxProblemCards;
+        if (hidden > 0)
+            root.AddView(UiKit.BodyText(activity, theme, $"{hidden} more in the full log.", 12f, muted: true));
+    }
+
+    private static LinearLayout BuildProblemCard(
+        MainActivity activity, ValleyTheme theme, LogProblem p, string title, string focusKey, Action onDetails, params View[] extraButtons)
+    {
+        var accent = theme.Parse(p.Severity switch
+        {
+            LogProblemSeverity.Error => theme.Danger,
+            LogProblemSeverity.Warning => theme.Warning,
+            _ => theme.TextMuted
+        });
+
+        var card = UiKit.Card(activity, theme, 14);
+        var head = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        head.SetGravity(GravityFlags.CenterVertical);
+
+        var label = p.Severity switch
+        {
+            LogProblemSeverity.Error => "Error",
+            LogProblemSeverity.Warning => "Warning",
+            _ => "Good to know"
+        };
+        var pill = UiKit.Pill(activity, p.Count > 1 ? $"{label} ×{p.Count}" : label, Color.Argb(36, accent.R, accent.G, accent.B), accent);
+        head.AddView(pill);
+
+        var titleTv = UiKit.TitleText(activity, theme, title, 14.5f);
+        var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        tLp.LeftMargin = UiKit.Dp(activity, 10);
+        tLp.RightMargin = UiKit.Dp(activity, 10);
+        titleTv.LayoutParameters = tLp;
+        head.AddView(titleTv);
+        head.AddView(UiKit.SecondaryButton(activity, theme, "Details", onDetails, focusKey: focusKey));
+        foreach (var button in extraButtons)
+        {
+            var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+            bLp.LeftMargin = UiKit.Dp(activity, 6);
+            head.AddView(button, bLp);
+        }
+        card.AddView(head);
+
+        var meaning = UiKit.BodyText(activity, theme, p.Meaning, 13f);
+        meaning.SetPadding(0, UiKit.Dp(activity, 8), 0, 0);
+        meaning.SetLineSpacing(0f, 1.2f);
+        card.AddView(meaning);
+
+        var fix = UiKit.BodyText(activity, theme, p.Fix, 13f);
+        fix.SetTextColor(theme.Parse(theme.TextPrimary));
+        fix.SetPadding(0, UiKit.Dp(activity, 6), 0, 0);
+        fix.SetLineSpacing(0f, 1.2f);
+        card.AddView(fix);
+        return card;
+    }
+
+    private static void ShowProblemDetails(MainActivity activity, ValleyTheme theme, LogProblem p)
+    {
+        const int maxShown = 4000;
+        var shown = p.RawText.Length > maxShown ? p.RawText[..maxShown] + "..." : p.RawText;
+        UiKit.ShowModal(activity, p.Title, "What the log says", (body, _) =>
+        {
+            var tv = new TextView(activity) { Text = shown, TextSize = 11f };
+            tv.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+            tv.SetTextColor(theme.Parse(theme.TextSecondary));
+            body.AddView(tv);
+        }, new[]
+        {
+            new ModalAction("Copy", () =>
+            {
+                activity.CopyToClipboard("Valley Duo Log", p.RawText);
+                activity.ShowToast("Copied!");
+            }, DismissOnClick: false),
+            new ModalAction("Done", () => { }, Primary: true)
+        });
+    }
+
+    /// <summary>Shows last-crash.txt in plain words if the game failed to start.</summary>
+    private static void AddCrashCard(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    {
+        var crashFile = System.IO.Path.Combine(AppPaths.Logs, "last-crash.txt");
+        string crashText;
+        DateTime when;
+        try
+        {
+            if (!System.IO.File.Exists(crashFile)) return;
+            crashText = System.IO.File.ReadAllText(crashFile);
+            when = System.IO.File.GetLastWriteTime(crashFile);
+        }
+        catch { return; }
+        if (string.IsNullOrWhiteSpace(crashText)) return;
+
+        var problem = LogExplainer.ExplainCrash(crashText);
+        var clear = UiKit.SecondaryButton(activity, theme, "Clear", () =>
+        {
+            try { System.IO.File.Delete(crashFile); } catch { }
+            activity.RefreshCurrentTab();
+        }, focusKey: "log:crash_clear");
+        var card = BuildProblemCard(activity, theme, problem, $"{problem.Title} ({when:d MMM, HH:mm})", "log:crash_details",
+            () => ShowProblemDetails(activity, theme, problem), clear);
+        root.AddView(card);
+        UiKit.AnimateRiseUp(card, 0);
     }
 }

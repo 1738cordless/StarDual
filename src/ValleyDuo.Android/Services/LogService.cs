@@ -38,6 +38,8 @@ public sealed class SmapiLogSummary
     public int TotalLines { get; set; }
     public DateTime? LastModified { get; set; }
     public List<SmapiLogEntry> Entries { get; set; } = new();
+    /// <summary>Every problem in the whole log in plain words, worst first. The counts above come from this list.</summary>
+    public List<LogProblem> Problems { get; set; } = new();
 }
 
 public static class LogService
@@ -45,6 +47,9 @@ public static class LogService
     private static readonly Regex LineRegex = new(
         @"^\[(\d{2}:\d{2}:\d{2})\s+(TRACE|DEBUG|INFO|ALERT|WARN|ERROR)\s+([^\]]+)\]\s*(.*)$",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly object CacheLock = new();
+    private static (DateTime Modified, long Length, List<SmapiLogEntry> Entries, List<LogProblem> Problems, int Lines)? _cache;
 
     private static readonly Regex UpdateLineRegex = new(
         @"^\s*(.+?)\s+([0-9][0-9a-zA-Z.\-+]*)\s*:\s*(https?://\S+)",
@@ -62,49 +67,96 @@ public static class LogService
 
         try
         {
-            using var fs = new FileStream(AppPaths.SmapiLatestLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var sr = new StreamReader(fs);
-            var lines = new List<string>();
-            string? line;
-            while ((line = sr.ReadLine()) != null)
-                lines.Add(line);
-
-            summary.TotalLines = lines.Count;
-            int start = Math.Max(0, lines.Count - maxEntries);
-
-            for (int i = start; i < lines.Count; i++)
+            lock (CacheLock)
             {
-                var raw = lines[i];
-                var m = LineRegex.Match(raw);
-                if (m.Success)
+                var info = new FileInfo(AppPaths.SmapiLatestLog);
+                if (_cache is not { } c || c.Modified != info.LastWriteTimeUtc || c.Length != info.Length)
                 {
-                    var lvl = ParseLevel(m.Groups[2].Value);
-                    if (lvl == SmapiLogLevel.Error) summary.ErrorCount++;
-                    else if (lvl == SmapiLogLevel.Warn) summary.WarningCount++;
+                    var entries = ParseEntries(out int lineCount);
+                    c = (info.LastWriteTimeUtc, info.Length, entries, LogExplainer.Explain(entries), lineCount);
+                    _cache = c;
+                }
 
-                    summary.Entries.Add(new SmapiLogEntry
-                    {
-                        Timestamp = m.Groups[1].Value,
-                        Level = lvl,
-                        Source = m.Groups[3].Value.Trim(),
-                        Message = m.Groups[4].Value,
-                        RawLine = raw
-                    });
-                }
-                else if (summary.Entries.Count > 0)
-                {
-                    summary.Entries[^1].Message += "\n" + raw;
-                    summary.Entries[^1].RawLine += "\n" + raw;
-                }
-                else
-                {
-                    summary.Entries.Add(new SmapiLogEntry { Message = raw, RawLine = raw });
-                }
+                summary.TotalLines = c.Lines;
+                summary.Entries = c.Entries.Skip(Math.Max(0, c.Entries.Count - maxEntries)).ToList();
+                summary.Problems = c.Problems;
+                summary.ErrorCount = c.Problems.Count(p => p.Severity == LogProblemSeverity.Error);
+                summary.WarningCount = c.Problems.Count(p => p.Severity == LogProblemSeverity.Warning);
             }
         }
         catch { }
 
         return summary;
+    }
+
+    private static List<SmapiLogEntry> ParseEntries(out int lineCount)
+    {
+        var entries = new List<SmapiLogEntry>();
+        var text = new StringBuilder();
+        lineCount = 0;
+
+        // Joins the lines of a multi-line message once, because adding them one by one is slow for long stack traces.
+        void Finish()
+        {
+            if (entries.Count == 0) return;
+            var e = entries[^1];
+            e.RawLine = text.ToString();
+            int extra = e.RawLine.IndexOf('\n');
+            if (extra >= 0) e.Message += e.RawLine[extra..];
+        }
+
+        using var fs = new FileStream(AppPaths.SmapiLatestLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var sr = new StreamReader(fs);
+        while (sr.ReadLine() is { } raw)
+        {
+            lineCount++;
+            if (TryParseLine(raw, out var next) || entries.Count == 0)
+            {
+                Finish();
+                text.Clear().Append(raw);
+                entries.Add(next ?? new SmapiLogEntry { Message = raw });
+            }
+            else
+            {
+                text.Append('\n').Append(raw);
+            }
+        }
+        Finish();
+        return entries;
+    }
+
+    /// <summary>
+    /// Reads "[17:02:44 ERROR Mod Name] message". Done by hand because the log can be tens of thousands of lines,
+    /// and because mod names can hold brackets themselves, such as "[CP] East Scarp".
+    /// </summary>
+    private static bool TryParseLine(string raw, out SmapiLogEntry? entry)
+    {
+        entry = null;
+        if (raw.Length < 12 || raw[0] != '[' || raw[3] != ':' || raw[6] != ':' || raw[9] != ' ') return false;
+
+        int levelEnd = raw.IndexOf(' ', 10);
+        if (levelEnd < 0 || ParseLevel(raw[10..levelEnd]) is not { } level) return false;
+
+        int depth = 1, close = levelEnd;
+        while (++close < raw.Length)
+        {
+            if (raw[close] == '[') depth++;
+            else if (raw[close] == ']' && --depth == 0) break;
+        }
+        if (close >= raw.Length) return false;
+
+        var source = raw[levelEnd..close].Trim();
+        if (source.StartsWith("screen_", StringComparison.Ordinal) && source.IndexOf(' ') is > 0 and var gap)
+            source = source[(gap + 1)..].TrimStart();
+
+        entry = new SmapiLogEntry
+        {
+            Timestamp = raw[1..9],
+            Level = level,
+            Source = source,
+            Message = raw[(close + 1)..].TrimStart()
+        };
+        return true;
     }
 
     /// <summary>
@@ -180,13 +232,14 @@ public static class LogService
         throw new Exception("Could not retrieve shareable link from smapi.io/log.");
     }
 
-    private static SmapiLogLevel ParseLevel(string s) => s.ToUpperInvariant() switch
+    private static SmapiLogLevel? ParseLevel(string s) => s switch
     {
         "TRACE" => SmapiLogLevel.Trace,
         "DEBUG" => SmapiLogLevel.Debug,
         "ALERT" => SmapiLogLevel.Alert,
         "WARN" => SmapiLogLevel.Warn,
-        "ERROR" => SmapiLogLevel.Error,
-        _ => SmapiLogLevel.Info
+        "ERROR" or "CRITICAL" => SmapiLogLevel.Error,
+        "INFO" or "SUCCESS" => SmapiLogLevel.Info,
+        _ => null
     };
 }
