@@ -25,7 +25,28 @@ public sealed class SetupStatus
 /// </summary>
 public static class SetupService
 {
-    public const string BundledValleyDuoModVersion = "1.4.1";
+    public const string BundledValleyDuoModVersion = "1.4.2";
+
+    /// <summary>Reads the actual installed Version from /Mods/ValleyDuo/manifest.json on disk.</summary>
+    public static string? GetInstalledBundledModVersionOnDisk()
+    {
+        try
+        {
+            var manifest = Path.Combine(AppPaths.BundledModDir, "manifest.json");
+            if (!File.Exists(manifest)) return null;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(manifest));
+            if (doc.RootElement.TryGetProperty("Version", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String)
+                return v.GetString();
+        }
+        catch { }
+        return null;
+    }
+
+    public static bool IsBundledModUpToDateOnDisk()
+    {
+        var diskVer = GetInstalledBundledModVersionOnDisk();
+        return string.Equals(diskVer, BundledValleyDuoModVersion, StringComparison.OrdinalIgnoreCase);
+    }
 
     public static SetupStatus Inspect()
     {
@@ -70,11 +91,8 @@ public static class SetupService
                 ConfigManager.Current.InstalledSmapiVersion = "4.5.2.5";
             }
 
-            // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed & up to date (preserving user config.json!)
-            bool modNeedsUpdate = !string.Equals(
-                ConfigManager.Current.InstalledValleyDuoModVersion,
-                BundledValleyDuoModVersion,
-                StringComparison.OrdinalIgnoreCase);
+            // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed & up to date on disk (preserving user config.json!)
+            bool modNeedsUpdate = !IsBundledModUpToDateOnDisk();
             if (forceReinstall || !AppPaths.HasBundledValleyDuoMod || modNeedsUpdate)
             {
                 progress?.Report($"Installing bundled Valley Duo companion mod v{BundledValleyDuoModVersion}...");

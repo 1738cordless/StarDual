@@ -4,10 +4,10 @@ using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using PadButtons = Microsoft.Xna.Framework.Input.Buttons;
 using StardewModdingAPI;
 using StardewValley;
 using StardewValley.Menus;
+using PadButtons = Microsoft.Xna.Framework.Input.Buttons;
 
 namespace ValleyDuo;
 
@@ -20,19 +20,63 @@ public sealed class TitleView : View
     static readonly string[] Names = { "New", "Load", "Co-op", "Exit" };
     static TitleMenu Title => Game1.activeClickableMenu as TitleMenu;
 
+    static TitleView activeInstance;
+
     /// <summary>True ONLY on the main Start Screen while New/Load/Co-op/Exit are on the bottom screen.</summary>
     public static bool OwnsLeftStick { get; private set; }
 
     /// <summary>True while A should confirm the selected bottom-screen title button (or stay held until released).</summary>
     public static bool OwnsConfirmA { get; private set; }
 
-    /// <summary>Internal re-entrancy guard so TitleView can read raw hardware stick/A before HudPatches filters them.</summary>
+    /// <summary>True while the bottom screen buttons have focus (vs D-pad focus on the top screen).</summary>
+    public static bool IsBottomFocused => activeInstance != null && activeInstance.bottomFocused;
+
+    /// <summary>Internal re-entrancy guard so TitleView can read raw pad before HudPatches filters it.</summary>
     public static bool ReadingRawPad;
 
     public static void ClearPadOwnership()
     {
         OwnsLeftStick = false;
         OwnsConfirmA = false;
+    }
+
+    public static void NotifyDpadPressed()
+    {
+        if (activeInstance != null && activeInstance.bottomFocused)
+        {
+            activeInstance.bottomFocused = false;
+            OwnsConfirmA = activeInstance.holdSuppressA;
+            activeInstance.S?.Redraw();
+        }
+    }
+
+    public static void HandleTitleStickButton(PadButtons b)
+    {
+        if (activeInstance == null || !OwnsLeftStick) return;
+        int dir = b switch
+        {
+            PadButtons.LeftThumbstickLeft => 1,
+            PadButtons.LeftThumbstickRight => 2,
+            PadButtons.LeftThumbstickUp => 3,
+            PadButtons.LeftThumbstickDown => 4,
+            _ => 0
+        };
+        if (dir != 0 && Title is TitleMenu tm)
+            activeInstance.MoveSelectionByDir(dir, Buttons(tm));
+    }
+
+    public static void ConfirmSelectedFromPatch(TitleMenu tm)
+    {
+        if (activeInstance == null || !OwnsLeftStick || !activeInstance.bottomFocused) return;
+        var buttons = Buttons(tm);
+        int visibleCount = Math.Min(activeInstance.shown, buttons.Count);
+        if (activeInstance.selectedIndex >= 0 && activeInstance.selectedIndex < visibleCount)
+        {
+            activeInstance.holdSuppressA = true;
+            OwnsConfirmA = true;
+            activeInstance.prevA = true;
+            ActivateButton(tm, buttons[activeInstance.selectedIndex]);
+        }
     }
 
     // Clouds drift and the camera pans all the time here.
@@ -44,13 +88,15 @@ public sealed class TitleView : View
     readonly List<ClickableTextureComponent> hidden = new();
     readonly Scroll saves = new();
 
-    // Start-screen-only bottom joystick selection state
+    // Start-screen-only bottom joystick selection state (with hysteresis & snap-back protection)
     int selectedIndex;
     bool bottomFocused = true;
     bool prevA;
     bool holdSuppressA;
     int heldStickDir; // 0=none, 1=Left, 2=Right, 3=Up, 4=Down
     int lastStickTick;
+    int lastNeutralTick;
+    int lastReleasedDir;
     bool stickRepeated;
     bool centeredStartCursor;
 
@@ -63,9 +109,11 @@ public sealed class TitleView : View
 
     public override void Opened()
     {
+        activeInstance = this;
         selectedIndex = 0;
         bottomFocused = true;
         heldStickDir = 0;
+        lastReleasedDir = 0;
         stickRepeated = false;
         holdSuppressA = false;
         prevA = false;
@@ -82,6 +130,7 @@ public sealed class TitleView : View
 
     public override void Tick()
     {
+        activeInstance = this;
         if (Title is not TitleMenu tm)
         {
             ClearPadOwnership();
@@ -129,12 +178,28 @@ public sealed class TitleView : View
         TickStartScreenController(tm, buttons);
     }
 
+    static GamePadState ReadLiveHardwarePad()
+    {
+        // Read live MonoGame hardware GamePad directly (NEVER stale/filtered by SMAPI's cached SInputState!)
+        var direct = GamePad.GetState(Game1.playerOneIndex);
+        if (direct.IsConnected)
+            return direct;
+
+        for (int i = 0; i < 4; i++)
+        {
+            var p = GamePad.GetState((PlayerIndex)i);
+            if (p.IsConnected) return p;
+        }
+
+        // Fallback to Stardew's InputState under raw guard
+        ReadingRawPad = true;
+        try { return Game1.input.GetGamePadState(); }
+        finally { ReadingRawPad = false; }
+    }
+
     void TickStartScreenController(TitleMenu tm, List<ClickableTextureComponent> buttons)
     {
-        GamePadState pad;
-        ReadingRawPad = true;
-        try { pad = Game1.input.GetGamePadState(); }
-        finally { ReadingRawPad = false; }
+        var pad = ReadLiveHardwarePad();
 
         bool aDown = pad.IsButtonDown(PadButtons.A);
         if (holdSuppressA && !aDown)
@@ -177,66 +242,72 @@ public sealed class TitleView : View
 
         // 2. Left Analog Stick controls New / Load / Co-op / Exit on the Bottom Screen (2x2 grid)
         var stick = pad.ThumbSticks.Left;
-        const float deadzone = 0.45f;
+        float absX = MathF.Abs(stick.X);
+        float absY = MathF.Abs(stick.Y);
+        float mag = MathF.Max(absX, absY);
+
         int dir = 0;
-        if (MathF.Abs(stick.X) >= deadzone || MathF.Abs(stick.Y) >= deadzone)
+        if (heldStickDir != 0)
         {
-            if (MathF.Abs(stick.X) > MathF.Abs(stick.Y))
-                dir = stick.X < 0f ? 1 : 2; // 1=Left, 2=Right
-            else
-                dir = stick.Y > 0f ? 3 : 4; // 3=Up (+Y in XNA), 4=Down (-Y in XNA)
+            // Release hysteresis: hold until stick drops below 0.34
+            if (mag >= 0.34f)
+            {
+                if (absX > absY * 1.25f) dir = stick.X < 0f ? 1 : 2;
+                else if (absY > absX * 1.25f) dir = stick.Y > 0f ? 3 : 4;
+                else dir = heldStickDir;
+            }
+        }
+        else if (mag >= 0.55f)
+        {
+            if (absX > absY * 1.25f) dir = stick.X < 0f ? 1 : 2;
+            else if (absY > absX * 1.25f) dir = stick.Y > 0f ? 3 : 4;
+        }
+        else
+        {
+            // Also support digital LeftThumbstick* button flags if controller reports them
+            if (pad.IsButtonDown(PadButtons.LeftThumbstickLeft)) dir = 1;
+            else if (pad.IsButtonDown(PadButtons.LeftThumbstickRight)) dir = 2;
+            else if (pad.IsButtonDown(PadButtons.LeftThumbstickUp)) dir = 3;
+            else if (pad.IsButtonDown(PadButtons.LeftThumbstickDown)) dir = 4;
         }
 
         if (dir == 0)
         {
+            if (heldStickDir != 0)
+            {
+                lastReleasedDir = heldStickDir;
+                lastNeutralTick = Game1.ticks;
+            }
             heldStickDir = 0;
             stickRepeated = false;
         }
         else
         {
-            bool trigger = false;
-            if (dir != heldStickDir)
+            // Ignore opposite-axis Hall-effect snap-back within 8 ticks (~130ms) of release
+            bool isSnapBack = heldStickDir == 0 && Game1.ticks - lastNeutralTick <= 8 && IsOppositeDir(dir, lastReleasedDir);
+            if (!isSnapBack)
             {
-                heldStickDir = dir;
-                lastStickTick = Game1.ticks;
-                stickRepeated = false;
-                trigger = true;
-            }
-            else
-            {
-                int delay = stickRepeated ? 9 : 18;
-                if (Game1.ticks - lastStickTick >= delay)
+                bool trigger = false;
+                if (dir != heldStickDir)
                 {
+                    heldStickDir = dir;
                     lastStickTick = Game1.ticks;
-                    stickRepeated = true;
+                    stickRepeated = false;
                     trigger = true;
                 }
-            }
-
-            if (trigger)
-            {
-                bool wokeBottom = !bottomFocused;
-                bottomFocused = true;
-
-                int col = selectedIndex % 2;
-                int row = selectedIndex / 2;
-                switch (dir)
+                else
                 {
-                    case 1: col = 0; break;
-                    case 2: col = 1; break;
-                    case 3: row = 0; break;
-                    case 4: row = 1; break;
+                    int delay = stickRepeated ? 13 : 24;
+                    if (Game1.ticks - lastStickTick >= delay)
+                    {
+                        lastStickTick = Game1.ticks;
+                        stickRepeated = true;
+                        trigger = true;
+                    }
                 }
 
-                int candidate = row * 2 + col;
-                if (candidate >= visibleCount) candidate = selectedIndex;
-
-                if (candidate != selectedIndex || wokeBottom)
-                {
-                    selectedIndex = candidate;
-                    Game1.playSound("smallSelect");
-                    S.Redraw();
-                }
+                if (trigger)
+                    MoveSelectionByDir(dir, buttons);
             }
         }
 
@@ -253,6 +324,38 @@ public sealed class TitleView : View
         OwnsConfirmA = bottomFocused || holdSuppressA;
         prevA = aDown;
     }
+
+    void MoveSelectionByDir(int dir, List<ClickableTextureComponent> buttons)
+    {
+        int visibleCount = Math.Min(shown, buttons.Count);
+        if (visibleCount <= 0) return;
+
+        bool wokeBottom = !bottomFocused;
+        bottomFocused = true;
+
+        int col = selectedIndex % 2;
+        int row = selectedIndex / 2;
+        switch (dir)
+        {
+            case 1: col = 0; break;
+            case 2: col = 1; break;
+            case 3: row = 0; break;
+            case 4: row = 1; break;
+        }
+
+        int candidate = row * 2 + col;
+        if (candidate >= visibleCount) candidate = selectedIndex;
+
+        if (candidate != selectedIndex || wokeBottom)
+        {
+            selectedIndex = candidate;
+            Game1.playSound("smallSelect");
+            S.Redraw();
+        }
+    }
+
+    static bool IsOppositeDir(int a, int b)
+        => (a == 1 && b == 2) || (a == 2 && b == 1) || (a == 3 && b == 4) || (a == 4 && b == 3);
 
     static void ActivateButton(TitleMenu tm, ClickableTextureComponent c)
     {

@@ -49,10 +49,10 @@ public class GameActivity : AndroidGameActivity
     private FrameLayout? _rootOverlayHost;
     private View? _gameView;
     private VirtualJoypadOverlayView? _joypadOverlay;
-    private LinearLayout? _loadingOverlay;
+    private FrameLayout? _loadingOverlay;
     private TextView? _loadingMessage;
     private TextView? _loadingCounts;
-    private ProgressBar? _loadingBar;
+    private ProgressBar? _loadingSpinner;
 
     private bool _launched;
     private bool _isLoadingVisible = true;
@@ -194,63 +194,125 @@ public class GameActivity : AndroidGameActivity
         ApplyImmersiveSystemUi();
     }
 
-    private LinearLayout BuildLoadingOverlay()
+    private FrameLayout BuildLoadingOverlay()
     {
         var theme = ThemeService.Active;
-        var root = new LinearLayout(this)
+        var root = new FrameLayout(this)
         {
-            Orientation = Orientation.Vertical
+            Focusable = false,
+            FocusableInTouchMode = false
         };
-        root.SetGravity(GravityFlags.Center);
-        root.SetBackgroundColor(theme.Parse(theme.Background));
-        root.SetPadding(64, 48, 64, 48);
+        UiKit.DisableSystemFocusWash(root);
+        root.SetBackgroundColor(Android.Graphics.Color.Black);
 
-        var title = new TextView(this)
+        // 1. Slightly blurred scraped SteamGridDB Hero background (or refined deep gradient fallback)
+        var heroBmp = SteamGridDbService.LoadHeroBitmap();
+        if (heroBmp != null)
         {
-            Text = "VALLEY DUO",
-            TextSize = 26f,
-            Gravity = GravityFlags.Center
-        };
-        title.SetTextColor(theme.Parse(theme.Primary));
-        title.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        root.AddView(title);
+            var bgImg = new ImageView(this);
+            bgImg.SetScaleType(ImageView.ScaleType.CenterCrop);
+            bgImg.SetImageBitmap(heroBmp);
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.S)
+            {
+                try
+                {
+                    bgImg.SetRenderEffect(RenderEffect.CreateBlurEffect(14f, 14f, Shader.TileMode.Clamp!));
+                }
+                catch { }
+            }
+            root.AddView(bgImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        }
+        else
+        {
+            var bgView = new View(this);
+            bgView.Background = new GradientDrawable(GradientDrawable.Orientation.TlBr, new int[]
+            {
+                theme.Parse(theme.HeroGradientStart),
+                theme.Parse(theme.Background),
+                theme.Parse(theme.HeroGradientEnd)
+            });
+            root.AddView(bgView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        }
 
-        var subtitle = new TextView(this)
+        // 2. Subtle cinematic dark vignette so centered logo & bottom status read crisply
+        var scrim = new View(this);
+        scrim.Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[]
         {
-            Text = "Starting Desktop Stardew Valley + SMAPI",
-            TextSize = 13f,
-            Gravity = GravityFlags.Center
-        };
-        subtitle.SetTextColor(theme.Parse(theme.TextSecondary));
-        subtitle.SetPadding(0, 6, 0, 32);
-        root.AddView(subtitle);
+            Android.Graphics.Color.Argb(110, 0, 0, 0),
+            Android.Graphics.Color.Argb(95, 0, 0, 0),
+            Android.Graphics.Color.Argb(220, 0, 0, 0)
+        });
+        root.AddView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        _loadingBar = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal)
+        // 3. Centered Scraped Marquee Logo (cleanly sized in the middle of the screen)
+        var marqueeBmp = SteamGridDbService.LoadMarqueeBitmap();
+        if (marqueeBmp != null)
         {
-            Max = 100,
-            Progress = 4
-        };
-        var barLp = new LinearLayout.LayoutParams(760, ViewGroup.LayoutParams.WrapContent);
-        root.AddView(_loadingBar, barLp);
+            var logoImg = new ImageView(this);
+            logoImg.SetScaleType(ImageView.ScaleType.CenterInside);
+            logoImg.SetImageBitmap(marqueeBmp);
+            var logoLp = new FrameLayout.LayoutParams(
+                UiKit.Dp(this, 310),
+                UiKit.Dp(this, 120),
+                GravityFlags.Center);
+            root.AddView(logoImg, logoLp);
+        }
+        else
+        {
+            var title = new TextView(this)
+            {
+                Text = "STARDEW VALLEY",
+                TextSize = 26f,
+                LetterSpacing = 0.16f,
+                Gravity = GravityFlags.Center
+            };
+            title.SetTextColor(Android.Graphics.Color.ParseColor("#FFFBF4"));
+            title.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+            title.SetShadowLayer(12f, 0f, 3f, Android.Graphics.Color.Argb(190, 0, 0, 0));
+            root.AddView(title, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center));
+        }
+
+        // 4. Clean Bottom Bar: Subtle status text bottom-left + small-but-crisp circular spinner bottom-right
+        var bottomBar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        bottomBar.SetGravity(GravityFlags.CenterVertical);
+
+        var textCol = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        textCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
 
         _loadingMessage = new TextView(this)
         {
             Text = "Preparing runtime...",
-            TextSize = 14f,
-            Gravity = GravityFlags.Center
+            TextSize = 13f
         };
-        _loadingMessage.SetTextColor(theme.Parse(theme.TextPrimary));
-        _loadingMessage.SetPadding(0, 18, 0, 6);
-        root.AddView(_loadingMessage);
+        _loadingMessage.SetTextColor(Android.Graphics.Color.ParseColor("#E6F5F7FA"));
+        _loadingMessage.SetSingleLine(true);
+        _loadingMessage.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+        textCol.AddView(_loadingMessage);
 
         _loadingCounts = new TextView(this)
         {
             Text = "",
-            TextSize = 12f,
-            Gravity = GravityFlags.Center
+            TextSize = 11f,
+            Visibility = ViewStates.Gone
         };
-        _loadingCounts.SetTextColor(theme.Parse(theme.TextMuted));
-        root.AddView(_loadingCounts);
+        _loadingCounts.SetTextColor(Android.Graphics.Color.ParseColor("#A6D5DCE6"));
+        _loadingCounts.SetPadding(0, UiKit.Dp(this, 2), 0, 0);
+        textCol.AddView(_loadingCounts);
+        bottomBar.AddView(textCol);
+
+        _loadingSpinner = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyle)
+        {
+            Indeterminate = true
+        };
+        _loadingSpinner.IndeterminateTintList = Android.Content.Res.ColorStateList.ValueOf(theme.Parse(theme.Primary));
+        int spinSz = UiKit.Dp(this, 34);
+        var spinLp = new LinearLayout.LayoutParams(spinSz, spinSz);
+        spinLp.LeftMargin = UiKit.Dp(this, 16);
+        bottomBar.AddView(_loadingSpinner, spinLp);
+
+        var barLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom);
+        barLp.SetMargins(UiKit.Dp(this, 28), 0, UiKit.Dp(this, 28), UiKit.Dp(this, 24));
+        root.AddView(bottomBar, barLp);
 
         return root;
     }
@@ -259,13 +321,22 @@ public class GameActivity : AndroidGameActivity
     {
         RunOnUiThread(() =>
         {
-            if (_loadingMessage != null) _loadingMessage.Text = message;
-            if (_loadingBar != null) _loadingBar.Progress = (int)Math.Clamp(progress * 100f, 0f, 100f);
+            if (_loadingMessage != null)
+            {
+                int pct = (int)Math.Clamp(progress * 100f, 0f, 100f);
+                _loadingMessage.Text = pct > 0 && pct < 100 ? $"{message}  ({pct}%)" : message;
+            }
             if (_loadingCounts != null)
             {
-                _loadingCounts.Text = (errors > 0 || warnings > 0)
-                    ? $"{errors} error(s)  •  {warnings} warning(s)"
-                    : "Valley Duo Dual-Screen Companion active";
+                if (errors > 0 || warnings > 0)
+                {
+                    _loadingCounts.Text = $"{errors} error(s)  •  {warnings} warning(s)";
+                    _loadingCounts.Visibility = ViewStates.Visible;
+                }
+                else
+                {
+                    _loadingCounts.Visibility = ViewStates.Gone;
+                }
             }
 
             if (progress >= 0.99f || message.Contains("Starting game", StringComparison.OrdinalIgnoreCase))

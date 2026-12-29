@@ -49,7 +49,6 @@ public class MainActivity : AppCompatActivity
     private int _currentTab; // 0=Home, 1=Mods, 2=Dual Screen, 3=Saves&Logs, 4=Settings
     private string _returnHomeFocusKey = "home:play";
     private LinearLayout? _shellRoot;
-    private FrameLayout? _topSubBarHost;
     private FrameLayout? _contentHost;
     private ScrollView? _activeScrollView;
     private ReleaseUpdateInfo? _pendingAppUpdate;
@@ -58,10 +57,8 @@ public class MainActivity : AppCompatActivity
     private Dialog? _screenOffDialog;
     private bool _bootstrapped;
 
-    // Refined analog joystick & hat D-pad navigation state (deadzone + repeat rate)
-    private FocusSearchDirection _heldStickDir;
-    private long _lastStickNavMs;
-    private bool _stickFirstRepeatDone;
+    // Precision analog joystick navigator (hysteresis + cardinal cone + snap-back guard)
+    private readonly UiKit.StickNavigator _stickNav = new();
 
     private string CurrentTabName => _currentTab switch
     {
@@ -317,51 +314,8 @@ public class MainActivity : AppCompatActivity
 
     public override bool DispatchGenericMotionEvent(MotionEvent? e)
     {
-        if (e != null && (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad)))
-        {
-            // ONLY read Left Analog Stick (Axis.X / Axis.Y) — NEVER Axis.HatX/HatY!
-            // Android handhelds already deliver D-pad hat presses as Keycode.Dpad* KeyEvents;
-            // reading HatX/HatY here caused every D-pad tap to double-step!
-            float ax = e.GetAxisValue(Axis.X);
-            float ay = e.GetAxisValue(Axis.Y);
-
-            const float deadzone = 0.50f;
-            FocusSearchDirection dir = 0;
-
-            if (Math.Abs(ax) >= deadzone || Math.Abs(ay) >= deadzone)
-            {
-                if (Math.Abs(ax) > Math.Abs(ay))
-                    dir = ax < 0 ? FocusSearchDirection.Left : FocusSearchDirection.Right;
-                else
-                    dir = ay < 0 ? FocusSearchDirection.Up : FocusSearchDirection.Down;
-            }
-
-            if (dir == 0)
-            {
-                _heldStickDir = 0;
-                _stickFirstRepeatDone = false;
-                return base.DispatchGenericMotionEvent(e);
-            }
-
-            long now = SystemClock.UptimeMillis();
-            if (dir != _heldStickDir)
-            {
-                _heldStickDir = dir;
-                _lastStickNavMs = now;
-                _stickFirstRepeatDone = false;
-                MoveFocusCleanly(dir);
-                return true;
-            }
-
-            long interval = _stickFirstRepeatDone ? 145 : 280;
-            if (now - _lastStickNavMs >= interval)
-            {
-                _lastStickNavMs = now;
-                _stickFirstRepeatDone = true;
-                MoveFocusCleanly(dir);
-            }
+        if (e != null && _stickNav.Process(e, dir => MoveFocusCleanly(dir)))
             return true;
-        }
         return base.DispatchGenericMotionEvent(e);
     }
 
@@ -473,10 +427,7 @@ public class MainActivity : AppCompatActivity
             AppPaths.EnsureDirectories();
             ThemeService.EnsureDefaultThemesExtracted();
 
-            bool modOutdated = !string.Equals(
-                ConfigManager.Current.InstalledValleyDuoModVersion,
-                SetupService.BundledValleyDuoModVersion,
-                StringComparison.OrdinalIgnoreCase);
+            bool modOutdated = !SetupService.IsBundledModUpToDateOnDisk();
             if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated)
             {
                 // Run silently on startup (no spammy bottom Android Toast popups!)
@@ -535,7 +486,7 @@ public class MainActivity : AppCompatActivity
             }
         }
 
-        if (_shellRoot == null || _topSubBarHost == null || _contentHost == null)
+        if (_shellRoot == null || _contentHost == null)
         {
             _shellRoot = new LinearLayout(this)
             {
@@ -543,28 +494,18 @@ public class MainActivity : AppCompatActivity
                 Focusable = false,
                 FocusableInTouchMode = false
             };
-            _shellRoot.SetClipChildren(false);
-            _shellRoot.SetClipToPadding(false);
+            _shellRoot.SetClipChildren(true);
+            _shellRoot.SetClipToPadding(true);
             UiKit.DisableSystemFocusWash(_shellRoot);
             ViewCompat.SetOnApplyWindowInsetsListener(_shellRoot, new CutoutOnlyInsetsListener());
-
-            _topSubBarHost = new FrameLayout(this)
-            {
-                Focusable = false,
-                FocusableInTouchMode = false
-            };
-            _topSubBarHost.SetClipChildren(false);
-            _topSubBarHost.SetClipToPadding(false);
-            UiKit.DisableSystemFocusWash(_topSubBarHost);
-            _shellRoot.AddView(_topSubBarHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
 
             _contentHost = new FrameLayout(this)
             {
                 Focusable = false,
                 FocusableInTouchMode = false
             };
-            _contentHost.SetClipChildren(false);
-            _contentHost.SetClipToPadding(false);
+            _contentHost.SetClipChildren(true);
+            _contentHost.SetClipToPadding(true);
             UiKit.DisableSystemFocusWash(_contentHost);
             _contentHost.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
             _shellRoot.AddView(_contentHost);
@@ -576,35 +517,28 @@ public class MainActivity : AppCompatActivity
 
         _shellRoot.SetBackgroundColor(theme.Parse(theme.Background));
 
-        // Slim top bar ONLY on sub-pages — Home is 100% pure full-bleed Hero Banner + Tiled Sections!
-        _topSubBarHost.RemoveAllViews();
-        if (_currentTab != 0)
-        {
-            _topSubBarHost.Visibility = ViewStates.Visible;
-            _topSubBarHost.AddView(BuildSubPageTopBar(theme));
-        }
-        else
-        {
-            _topSubBarHost.Visibility = ViewStates.Gone;
-        }
-
         RenderCurrentTabInternal(preserveState, savedScrollY, savedFocusKey);
         RefreshLauncherSecondScreen();
     }
 
     private LinearLayout BuildSubPageTopBar(ValleyTheme theme)
     {
-        var bar = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+        var bar = new LinearLayout(this)
+        {
+            Orientation = Orientation.Horizontal,
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        UiKit.DisableSystemFocusWash(bar);
         bar.SetClipChildren(false);
         bar.SetClipToPadding(false);
         bar.SetGravity(GravityFlags.CenterVertical);
-        bar.SetBackgroundColor(theme.Parse(theme.NavBackground));
-        bar.SetPadding(UiKit.Dp(this, 16), UiKit.Dp(this, 10), UiKit.Dp(this, 16), UiKit.Dp(this, 10));
+        bar.SetPadding(0, UiKit.Dp(this, 2), 0, UiKit.Dp(this, 14));
 
         var backBtn = UiKit.IconChipButton(this, theme, UiIconKind.Back, "Home", NavigateBackToHome, focusKey: "nav:back");
         bar.AddView(backBtn);
 
-        var title = UiKit.TitleText(this, theme, CurrentTabName, 17f);
+        var title = UiKit.TitleText(this, theme, CurrentTabName, 18f);
         title.SetPadding(UiKit.Dp(this, 14), 0, 0, 0);
         title.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         bar.AddView(title);
@@ -690,6 +624,12 @@ public class MainActivity : AppCompatActivity
         }
 
         _activeScrollView = screen as ScrollView;
+        // Inject sub-page header INSIDE the top of the ScrollView so it scrolls naturally in place
+        // (never stays pinned/stuck behind cards when scrolling down!)
+        if (_currentTab != 0 && _activeScrollView?.GetChildAt(0) is LinearLayout scrollContent)
+        {
+            scrollContent.AddView(BuildSubPageTopBar(theme), 0);
+        }
         _contentHost.AddView(screen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         if (!preserveState)

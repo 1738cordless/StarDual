@@ -501,6 +501,109 @@ public static class ModManagerService
         return new FeaturedModHighlight();
     }
 
+    // ==================== Mod Cover Image Cache (for Cinematic Discover Mods) ====================
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Android.Graphics.Bitmap?> ThumbMemCache = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, Task<Android.Graphics.Bitmap?>> ThumbInFlight = new();
+
+    public static Android.Graphics.Bitmap? GetCachedModThumbnail(int modId)
+    {
+        if (ThumbMemCache.TryGetValue(modId, out var bmp) && bmp != null && !bmp.IsRecycled)
+            return bmp;
+
+        try
+        {
+            var path = Path.Combine(AppPaths.Artwork, "mod-thumbs", $"{modId}.jpg");
+            if (File.Exists(path))
+            {
+                var loaded = Android.Graphics.BitmapFactory.DecodeFile(path);
+                if (loaded != null)
+                {
+                    ThumbMemCache[modId] = loaded;
+                    return loaded;
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    public static Task<Android.Graphics.Bitmap?> LoadModThumbnailAsync(int modId, string? pictureUrl)
+    {
+        var cached = GetCachedModThumbnail(modId);
+        if (cached != null) return Task.FromResult<Android.Graphics.Bitmap?>(cached);
+
+        return ThumbInFlight.GetOrAdd(modId, _ => FetchAndCacheModThumbnailCoreAsync(modId, pictureUrl));
+    }
+
+    private static async Task<Android.Graphics.Bitmap?> FetchAndCacheModThumbnailCoreAsync(int modId, string? pictureUrl)
+    {
+        try
+        {
+            string? url = pictureUrl;
+
+            // If curated mod has no PictureUrl yet, try Nexus API (if key set) or scrape public og:image cleanly
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                var apiKey = ConfigManager.Current.NexusApiKey;
+                if (!string.IsNullOrWhiteSpace(apiKey))
+                {
+                    var info = await FetchNexusModByIdAsync(modId, apiKey);
+                    url = info?.PictureUrl;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                try
+                {
+                    using var pageReq = new HttpRequestMessage(HttpMethod.Get, $"https://www.nexusmods.com/stardewvalley/mods/{modId}");
+                    using var pageResp = await Http.SendAsync(pageReq, HttpCompletionOption.ResponseHeadersRead);
+                    if (pageResp.IsSuccessStatusCode)
+                    {
+                        var html = await pageResp.Content.ReadAsStringAsync();
+                        var m = Regex.Match(html, @"<meta\s+(?:property=""og:image""\s+content=""([^""]+)""|content=""([^""]+)""\s+property=""og:image"")", RegexOptions.IgnoreCase);
+                        if (m.Success)
+                            url = !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value;
+                    }
+                }
+                catch { }
+            }
+
+            if (string.IsNullOrWhiteSpace(url)) return null;
+
+            var bytes = await Http.GetByteArrayAsync(url);
+            if (bytes == null || bytes.Length < 256) return null;
+
+            // Downsample cleanly to crisp 480px card width to stay fast & memory-light on 120Hz scrolling
+            var bounds = new Android.Graphics.BitmapFactory.Options { InJustDecodeBounds = true };
+            Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, bounds);
+            int sample = 1;
+            while (bounds.OutWidth / (sample * 2) >= 480) sample *= 2;
+
+            var opts = new Android.Graphics.BitmapFactory.Options { InSampleSize = sample };
+            var bmp = Android.Graphics.BitmapFactory.DecodeByteArray(bytes, 0, bytes.Length, opts);
+            if (bmp == null) return null;
+
+            var dir = Path.Combine(AppPaths.Artwork, "mod-thumbs");
+            Directory.CreateDirectory(dir);
+            var diskPath = Path.Combine(dir, $"{modId}.jpg");
+            await using (var fs = File.Create(diskPath))
+                bmp.Compress(Android.Graphics.Bitmap.CompressFormat.Jpeg!, 86, fs);
+
+            ThumbMemCache[modId] = bmp;
+            return bmp;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            ThumbInFlight.TryRemove(modId, out _);
+        }
+    }
+
     private static NexusModSummary? ParseNexusSummary(JsonElement el)
     {
         if (!el.TryGetProperty("mod_id", out var idProp)) return null;

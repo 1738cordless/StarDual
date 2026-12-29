@@ -87,6 +87,11 @@ public static class UiKit
         return gd;
     }
 
+    /// <summary>
+    /// Pure, zero-fade, 120Hz-crisp StateListDrawable for console buttons & cards.
+    /// Deliberately avoids RippleDrawable's slow-fading focus-background overlay (which causes
+    /// visible outline/fill ghosting trails when stepping quickly across tiles on 120Hz OLEDs!).
+    /// </summary>
     public static Drawable FocusableStateBox(
         Color normalFill,
         Color focusedFill,
@@ -98,14 +103,19 @@ public static class UiKit
         Color rippleColor)
     {
         var sld = new StateListDrawable();
+        sld.SetEnterFadeDuration(0);
+        sld.SetExitFadeDuration(0);
+
+        var pressedFill = BlendColors(focusedFill, focusedStroke, 0.18f);
+        var pressedDrawable = RoundedBox(pressedFill, radiusPx, focusedStroke, focusedStrokePx);
         var focusedDrawable = RoundedBox(focusedFill, radiusPx, focusedStroke, focusedStrokePx);
         var normalDrawable = RoundedBox(normalFill, radiusPx, normalStroke, normalStrokePx);
+
+        sld.AddState(new[] { Android.Resource.Attribute.StatePressed }, pressedDrawable);
         sld.AddState(new[] { Android.Resource.Attribute.StateFocused }, focusedDrawable);
         sld.AddState(new[] { Android.Resource.Attribute.StateSelected }, focusedDrawable);
         sld.AddState(Array.Empty<int>(), normalDrawable);
-
-        var mask = RoundedBox(Color.White, radiusPx);
-        return new RippleDrawable(ColorStateList.ValueOf(rippleColor), sld, mask);
+        return sld;
     }
 
     public static Drawable RippleRoundedBox(Color fill, Color ripple, float radiusPx, Color? stroke = null, int strokePx = 0)
@@ -577,8 +587,100 @@ public static class UiKit
     }
 
     /// <summary>
-    /// Unclipped full-width ScrollView with Focusable=false & DefaultFocusHighlightEnabled=false
-    /// so Android NEVER steals focus onto the ScrollView or paints a full-screen grey wash!
+    /// Precision handheld Left Analog Stick navigator with:
+    /// - Asymmetric hysteresis (engage 0.62 / release 0.35) to stop jitter
+    /// - 1.35x cardinal dominance cone to prevent accidental 45° diagonal jumps
+    /// - 130ms opposite-axis snap-back guard for Hall-effect sticks
+    /// - Deliberate console repeat cadence (400ms initial hold, 220ms repeat)
+    /// </summary>
+    public sealed class StickNavigator
+    {
+        private FocusSearchDirection _heldDir;
+        private FocusSearchDirection _lastReleasedDir;
+        private long _lastNavMs;
+        private long _lastNeutralMs;
+        private bool _firstRepeatDone;
+
+        public bool Process(MotionEvent e, Action<FocusSearchDirection> onMove)
+        {
+            if (!e.Source.HasFlag(InputSourceType.Joystick) && !e.Source.HasFlag(InputSourceType.Gamepad))
+                return false;
+
+            float ax = e.GetAxisValue(Axis.X);
+            float ay = e.GetAxisValue(Axis.Y);
+            float absX = MathF.Abs(ax);
+            float absY = MathF.Abs(ay);
+            float mag = MathF.Max(absX, absY);
+
+            FocusSearchDirection dir = 0;
+            if (_heldDir != 0)
+            {
+                // Release hysteresis: stay latched until stick drops below 0.35
+                if (mag >= 0.35f)
+                {
+                    if (absX > absY * 1.35f)
+                        dir = ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
+                    else if (absY > absX * 1.35f)
+                        dir = ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
+                    else
+                        dir = _heldDir;
+                }
+            }
+            else if (mag >= 0.62f)
+            {
+                if (absX > absY * 1.35f)
+                    dir = ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
+                else if (absY > absX * 1.35f)
+                    dir = ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
+            }
+
+            long now = Android.OS.SystemClock.UptimeMillis();
+
+            if (dir == 0)
+            {
+                if (_heldDir != 0)
+                {
+                    _lastReleasedDir = _heldDir;
+                    _lastNeutralMs = now;
+                }
+                _heldDir = 0;
+                _firstRepeatDone = false;
+                return false;
+            }
+
+            // Hall-effect snap-back guard: ignore opposite-direction spike within 130ms of release
+            if (_heldDir == 0 && (now - _lastNeutralMs) <= 130 && IsOpposite(dir, _lastReleasedDir))
+                return true;
+
+            if (dir != _heldDir)
+            {
+                _heldDir = dir;
+                _lastNavMs = now;
+                _firstRepeatDone = false;
+                onMove(dir);
+                return true;
+            }
+
+            long interval = _firstRepeatDone ? 220 : 400;
+            if (now - _lastNavMs >= interval)
+            {
+                _lastNavMs = now;
+                _firstRepeatDone = true;
+                onMove(dir);
+            }
+            return true;
+        }
+
+        private static bool IsOpposite(FocusSearchDirection a, FocusSearchDirection b)
+            => (a == FocusSearchDirection.Left && b == FocusSearchDirection.Right)
+            || (a == FocusSearchDirection.Right && b == FocusSearchDirection.Left)
+            || (a == FocusSearchDirection.Up && b == FocusSearchDirection.Down)
+            || (a == FocusSearchDirection.Down && b == FocusSearchDirection.Up);
+    }
+
+    /// <summary>
+    /// Full-width ScrollView with zero scrollbars, clean viewport clipping (zero edge ghosting!),
+    /// and Focusable=false + DefaultFocusHighlightEnabled=false so Android never paints a grey wash.
     /// </summary>
     public static ScrollView ScrollContainer(Context ctx, ValleyTheme theme, out LinearLayout content)
     {
@@ -594,8 +696,8 @@ public static class UiKit
             DescendantFocusability = DescendantFocusability.AfterDescendants
         };
         DisableSystemFocusWash(scroll);
-        scroll.SetClipChildren(false);
-        scroll.SetClipToPadding(false);
+        scroll.SetClipChildren(true);
+        scroll.SetClipToPadding(true);
         scroll.SetBackgroundColor(theme.Parse(theme.Background));
 
         content = new LinearLayout(ctx)
@@ -824,9 +926,7 @@ public static class UiKit
         private readonly bool _cancelable;
         private View? _navRoot;
         private ScrollView? _navScroll;
-        private FocusSearchDirection _heldStickDir;
-        private long _lastStickNavMs;
-        private bool _stickFirstRepeatDone;
+        private readonly StickNavigator _stickNav = new();
 
         public ConsoleModalDialog(Activity activity, bool cancelable)
             : base(activity, Resource.Style.ValleyDuoModalTheme)
@@ -891,47 +991,8 @@ public static class UiKit
 
         public override bool DispatchGenericMotionEvent(MotionEvent ev)
         {
-            if (ev.Source.HasFlag(InputSourceType.Joystick) || ev.Source.HasFlag(InputSourceType.Gamepad))
-            {
-                float ax = ev.GetAxisValue(Axis.X);
-                float ay = ev.GetAxisValue(Axis.Y);
-                const float deadzone = 0.50f;
-                FocusSearchDirection dir = 0;
-
-                if (Math.Abs(ax) >= deadzone || Math.Abs(ay) >= deadzone)
-                {
-                    if (Math.Abs(ax) > Math.Abs(ay))
-                        dir = ax < 0 ? FocusSearchDirection.Left : FocusSearchDirection.Right;
-                    else
-                        dir = ay < 0 ? FocusSearchDirection.Up : FocusSearchDirection.Down;
-                }
-
-                if (dir == 0)
-                {
-                    _heldStickDir = 0;
-                    _stickFirstRepeatDone = false;
-                    return base.DispatchGenericMotionEvent(ev);
-                }
-
-                long now = Android.OS.SystemClock.UptimeMillis();
-                if (dir != _heldStickDir)
-                {
-                    _heldStickDir = dir;
-                    _lastStickNavMs = now;
-                    _stickFirstRepeatDone = false;
-                    MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll);
-                    return true;
-                }
-
-                long interval = _stickFirstRepeatDone ? 145 : 280;
-                if (now - _lastStickNavMs >= interval)
-                {
-                    _lastStickNavMs = now;
-                    _stickFirstRepeatDone = true;
-                    MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll);
-                }
+            if (_stickNav.Process(ev, dir => MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll)))
                 return true;
-            }
             return base.DispatchGenericMotionEvent(ev);
         }
     }
@@ -1056,8 +1117,8 @@ public static class UiKit
         int maxBodyH = (int)(screenH * 0.62f);
 
         var scroll = new MaxHeightScrollView(activity, maxBodyH) { FillViewport = false };
-        scroll.SetClipChildren(false);
-        scroll.SetClipToPadding(false);
+        scroll.SetClipChildren(true);
+        scroll.SetClipToPadding(true);
         scroll.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
 
         var body = new LinearLayout(activity)

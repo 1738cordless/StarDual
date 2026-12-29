@@ -55,7 +55,20 @@ public static class HudPatches
         });
         Try("the energy and health bars", () => harmony.Patch(Need(typeof(Game1), "drawHUD"), transpiler: Mine(nameof(MoveBars), last)));
         Try("the bumpers", () => harmony.Patch(Need(typeof(Farmer), "shiftToolbar", typeof(bool)), prefix: Mine(nameof(SkipRowSwap), first)));
-        Try("the title screen joystick", () => harmony.Patch(Need(typeof(InputState), "GetGamePadState"), postfix: Mine(nameof(FilterTitlePad), last)));
+        Try("the title screen joystick", () =>
+        {
+            var basePad = Need(typeof(InputState), "GetGamePadState");
+            harmony.Patch(basePad, postfix: Mine(nameof(FilterTitlePad), last));
+            // SMAPI's SInputState subclasses InputState; patch its override too if declared!
+            var runtimeInputType = Game1.input?.GetType();
+            if (runtimeInputType != null && runtimeInputType != typeof(InputState))
+            {
+                var subPad = AccessTools.DeclaredMethod(runtimeInputType, "GetGamePadState");
+                if (subPad != null)
+                    harmony.Patch(subPad, postfix: Mine(nameof(FilterTitlePad), last));
+            }
+            harmony.Patch(Need(typeof(TitleMenu), "receiveGamePadButton", typeof(Buttons)), prefix: Mine(nameof(Prefix_TitleGamePadButton), first));
+        });
 
         // Cinderbox's clock box add-on draws its touch buttons after the clock, even when the clock is skipped.
         if (helper.ModRegistry.IsLoaded("Cinderbox.DayTimeMoneyBox"))
@@ -116,6 +129,32 @@ public static class HudPatches
     static void NoClockTouch(ref bool __result) => __result &= !HidesClock;
     static void NoBuffsTouch(ref bool __result) => __result &= !HidesBuffs;
     static bool SkipRowSwap(bool right) => !(On && bumpers.Blocks(right));
+
+    /// <summary>On the main Start Screen only: keeps Left Stick & bottom-focused A off the top screen's
+    /// TitleMenu while letting D-Pad (and top-focused A) pass straight through untouched.</summary>
+    static bool Prefix_TitleGamePadButton(TitleMenu __instance, Buttons b)
+    {
+        if (!On || !TitleView.OwnsLeftStick || TitleMenu.subMenu != null)
+            return true;
+
+        if (b is Buttons.DPadUp or Buttons.DPadDown or Buttons.DPadLeft or Buttons.DPadRight)
+        {
+            TitleView.NotifyDpadPressed();
+            return true;
+        }
+
+        if (b is Buttons.LeftThumbstickLeft or Buttons.LeftThumbstickRight or Buttons.LeftThumbstickUp or Buttons.LeftThumbstickDown)
+        {
+            return false;
+        }
+
+        if (b == Buttons.A && TitleView.OwnsConfirmA)
+        {
+            return false;
+        }
+
+        return true;
+    }
 
     /// <summary>ONLY on the main Title start screen when Valley Duo shows New/Load/Co-op/Exit on Display 2:
     /// isolates the Left Joystick (and A while bottom screen is focused) so the Left Joystick cleanly drives

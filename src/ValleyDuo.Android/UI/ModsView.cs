@@ -502,53 +502,148 @@ public static class ModsView
         var tile = new LinearLayout(activity)
         {
             Orientation = Orientation.Vertical,
-            DescendantFocusability = DescendantFocusability.BlockDescendants
+            DescendantFocusability = DescendantFocusability.BlockDescendants,
+            ClipToOutline = true
         };
-        int p = UiKit.Dp(activity, 14);
-        tile.SetPadding(p, p, p, p);
+        int borderInset = Math.Max(2, UiKit.Dp(activity, 1.5f));
+        tile.SetPadding(borderInset, borderInset, borderInset, borderInset);
         UiKit.AttachInteractiveLift(tile, theme, radiusDp: 15f);
         UiKit.SetFocusKey(tile, $"browse:{item.ModId}");
 
-        var topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        topRow.SetGravity(GravityFlags.CenterVertical);
-        var catLbl = new TextView(activity)
+        // 1. Cinematic 16:9 Cover Image Header (ClipToOutline on rounded top corners!)
+        int bannerH = UiKit.Dp(activity, 118);
+        var accentColor = GetCategoryAccent(theme, item.Category);
+        var topRadii = UiKit.Dp(activity, 13);
+        var grad = new Android.Graphics.Drawables.GradientDrawable(
+            Android.Graphics.Drawables.GradientDrawable.Orientation.TlBr,
+            new int[]
+            {
+                UiKit.BlendColors(theme.Parse(theme.SurfaceElevated), accentColor, 0.24f),
+                theme.Parse(theme.Surface)
+            });
+        grad.SetCornerRadii(new float[] { topRadii, topRadii, topRadii, topRadii, 0, 0, 0, 0 });
+
+        var bannerFrame = new FrameLayout(activity)
         {
-            Text = string.IsNullOrWhiteSpace(item.Category) ? $"NEXUS #{item.ModId}" : item.Category.ToUpperInvariant(),
-            TextSize = 9.5f,
-            LetterSpacing = 0.06f
+            ClipToOutline = true,
+            Focusable = false,
+            Background = grad
         };
-        catLbl.SetSingleLine(true);
-        catLbl.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        catLbl.SetTextColor(installed ? theme.Parse(theme.Success) : theme.Parse(theme.Primary));
-        catLbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        topRow.AddView(catLbl);
+        bannerFrame.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, bannerH);
+
+        var coverImg = new ImageView(activity);
+        coverImg.SetScaleType(ImageView.ScaleType.CenterCrop);
+        var cachedBmp = ModManagerService.GetCachedModThumbnail(item.ModId);
+        if (cachedBmp != null)
+        {
+            coverImg.SetImageBitmap(cachedBmp);
+            coverImg.Alpha = 1f;
+        }
+        else
+        {
+            coverImg.Alpha = 0f;
+            int modIdCopy = item.ModId;
+            string picUrlCopy = item.PictureUrl;
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                var bmp = await ModManagerService.LoadModThumbnailAsync(modIdCopy, picUrlCopy);
+                if (bmp != null && !bmp.IsRecycled)
+                {
+                    activity.RunOnUiThread(() =>
+                    {
+                        try
+                        {
+                            coverImg.SetImageBitmap(bmp);
+                            coverImg.Animate()?.Alpha(1f).SetDuration(220).Start();
+                        }
+                        catch { }
+                    });
+                }
+            });
+        }
+        bannerFrame.AddView(coverImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        // Subtle bottom gradient fade blending cover smoothly into the dark card body
+        var coverFade = new View(activity);
+        coverFade.Background = new Android.Graphics.Drawables.GradientDrawable(
+            Android.Graphics.Drawables.GradientDrawable.Orientation.TopBottom,
+            new int[]
+            {
+                Color.Argb(20, 0, 0, 0),
+                Color.Argb(55, 0, 0, 0),
+                Color.Argb(215, theme.Parse(theme.Surface).R, theme.Parse(theme.Surface).G, theme.Parse(theme.Surface).B)
+            });
+        bannerFrame.AddView(coverFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        // Overlaid Category Pill (top-left) & Installed Pill (top-right)
+        string catText = string.IsNullOrWhiteSpace(item.Category) ? $"NEXUS #{item.ModId}" : item.Category.ToUpperInvariant();
+        var catPill = UiKit.Pill(activity, catText, Color.Argb(185, 10, 12, 18), accentColor);
+        var cpLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Start);
+        cpLp.SetMargins(UiKit.Dp(activity, 10), UiKit.Dp(activity, 9), 0, 0);
+        bannerFrame.AddView(catPill, cpLp);
 
         if (installed)
-            topRow.AddView(UiKit.Pill(activity, "INSTALLED", Color.Argb(36, 99, 201, 120), theme.Parse(theme.Success)));
-        tile.AddView(topRow);
+        {
+            var instPill = UiKit.Pill(activity, "INSTALLED", Color.Argb(215, 24, 52, 36), theme.Parse(theme.Success));
+            var ipLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.End);
+            ipLp.SetMargins(0, UiKit.Dp(activity, 9), UiKit.Dp(activity, 10), 0);
+            bannerFrame.AddView(instPill, ipLp);
+        }
+
+        tile.AddView(bannerFrame);
+
+        // 2. Clean Card Content Body (Title, Author + Stats, Readable 3-Line Description)
+        var body = new LinearLayout(activity) { Orientation = Orientation.Vertical, Focusable = false };
+        int bp = UiKit.Dp(activity, 12);
+        body.SetPadding(bp, UiKit.Dp(activity, 10), bp, bp);
+        body.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
 
         var titleTv = UiKit.TitleText(activity, theme, item.Name, 14.5f);
         titleTv.SetMaxLines(2);
         titleTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        titleTv.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 2));
-        tile.AddView(titleTv);
+        body.AddView(titleTv);
 
-        var authTv = UiKit.BodyText(activity, theme, $"by {item.Author}", 11f, muted: true);
+        string meta = string.IsNullOrWhiteSpace(item.Author) ? $"Nexus #{item.ModId}" : $"by {item.Author}";
+        if (item.Endorsements > 0)
+            meta += $"  •  ★ {FormatCount(item.Endorsements)}";
+        else if (!string.IsNullOrWhiteSpace(item.Version))
+            meta += $"  •  v{item.Version}";
+
+        var authTv = UiKit.BodyText(activity, theme, meta, 11f, muted: true);
         authTv.SetSingleLine(true);
-        tile.AddView(authTv);
+        authTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+        authTv.SetPadding(0, UiKit.Dp(activity, 3), 0, UiKit.Dp(activity, 6));
+        body.AddView(authTv);
 
         if (!string.IsNullOrWhiteSpace(item.Summary))
         {
-            var sum = UiKit.BodyText(activity, theme, item.Summary, 11.5f);
+            var sum = UiKit.BodyText(activity, theme, item.Summary.Trim(), 11.5f);
             sum.SetMaxLines(3);
+            sum.SetLineSpacing(0f, 1.18f);
             sum.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-            sum.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 4));
-            tile.AddView(sum);
+            body.AddView(sum);
         }
 
+        tile.AddView(body);
         tile.Click += (_, _) => OpenNexusModSheet(activity, theme, item);
         return tile;
     }
+
+    private static Color GetCategoryAccent(ValleyTheme theme, string category)
+    {
+        if (string.IsNullOrWhiteSpace(category)) return theme.Parse(theme.Primary);
+        return category.ToLowerInvariant() switch
+        {
+            "expansion" => theme.Parse(theme.Secondary),
+            "visuals" => Color.ParseColor("#C49BFF"),
+            "qol" => Color.ParseColor("#5CE1E6"),
+            "gameplay" => Color.ParseColor("#F6B07B"),
+            _ => theme.Parse(theme.Primary)
+        };
+    }
+
+    private static string FormatCount(long n)
+        => n >= 1_000_000 ? $"{n / 1_000_000.0:F1}M" : n >= 1_000 ? $"{n / 1_000.0:F1}k" : n.ToString();
 
     private static void PromptNexusApiKey(MainActivity activity, ValleyTheme theme)
     {
