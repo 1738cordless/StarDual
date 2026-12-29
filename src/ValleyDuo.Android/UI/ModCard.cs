@@ -50,14 +50,14 @@ public sealed class ModCard : LinearLayout
         Focusable = true;
         Clickable = true;
         UiKit.DisableSystemFocusWash(this);
-        Background = UiKit.RoundedBox(theme.Parse(theme.Surface), Dp(14));
+        Background = UiKit.RoundedBox(theme.Parse(theme.Surface), Dp(UiKit.Corner));
         ClipToOutline = true;
 
         var ring = new StateListDrawable();
-        var focused = UiKit.RoundedBox(Color.Transparent, Dp(14), primary, Dp(2.5f));
-        ring.AddState(new[] { Android.Resource.Attribute.StatePressed }, UiKit.RoundedBox(Color.Argb(28, primary.R, primary.G, primary.B), Dp(14), primary, Dp(2.5f)));
+        var focused = UiKit.RoundedBox(Color.Transparent, Dp(UiKit.Corner), primary, Dp(2.5f));
+        ring.AddState(new[] { Android.Resource.Attribute.StatePressed }, UiKit.RoundedBox(Color.Argb(28, primary.R, primary.G, primary.B), Dp(UiKit.Corner), primary, Dp(2.5f)));
         ring.AddState(new[] { Android.Resource.Attribute.StateFocused }, focused);
-        ring.AddState(Array.Empty<int>(), UiKit.RoundedBox(Color.Transparent, Dp(14), theme.Parse(theme.Border), Math.Max(1, Dp(0.85f))));
+        ring.AddState(Array.Empty<int>(), UiKit.RoundedBox(Color.Transparent, Dp(UiKit.Corner), theme.Parse(theme.Border), Math.Max(1, Dp(0.85f))));
         Foreground = ring;
 
         var top = new FrameLayout(ctx);
@@ -94,16 +94,16 @@ public sealed class ModCard : LinearLayout
         footer.SetPadding(0, Dp(4), 0, 0);
         body.AddView(footer);
 
-        ImageView Icon(ModIconKind kind, string colour)
+        ImageView Icon(UiIconKind kind, string colour)
         {
             var icon = new ImageView(ctx);
-            icon.SetImageDrawable(new ModIcon(ctx, kind, theme.Parse(colour), 13));
+            icon.SetImageDrawable(UiIcons.Create(ctx, kind, theme.Parse(colour), 13));
             var lp = new LayoutParams(Dp(13), Dp(13)) { RightMargin = Dp(6) };
             footer.AddView(icon, lp);
             return icon;
         }
-        _warning = Icon(ModIconKind.Warning, theme.Danger);
-        _requirement = Icon(ModIconKind.Link, theme.TextSecondary);
+        _warning = Icon(UiIconKind.Warning, theme.Danger);
+        _requirement = Icon(UiIconKind.Link, theme.TextSecondary);
 
         _detail = UiKit.BodyText(ctx, theme, "", 11f, muted: true);
         OneLine(_detail);
@@ -111,7 +111,7 @@ public sealed class ModCard : LinearLayout
 
         _downloads = UiKit.BodyText(ctx, theme, "", 11f);
         _downloads.SetSingleLine(true);
-        _downloads.SetCompoundDrawables(new ModIcon(ctx, ModIconKind.Download, theme.Parse(theme.TextSecondary), 11), null, null, null);
+        _downloads.SetCompoundDrawables(UiIcons.Create(ctx, UiIconKind.Download, theme.Parse(theme.TextSecondary), 13), null, null, null);
         _downloads.CompoundDrawablePadding = Dp(4);
         _downloads.SetPadding(Dp(8), 0, 0, 0);
         footer.AddView(_downloads);
@@ -149,7 +149,7 @@ public sealed class ModCard : LinearLayout
         bool needsMods = mod != null ? mod.Requirements.Count > 0 : nexus?.Requirements.Count > 0;
         bool unmet = mod is { IsEnabled: true } && mod.MissingDependencies.Count > 0;
         _requirement.Visibility = needsMods ? ViewStates.Visible : ViewStates.Gone;
-        (_requirement.Drawable as ModIcon)?.SetColorFilter(new PorterDuffColorFilter(_theme.Parse(unmet ? _theme.Warning : _theme.TextSecondary), PorterDuff.Mode.SrcIn!));
+        _requirement.Drawable?.SetColorFilter(new PorterDuffColorFilter(_theme.Parse(unmet ? _theme.Warning : _theme.TextSecondary), PorterDuff.Mode.SrcIn!));
 
         var (text, colour) = entry == null ? ("", _theme.TextMuted)
             : isInstalledPage && !string.IsNullOrEmpty(mod!.AvailableUpdateVersion) ? ("Update", _theme.Primary)

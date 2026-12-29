@@ -336,7 +336,7 @@ public static class SettingsView
                 };
                 int pad = UiKit.Dp(activity, 13);
                 tile.SetPadding(pad, pad, pad, pad);
-                UiKit.AttachInteractiveLift(tile, activeTheme, radiusDp: 13f, elevatedSurface: selected, highlightedBorder: selected);
+                UiKit.AttachInteractiveLift(tile, activeTheme, elevatedSurface: selected, highlightedBorder: selected);
                 UiKit.SetFocusKey(tile, focusKey);
 
                 var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f);
