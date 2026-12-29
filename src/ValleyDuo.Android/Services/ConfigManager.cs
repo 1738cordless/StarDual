@@ -22,10 +22,15 @@ public sealed class LauncherConfig
     public string InstalledValleyDuoModVersion { get; set; } = "1.4.0";
 
     // Theme & UI
-    public string ActiveThemeId { get; set; } = "cedar_night";
+    public string ActiveThemeId { get; set; } = "oled_pure";
     public bool CheckAppUpdatesOnLaunch { get; set; } = true;
     public bool IncludePrereleaseUpdates { get; set; } = false;
     public string? SkippedUpdateVersion { get; set; } = null;
+    public bool EnableLauncherSecondScreen { get; set; } = true;
+
+    // SteamGridDB Screen Scraper
+    public string SteamGridDbApiKey { get; set; } = "";
+    public int SteamGridDbGameId { get; set; } = 0;
 
     // Mod downloads
     public string NexusApiKey { get; set; } = "";

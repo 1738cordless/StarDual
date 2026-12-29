@@ -76,6 +76,11 @@ public static class AppPaths
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/steam</summary>
     public static string SteamState => Path.Combine(Internal, "steam");
 
+    /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/artwork</summary>
+    public static string Artwork => Path.Combine(Internal, "artwork");
+    public static string HeroBackgroundFile => Path.Combine(Artwork, "hero_background.png");
+    public static string MarqueeLogoFile => Path.Combine(Artwork, "marquee_logo.png");
+
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/config.json</summary>
     public static string LauncherConfigFile => Path.Combine(Internal, "config.json");
 
@@ -123,7 +128,7 @@ public static class AppPaths
         {
             Root, DesktopRoot, GameFiles, Mods, Saves,
             SmapiInternal, PatchDeps, Internal, Logs,
-            Stubs, Themes, Backups, Updates, SteamState
+            Stubs, Themes, Backups, Updates, SteamState, Artwork
         })
         {
             try { Directory.CreateDirectory(dir); } catch { }

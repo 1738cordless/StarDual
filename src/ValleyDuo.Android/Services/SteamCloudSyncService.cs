@@ -97,18 +97,10 @@ public static class SteamCloudSyncService
 
     private sealed class CloudSession : IDisposable
     {
-        public SteamClient Client { get; }
-        public SteamUnifiedMessages Unified { get; }
-        private readonly CancellationTokenSource _pumpCts;
-        private readonly Task _pumpTask;
+        private readonly ResilientSteamSession _inner;
+        public SteamUnifiedMessages Unified => _inner.Unified;
 
-        private CloudSession(SteamClient client, SteamUnifiedMessages unified, Task pumpTask, CancellationTokenSource pumpCts)
-        {
-            Client = client;
-            Unified = unified;
-            _pumpTask = pumpTask;
-            _pumpCts = pumpCts;
-        }
+        private CloudSession(ResilientSteamSession inner) => _inner = inner;
 
         public async Task<TResult> SendCloudAsync<TRequest, TResult>(string method, TRequest request)
             where TRequest : ProtoBuf.IExtensible, new()
@@ -123,59 +115,8 @@ public static class SteamCloudSyncService
 
         public static async Task<CloudSession> ConnectAndLogOnAsync(CancellationToken ct)
         {
-            if (!SteamAuthService.IsSignedIn)
-                throw new InvalidOperationException("Please sign in with Steam first.");
-
-            var cfg = ConfigManager.Current;
-            var steamCfg = SteamConfiguration.Create(b => b.WithProtocolTypes(ProtocolTypes.WebSocket));
-            var client = new SteamClient(steamCfg);
-            var callbacks = new CallbackManager(client);
-            var steamUser = client.GetHandler<SteamUser>()!;
-            var unified = client.GetHandler<SteamUnifiedMessages>()!;
-
-            var connectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var loggedOnTcs = new TaskCompletionSource<SteamUser.LoggedOnCallback>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => connectedTcs.TrySetResult(true));
-            callbacks.Subscribe<SteamClient.DisconnectedCallback>(_ =>
-            {
-                if (!connectedTcs.Task.IsCompleted)
-                    connectedTcs.TrySetException(new Exception("Disconnected from Steam."));
-            });
-            callbacks.Subscribe<SteamUser.LoggedOnCallback>(cb => loggedOnTcs.TrySetResult(cb));
-
-            var pumpCts = new CancellationTokenSource();
-            var pumpTask = Task.Run(() =>
-            {
-                while (!pumpCts.Token.IsCancellationRequested)
-                    callbacks.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
-            }, pumpCts.Token);
-
-            try
-            {
-                client.Connect();
-                await connectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
-
-                steamUser.LogOn(new SteamUser.LogOnDetails
-                {
-                    Username = cfg.SteamAccountName,
-                    AccessToken = cfg.SteamRefreshToken,
-                    ShouldRememberPassword = true
-                });
-
-                var logon = await loggedOnTcs.Task.WaitAsync(TimeSpan.FromSeconds(25), ct);
-                if (logon.Result != EResult.OK)
-                    throw new Exception($"Steam sign-in failed ({logon.Result}). Please re-authenticate in Settings.");
-
-                return new CloudSession(client, unified, pumpTask, pumpCts);
-            }
-            catch
-            {
-                pumpCts.Cancel();
-                try { client.Disconnect(); } catch { }
-                try { await pumpTask; } catch { }
-                throw;
-            }
+            var inner = await ResilientSteamSession.ConnectAndLogOnAsync(null, ct);
+            return new CloudSession(inner);
         }
 
         public async Task<List<CloudFileDescriptor>> ListCloudFilesAsync(CancellationToken ct)
@@ -247,13 +188,7 @@ public static class SteamCloudSyncService
             return results;
         }
 
-        public void Dispose()
-        {
-            _pumpCts.Cancel();
-            try { Client.Disconnect(); } catch { }
-            try { _pumpTask.Wait(1500); } catch { }
-            _pumpCts.Dispose();
-        }
+        public void Dispose() => _inner.Dispose();
     }
 
     public static async Task<List<CloudSaveSlotStatus>> InspectCloudSavesAsync(CancellationToken ct = default)
@@ -313,7 +248,7 @@ public static class SteamCloudSyncService
                     // Check exact SHA-1 match against cloud SaveGameInfo + main save file
                     if (hasCloud && cFiles!.All(cf => cf.Sha1.Length == 20))
                     {
-                        var localByBase = lFiles.ToDictionary(Path.GetFileName, f => f, StringComparer.OrdinalIgnoreCase);
+                        var localByBase = lFiles.ToDictionary(f => Path.GetFileName(f) ?? "", f => f, StringComparer.OrdinalIgnoreCase);
                         shaExactMatch = cFiles!.All(cf =>
                             localByBase.TryGetValue(cf.BaseName, out var lp) &&
                             SHA1.HashData(File.ReadAllBytes(lp)).SequenceEqual(cf.Sha1));

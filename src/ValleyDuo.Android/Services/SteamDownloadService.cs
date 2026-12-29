@@ -60,7 +60,7 @@ public sealed class SteamDownloadService
 
     public async Task<List<SteamBranchInfo>> FetchBranchesAsync(CancellationToken ct = default)
     {
-        using var conn = await ConnectLoggedInAsync(ct);
+        using var conn = await ResilientSteamSession.ConnectAndLogOnAsync(null, ct);
         var appInfo = await GetAppInfoAsync(conn.Apps, StardewAppId, ct);
         if (appInfo == null) return new() { new SteamBranchInfo { Name = "public" } };
 
@@ -103,7 +103,7 @@ public sealed class SteamDownloadService
         AppPaths.EnsureDirectories();
 
         Report(progress, $"Connecting to Steam as {SteamAuthService.SignedInAccount}...");
-        using var conn = await ConnectLoggedInAsync(ct);
+        using var conn = await ResilientSteamSession.ConnectAndLogOnAsync(msg => Report(progress, msg), ct);
 
         Report(progress, $"Fetching Stardew Valley (413150 / {branch}) depot info...");
         var appInfo = await GetAppInfoAsync(conn.Apps, StardewAppId, ct)
@@ -330,89 +330,6 @@ public sealed class SteamDownloadService
             TotalFiles = allFiles.Count,
             StatusMessage = "Stardew Valley PC files downloaded and verified!"
         });
-    }
-
-    private sealed class LoggedInSteamSession : IDisposable
-    {
-        public SteamClient Client { get; }
-        public SteamApps Apps { get; }
-        public SteamContent Content { get; }
-        private readonly CancellationTokenSource _pumpCts;
-        private readonly Task _pumpTask;
-
-        public LoggedInSteamSession(SteamClient client, SteamApps apps, SteamContent content, Task pumpTask, CancellationTokenSource pumpCts)
-        {
-            Client = client;
-            Apps = apps;
-            Content = content;
-            _pumpTask = pumpTask;
-            _pumpCts = pumpCts;
-        }
-
-        public void Dispose()
-        {
-            _pumpCts.Cancel();
-            try { Client.Disconnect(); } catch { }
-            try { _pumpTask.Wait(1500); } catch { }
-            _pumpCts.Dispose();
-        }
-    }
-
-    private static async Task<LoggedInSteamSession> ConnectLoggedInAsync(CancellationToken ct)
-    {
-        if (!SteamAuthService.IsSignedIn)
-            throw new InvalidOperationException("Please sign in with Steam first.");
-
-        var cfg = SteamConfiguration.Create(b => b.WithProtocolTypes(ProtocolTypes.WebSocket));
-        var client = new SteamClient(cfg);
-        var callbacks = new CallbackManager(client);
-        var user = client.GetHandler<SteamUser>()!;
-        var apps = client.GetHandler<SteamApps>()!;
-        var content = client.GetHandler<SteamContent>()!;
-
-        var connectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var loggedOnTcs = new TaskCompletionSource<SteamUser.LoggedOnCallback>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => connectedTcs.TrySetResult(true));
-        callbacks.Subscribe<SteamClient.DisconnectedCallback>(_ =>
-        {
-            if (!connectedTcs.Task.IsCompleted)
-                connectedTcs.TrySetException(new Exception("Disconnected from Steam before connecting."));
-        });
-        callbacks.Subscribe<SteamUser.LoggedOnCallback>(cb => loggedOnTcs.TrySetResult(cb));
-
-        var pumpCts = new CancellationTokenSource();
-        var pumpTask = Task.Run(() =>
-        {
-            while (!pumpCts.Token.IsCancellationRequested)
-                callbacks.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
-        }, pumpCts.Token);
-
-        try
-        {
-            client.Connect();
-            await connectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
-
-            user.LogOn(new SteamUser.LogOnDetails
-            {
-                Username = ConfigManager.Current.SteamAccountName,
-                AccessToken = ConfigManager.Current.SteamRefreshToken,
-                ShouldRememberPassword = true
-            });
-
-            var logon = await loggedOnTcs.Task.WaitAsync(TimeSpan.FromSeconds(25), ct);
-            if (logon.Result != EResult.OK)
-                throw new Exception($"Steam sign-in expired or failed ({logon.Result}). Please sign in again.");
-
-            return new LoggedInSteamSession(client, apps, content, pumpTask, pumpCts);
-        }
-        catch
-        {
-            pumpCts.Cancel();
-            try { client.Disconnect(); } catch { }
-            try { await pumpTask; } catch { }
-            throw;
-        }
     }
 
     private static async Task<SteamApps.PICSProductInfoCallback.PICSProductInfo?> GetAppInfoAsync(SteamApps apps, uint appId, CancellationToken ct)

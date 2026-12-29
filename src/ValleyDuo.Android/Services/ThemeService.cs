@@ -10,37 +10,39 @@ namespace ValleyDuo.Services;
 
 /// <summary>
 /// Handcrafted, external-storage-editable theme definitions for Valley Duo.
-/// Themes live in /storage/emulated/0/ValleyDuo/valleyduo-internal/themes/*.json
-/// so power users can customize every token freely.
+/// Includes 4 true-black OLED themes (zero pixel bleed on Retroid Pocket Duo AMOLED)
+/// plus 4 clean modern dark & daylight console themes.
+/// Stored in /storage/emulated/0/ValleyDuo/valleyduo-internal/themes/*.json
 /// </summary>
 public sealed class ValleyTheme
 {
-    public string Id { get; set; } = "cedar_night";
-    public string Name { get; set; } = "Cedar Night";
-    public string Description { get; set; } = "Warm dark timber and parchment ink crafted for OLED handhelds.";
+    public string Id { get; set; } = "oled_pure";
+    public string Name { get; set; } = "OLED Pure Gold";
+    public string Category { get; set; } = "OLED";
+    public string Description { get; set; } = "True #000000 black canvas with warm harvest gold accents for AMOLED screens.";
     public bool IsDark { get; set; } = true;
 
-    public string Background { get; set; } = "#171411";
-    public string Surface { get; set; } = "#221D18";
-    public string SurfaceElevated { get; set; } = "#2C251F";
-    public string Border { get; set; } = "#3F352B";
-    public string Primary { get; set; } = "#D9913B";      // Warm harvest amber
-    public string PrimaryText { get; set; } = "#1A1208";
-    public string Secondary { get; set; } = "#6C9A5B";    // Valley moss green
-    public string TextPrimary { get; set; } = "#F4E9D8";  // Cream parchment ink
-    public string TextSecondary { get; set; } = "#B8A894";
-    public string TextMuted { get; set; } = "#827364";
-    public string Success { get; set; } = "#6BA35A";
-    public string Warning { get; set; } = "#E0A443";
-    public string Danger { get; set; } = "#D15B4F";
-    public string NavBackground { get; set; } = "#1C1814";
-    public string HeroGradientStart { get; set; } = "#2D241B";
-    public string HeroGradientEnd { get; set; } = "#1E261B";
+    public string Background { get; set; } = "#000000";
+    public string Surface { get; set; } = "#0C0C0E";
+    public string SurfaceElevated { get; set; } = "#151519";
+    public string Border { get; set; } = "#24242B";
+    public string Primary { get; set; } = "#E5A243";
+    public string PrimaryText { get; set; } = "#140D04";
+    public string Secondary { get; set; } = "#63B86B";
+    public string TextPrimary { get; set; } = "#F5F2EC";
+    public string TextSecondary { get; set; } = "#A6A29A";
+    public string TextMuted { get; set; } = "#6D6A64";
+    public string Success { get; set; } = "#5DC46D";
+    public string Warning { get; set; } = "#E8AF45";
+    public string Danger { get; set; } = "#E05E54";
+    public string NavBackground { get; set; } = "#060608";
+    public string HeroGradientStart { get; set; } = "#18140E";
+    public string HeroGradientEnd { get; set; } = "#0D1510";
 
     public Color Parse(string hex)
     {
         try { return Color.ParseColor(hex); }
-        catch { return Color.ParseColor("#221D18"); }
+        catch { return Color.ParseColor("#0C0C0E"); }
     }
 }
 
@@ -54,16 +56,140 @@ public static class ThemeService
 
     public static readonly ValleyTheme[] BuiltInThemes =
     {
+        // ==================== TRUE OLED THEMES ====================
+        new()
+        {
+            Id = "oled_pure",
+            Name = "OLED Pure Gold",
+            Category = "OLED",
+            Description = "True #000000 black AMOLED canvas with warm harvest amber accents.",
+            IsDark = true,
+            Background = "#000000",
+            Surface = "#0C0C0E",
+            SurfaceElevated = "#16161A",
+            Border = "#25252C",
+            Primary = "#E5A243",
+            PrimaryText = "#140D04",
+            Secondary = "#63B86B",
+            TextPrimary = "#F6F3ED",
+            TextSecondary = "#A6A29A",
+            TextMuted = "#6C6963",
+            Success = "#5DC46D",
+            Warning = "#E8AF45",
+            Danger = "#E05E54",
+            NavBackground = "#050507",
+            HeroGradientStart = "#1A140D",
+            HeroGradientEnd = "#0D1610"
+        },
+        new()
+        {
+            Id = "oled_emerald",
+            Name = "OLED Valley Emerald",
+            Category = "OLED",
+            Description = "True black AMOLED canvas with crisp meadow green highlights.",
+            IsDark = true,
+            Background = "#000000",
+            Surface = "#0A0E0C",
+            SurfaceElevated = "#121A16",
+            Border = "#203028",
+            Primary = "#62C974",
+            PrimaryText = "#07170A",
+            Secondary = "#E2A64B",
+            TextPrimary = "#EFF5F0",
+            TextSecondary = "#9DB0A2",
+            TextMuted = "#627366",
+            Success = "#62C974",
+            Warning = "#E5AE4B",
+            Danger = "#E06058",
+            NavBackground = "#040705",
+            HeroGradientStart = "#0D1C12",
+            HeroGradientEnd = "#121810"
+        },
+        new()
+        {
+            Id = "oled_glacier",
+            Name = "OLED Twilight Sky",
+            Category = "OLED",
+            Description = "True black AMOLED canvas with crisp moonlight blue accents.",
+            IsDark = true,
+            Background = "#000000",
+            Surface = "#0A0D12",
+            SurfaceElevated = "#121822",
+            Border = "#212B3D",
+            Primary = "#66B8F5",
+            PrimaryText = "#07131E",
+            Secondary = "#8CE0A0",
+            TextPrimary = "#EEF3FA",
+            TextSecondary = "#9BA8BD",
+            TextMuted = "#626E82",
+            Success = "#63C982",
+            Warning = "#E8B44C",
+            Danger = "#E56360",
+            NavBackground = "#05070A",
+            HeroGradientStart = "#0D1626",
+            HeroGradientEnd = "#0E1A1F"
+        },
+        new()
+        {
+            Id = "oled_ember",
+            Name = "OLED Autumn Ember",
+            Category = "OLED",
+            Description = "True black AMOLED canvas with warm coral-terracotta accents.",
+            IsDark = true,
+            Background = "#000000",
+            Surface = "#100B0B",
+            SurfaceElevated = "#1B1212",
+            Border = "#302020",
+            Primary = "#EC7656",
+            PrimaryText = "#1D0904",
+            Secondary = "#E8B85B",
+            TextPrimary = "#F7EFEC",
+            TextSecondary = "#B8A29C",
+            TextMuted = "#7A6660",
+            Success = "#6EC274",
+            Warning = "#EBAD48",
+            Danger = "#EA5A52",
+            NavBackground = "#070505",
+            HeroGradientStart = "#21110E",
+            HeroGradientEnd = "#17120E"
+        },
+
+        // ==================== CLEAN CONSOLE & DAYLIGHT THEMES ====================
+        new()
+        {
+            Id = "obsidian_slate",
+            Name = "Obsidian Console",
+            Category = "Clean Dark",
+            Description = "Refined matte gunmetal charcoal with subtle elevated cards and crisp borders.",
+            IsDark = true,
+            Background = "#101217",
+            Surface = "#181B22",
+            SurfaceElevated = "#212630",
+            Border = "#2E3442",
+            Primary = "#E5A548",
+            PrimaryText = "#170F04",
+            Secondary = "#66BC75",
+            TextPrimary = "#F2F4F8",
+            TextSecondary = "#A1A9B8",
+            TextMuted = "#6B7384",
+            Success = "#60C472",
+            Warning = "#EAB34B",
+            Danger = "#E0625A",
+            NavBackground = "#14171D",
+            HeroGradientStart = "#1E222D",
+            HeroGradientEnd = "#182420"
+        },
         new()
         {
             Id = "cedar_night",
             Name = "Cedar Night",
-            Description = "Warm dark cedar, harvest amber, and soft parchment ink.",
+            Category = "Warm Dark",
+            Description = "Cozy dark timber, soft parchment ink, and warm lantern amber.",
             IsDark = true,
-            Background = "#171411",
-            Surface = "#221D18",
-            SurfaceElevated = "#2D2620",
-            Border = "#41362C",
+            Background = "#161310",
+            Surface = "#211C17",
+            SurfaceElevated = "#2C251F",
+            Border = "#3F352B",
             Primary = "#DF9841",
             PrimaryText = "#1B1206",
             Secondary = "#74A562",
@@ -73,15 +199,40 @@ public static class ThemeService
             Success = "#74A562",
             Warning = "#E3A746",
             Danger = "#D45D51",
-            NavBackground = "#1C1713",
-            HeroGradientStart = "#31261B",
-            HeroGradientEnd = "#1E281C"
+            NavBackground = "#1B1612",
+            HeroGradientStart = "#2E2318",
+            HeroGradientEnd = "#1C261A"
+        },
+        new()
+        {
+            Id = "nordic_mist",
+            Name = "Nordic Mist",
+            Category = "Clean Light",
+            Description = "Ultra-clean daylight slate with crisp white tiles and forest green accents.",
+            IsDark = false,
+            Background = "#F1F4F8",
+            Surface = "#FFFFFF",
+            SurfaceElevated = "#F7F9FC",
+            Border = "#D8DFE8",
+            Primary = "#2B7A4B",
+            PrimaryText = "#FFFFFF",
+            Secondary = "#C77D28",
+            TextPrimary = "#161B24",
+            TextSecondary = "#525D6E",
+            TextMuted = "#8591A3",
+            Success = "#2B7A4B",
+            Warning = "#C77D1E",
+            Danger = "#C9443C",
+            NavBackground = "#E7ECF3",
+            HeroGradientStart = "#DCE8E0",
+            HeroGradientEnd = "#DCE4F0"
         },
         new()
         {
             Id = "warm_parchment",
             Name = "Farmer's Almanac",
-            Description = "Sunlit parchment paper, weathered wood borders, and deep brown ink.",
+            Category = "Warm Light",
+            Description = "Sunlit cream parchment, oak hairline borders, and deep brown ink.",
             IsDark = false,
             Background = "#F3E8D2",
             Surface = "#FBF4E6",
@@ -99,75 +250,6 @@ public static class ThemeService
             NavBackground = "#E9DABF",
             HeroGradientStart = "#E8D3AE",
             HeroGradientEnd = "#DCE4C9"
-        },
-        new()
-        {
-            Id = "moss_timber",
-            Name = "Cindersap Moss",
-            Description = "Deep forest slate, pine needles, and warm lantern gold.",
-            IsDark = true,
-            Background = "#111714",
-            Surface = "#19221E",
-            SurfaceElevated = "#222E28",
-            Border = "#314239",
-            Primary = "#82B86B",
-            PrimaryText = "#0E1A0B",
-            Secondary = "#D9A34A",
-            TextPrimary = "#EBF2E8",
-            TextSecondary = "#A9BAA6",
-            TextMuted = "#728571",
-            Success = "#74B865",
-            Warning = "#E0AD4C",
-            Danger = "#D66056",
-            NavBackground = "#151D19",
-            HeroGradientStart = "#1E2E24",
-            HeroGradientEnd = "#2A271B"
-        },
-        new()
-        {
-            Id = "autumn_orchard",
-            Name = "Autumn Orchard",
-            Description = "Spiced cider mahogany, russet maple, and cream highlights.",
-            IsDark = true,
-            Background = "#191210",
-            Surface = "#261B18",
-            SurfaceElevated = "#332420",
-            Border = "#4A352E",
-            Primary = "#E07B42",
-            PrimaryText = "#1F0D04",
-            Secondary = "#D4AF5A",
-            TextPrimary = "#F7EAE0",
-            TextSecondary = "#C7ADA0",
-            TextMuted = "#8C7368",
-            Success = "#7CA65B",
-            Warning = "#E5B047",
-            Danger = "#E05A4F",
-            NavBackground = "#1F1613",
-            HeroGradientStart = "#3A2219",
-            HeroGradientEnd = "#2B2118"
-        },
-        new()
-        {
-            Id = "oled_midnight",
-            Name = "OLED Midnight",
-            Description = "True black background for zero-bleed OLED battery savings.",
-            IsDark = true,
-            Background = "#000000",
-            Surface = "#101010",
-            SurfaceElevated = "#1A1918",
-            Border = "#2A2825",
-            Primary = "#E09A42",
-            PrimaryText = "#120B03",
-            Secondary = "#6EA65E",
-            TextPrimary = "#F2ECE2",
-            TextSecondary = "#ADA59B",
-            TextMuted = "#736D65",
-            Success = "#6BA65B",
-            Warning = "#E3A746",
-            Danger = "#D95D52",
-            NavBackground = "#080808",
-            HeroGradientStart = "#171410",
-            HeroGradientEnd = "#101610"
         }
     };
 

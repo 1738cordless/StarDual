@@ -11,8 +11,8 @@
     <!-- Unique non-conflicting package identity -->
     <ApplicationId>com.cordless.valleyduo</ApplicationId>
     <ApplicationTitle>Valley Duo</ApplicationTitle>
-    <ApplicationVersion>3</ApplicationVersion>
-    <ApplicationDisplayVersion>0.3</ApplicationDisplayVersion>
+    <ApplicationVersion>4</ApplicationVersion>
+    <ApplicationDisplayVersion>0.4</ApplicationDisplayVersion>
 
     <!-- ARM64 target matching patched Mono runtime + OpenAL Soft -->
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
@@ -46,8 +46,9 @@
     <PackageReference Include="Xamarin.AndroidX.SwipeRefreshLayout" Version="1.1.0.25" />
     <PackageReference Include="Xamarin.Google.Android.Material" Version="1.12.0.2" />
 
-    <!-- Steam Downloader & Mod Archive Extraction -->
+    <!-- Steam Downloader, QR Rendering & Mod Archive Extraction -->
     <PackageReference Include="SteamKit2" Version="3.4.0" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
     <PackageReference Include="SharpCompress" Version="0.47.4" />
 
     <!-- Runtime dependencies for Desktop Stardew Valley & SMAPI -->

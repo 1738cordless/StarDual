@@ -2,39 +2,43 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Android.App;
-using Android.Content;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
 using ValleyDuo.Services;
+using Orientation = Android.Widget.Orientation;
 
 namespace ValleyDuo.UI;
 
 /// <summary>
-/// Full Mod Manager + Nexus Mods Browser & Downloader screen.
+/// Redesigned Mods Page:
+/// - Multi-column responsive Grid (2 columns portrait, 3 columns landscape handheld)
+/// - Staggered rise-up tile animations + focus/press tactile lift
+/// - Zero stock Android popups: custom themed Mod Details, Nexus Files & API Key modals
 /// </summary>
 public static class ModsView
 {
     private static bool _showingBrowse;
     private static string _searchQuery = "";
-    private static string _filterMode = "all"; // all, active, disabled, updates
-    private static string _browseFeed = "curated"; // curated, trending, latest_updated, latest_added
+    private static string _filterMode = "all";
+    private static string _browseFeed = "curated";
     private static List<NexusModSummary> _cachedFeed = ModManagerService.CuratedPopularMods.ToList();
 
     public static View Build(MainActivity activity, ValleyTheme theme)
     {
         var scroll = UiKit.ScrollContainer(activity, theme, out var root);
+        bool isLandscape = activity.Resources?.Configuration?.Orientation == Android.Content.Res.Orientation.Landscape;
+        int columns = isLandscape ? 3 : 2;
 
-        // Top Segmented Switcher: Installed | Browse & Download
+        // Top Segmented Switcher
         var segRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         var segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         segLp.BottomMargin = UiKit.Dp(activity, 12);
         segRow.LayoutParameters = segLp;
 
         var instBtn = !_showingBrowse
-            ? UiKit.PrimaryButton(activity, theme, "Installed Mods", () => { _showingBrowse = false; activity.RefreshCurrentTab(); })
-            : UiKit.SecondaryButton(activity, theme, "Installed Mods", () => { _showingBrowse = false; activity.RefreshCurrentTab(); });
+            ? UiKit.PrimaryButton(activity, theme, "Installed", () => { _showingBrowse = false; activity.RefreshCurrentTab(); })
+            : UiKit.SecondaryButton(activity, theme, "Installed", () => { _showingBrowse = false; activity.RefreshCurrentTab(); });
         instBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
 
         var browseBtn = _showingBrowse
@@ -49,24 +53,24 @@ public static class ModsView
         root.AddView(segRow);
 
         if (!_showingBrowse)
-            BuildInstalledSection(activity, theme, root);
+            BuildInstalledGrid(activity, theme, root, columns);
         else
-            BuildBrowseSection(activity, theme, root);
+            BuildBrowseGrid(activity, theme, root, columns);
 
         return scroll;
     }
 
-    private static void BuildInstalledSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    private static void BuildInstalledGrid(MainActivity activity, ValleyTheme theme, LinearLayout root, int columns)
     {
         var allMods = ModManagerService.ScanInstalledMods();
 
-        // Action Bar: Install Archive (.zip/.7z/.rar) + Essential Pack
+        // Compact Top Action Bar
         var actionRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         var aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         aLp.BottomMargin = UiKit.Dp(activity, 10);
         actionRow.LayoutParameters = aLp;
 
-        var addBtn = UiKit.PrimaryButton(activity, theme, "+ Install Archive (.zip / .7z)", () => activity.PickLocalModArchive());
+        var addBtn = UiKit.PrimaryButton(activity, theme, "+ Install Archive", () => activity.PickLocalModArchive());
         addBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         actionRow.AddView(addBtn);
 
@@ -77,8 +81,8 @@ public static class ModsView
         actionRow.AddView(packBtn);
         root.AddView(actionRow);
 
-        // Search box
-        var search = UiKit.InputBox(activity, theme, "Filter installed mods by name, author, or ID...", _searchQuery);
+        // Search input
+        var search = UiKit.InputBox(activity, theme, "Search installed mods...", _searchQuery);
         var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         sLp.BottomMargin = UiKit.Dp(activity, 10);
         search.LayoutParameters = sLp;
@@ -140,139 +144,237 @@ public static class ModsView
         {
             var empty = UiKit.Card(activity, theme, 20);
             empty.AddView(UiKit.TitleText(activity, theme, "No matching mods", 15f));
-            empty.AddView(UiKit.BodyText(activity, theme, "Install a local .zip/.7z/.rar archive or switch to Browse & Download to get mods from Nexus.", 13f));
+            empty.AddView(UiKit.BodyText(activity, theme, "Install a local .zip/.7z/.rar archive or switch to Browse & Download.", 13f));
             root.AddView(empty);
             return;
         }
 
-        foreach (var mod in filtered)
+        // Responsive Multi-Column Grid with Staggered Rise-Up Animations
+        int tileIdx = 0;
+        for (int i = 0; i < filtered.Count; i += columns)
         {
-            var card = UiKit.Card(activity, theme, 14);
-            var topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-            topRow.SetGravity(GravityFlags.CenterVertical);
+            var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+            var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            rLp.BottomMargin = UiKit.Dp(activity, 10);
+            row.LayoutParameters = rLp;
 
-            var infoCol = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-            infoCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-
-            var titleLine = mod.Name + (mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase) ? "  [Bundled]" : "");
-            infoCol.AddView(UiKit.TitleText(activity, theme, titleLine, 15f));
-            infoCol.AddView(UiKit.BodyText(activity, theme, $"v{mod.Version}  •  by {mod.Author}  •  {mod.UniqueId}", 11.5f, muted: true));
-
-            if (!string.IsNullOrWhiteSpace(mod.Description))
+            for (int c = 0; c < columns; c++)
             {
-                var d = UiKit.BodyText(activity, theme, mod.Description, 12.5f);
-                d.SetMaxLines(2);
-                d.SetPadding(0, UiKit.Dp(activity, 4), UiKit.Dp(activity, 8), 0);
-                infoCol.AddView(d);
-            }
-
-            if (mod.MissingDependencies.Count > 0)
-            {
-                var warn = UiKit.BodyText(activity, theme, "Missing required: " + string.Join(", ", mod.MissingDependencies), 11.5f);
-                warn.SetTextColor(theme.Parse(theme.Warning));
-                warn.SetPadding(0, UiKit.Dp(activity, 4), 0, 0);
-                infoCol.AddView(warn);
-            }
-
-            if (!string.IsNullOrEmpty(mod.AvailableUpdateVersion))
-            {
-                var upd = UiKit.BodyText(activity, theme, $"Update available: v{mod.AvailableUpdateVersion} (detected from SMAPI log)", 12f);
-                upd.SetTextColor(theme.Parse(theme.Primary));
-                upd.SetPadding(0, UiKit.Dp(activity, 4), 0, 0);
-                infoCol.AddView(upd);
-            }
-
-            var sw = new Switch(activity) { Checked = mod.IsEnabled, Focusable = true };
-            sw.CheckedChange += (_, e) =>
-            {
-                if (e.IsChecked != mod.IsEnabled)
+                int idx = i + c;
+                if (idx < filtered.Count)
                 {
-                    ModManagerService.ToggleModEnabled(mod);
-                    activity.ShowToast($"{mod.Name} {(mod.IsEnabled ? "enabled" : "disabled")}");
+                    var mod = filtered[idx];
+                    var tile = BuildInstalledModTile(activity, theme, mod);
+                    var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f);
+                    if (c < columns - 1) tLp.RightMargin = UiKit.Dp(activity, 10);
+                    tile.LayoutParameters = tLp;
+                    row.AddView(tile);
+                    UiKit.AnimateRiseUp(tile, tileIdx++, stepDelayMs: 28, travelDp: 26f);
                 }
-            };
-
-            topRow.AddView(infoCol);
-            topRow.AddView(sw);
-            card.AddView(topRow);
-
-            // Secondary row: Nexus / Update / Delete
-            var btnRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-            var brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-            brLp.TopMargin = UiKit.Dp(activity, 8);
-            btnRow.LayoutParameters = brLp;
-
-            if (mod.NexusModId.HasValue)
-            {
-                var nxBtn = UiKit.SecondaryButton(activity, theme,
-                    !string.IsNullOrEmpty(mod.AvailableUpdateVersion) ? "Update from Nexus" : "Nexus Page",
-                    () => OpenNexusModSheet(activity, theme, new NexusModSummary { ModId = mod.NexusModId.Value, Name = mod.Name, Author = mod.Author, Version = mod.Version, Summary = mod.Description }));
-                btnRow.AddView(nxBtn);
-            }
-            else if (!string.IsNullOrEmpty(mod.UpdateUrl))
-            {
-                var uBtn = UiKit.SecondaryButton(activity, theme, "Open Update", () => activity.OpenExternalUrl(mod.UpdateUrl));
-                btnRow.AddView(uBtn);
-            }
-
-            if (!mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase))
-            {
-                var delBtn = UiKit.SecondaryButton(activity, theme, "Remove", () =>
+                else
                 {
-                    new AlertDialog.Builder(activity)
-                        .SetTitle($"Remove {mod.Name}?")
-                        .SetMessage($"Delete folder '{mod.FolderName}' from Mods/?")
-                        .SetPositiveButton("Remove", (_, _) =>
-                        {
-                            ModManagerService.DeleteMod(mod);
-                            activity.ShowToast($"Removed {mod.Name}");
-                            activity.RefreshCurrentTab();
-                        })
-                        .SetNegativeButton("Cancel", (_, _) => { })
-                        .Show();
-                }, danger: true);
-                var dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-                dlp.LeftMargin = UiKit.Dp(activity, 8);
-                delBtn.LayoutParameters = dlp;
-                btnRow.AddView(delBtn);
+                    var spacer = new View(activity);
+                    var sLp2 = new LinearLayout.LayoutParams(0, 1, 1f);
+                    if (c < columns - 1) sLp2.RightMargin = UiKit.Dp(activity, 10);
+                    spacer.LayoutParameters = sLp2;
+                    row.AddView(spacer);
+                }
             }
-
-            if (btnRow.ChildCount > 0)
-                card.AddView(btnRow);
-
-            root.AddView(card);
+            root.AddView(row);
         }
     }
 
-    private static void BuildBrowseSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    private static LinearLayout BuildInstalledModTile(MainActivity activity, ValleyTheme theme, InstalledModInfo mod)
+    {
+        bool isBundled = mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase);
+        bool hasUpdate = !string.IsNullOrEmpty(mod.AvailableUpdateVersion);
+        bool hasMissing = mod.MissingDependencies.Count > 0;
+
+        var tile = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        int p = UiKit.Dp(activity, 13);
+        tile.SetPadding(p, p, p, p);
+        UiKit.AttachInteractiveLift(tile, theme, radiusDp: 14f, elevatedSurface: isBundled);
+
+        // Top Accent Strip + Status Dot + Quick Toggle
+        var topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        topRow.SetGravity(GravityFlags.CenterVertical);
+
+        var accentDot = new View(activity);
+        var dotColor = hasUpdate ? theme.Parse(theme.Primary)
+            : hasMissing ? theme.Parse(theme.Warning)
+            : mod.IsEnabled ? theme.Parse(theme.Success)
+            : theme.Parse(theme.TextMuted);
+        accentDot.Background = UiKit.RoundedBox(dotColor, UiKit.Dp(activity, 4));
+        var dLp = new LinearLayout.LayoutParams(UiKit.Dp(activity, 8), UiKit.Dp(activity, 8));
+        dLp.RightMargin = UiKit.Dp(activity, 6);
+        accentDot.LayoutParameters = dLp;
+        topRow.AddView(accentDot);
+
+        string badgeText = isBundled ? "BUNDLED" : hasUpdate ? $"UPD {mod.AvailableUpdateVersion}" : hasMissing ? "DEP" : mod.IsEnabled ? "ON" : "OFF";
+        var statusLbl = new TextView(activity) { Text = badgeText, TextSize = 9.5f, LetterSpacing = 0.06f };
+        statusLbl.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        statusLbl.SetTextColor(dotColor);
+        statusLbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        topRow.AddView(statusLbl);
+
+        var verTv = UiKit.BodyText(activity, theme, $"v{mod.Version}", 10.5f, muted: true);
+        topRow.AddView(verTv);
+        tile.AddView(topRow);
+
+        // Mod Title
+        var titleTv = UiKit.TitleText(activity, theme, mod.Name, 14f);
+        titleTv.SetMaxLines(2);
+        titleTv.SetPadding(0, UiKit.Dp(activity, 8), 0, UiKit.Dp(activity, 2));
+        tile.AddView(titleTv);
+
+        // Author
+        var authTv = UiKit.BodyText(activity, theme, $"by {mod.Author}", 11f, muted: true);
+        authTv.SetMaxLines(1);
+        tile.AddView(authTv);
+
+        // Short Description
+        if (!string.IsNullOrWhiteSpace(mod.Description))
+        {
+            var descTv = UiKit.BodyText(activity, theme, mod.Description, 11.5f);
+            descTv.SetMaxLines(2);
+            descTv.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 8));
+            descTv.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
+            tile.AddView(descTv);
+        }
+
+        // Clean Footer: Quick Toggle Pill
+        var footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        footer.SetGravity(GravityFlags.CenterVertical);
+        var fLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        fLp.TopMargin = UiKit.Dp(activity, 6);
+        footer.LayoutParameters = fLp;
+
+        var togglePill = UiKit.Pill(
+            activity,
+            mod.IsEnabled ? "Enabled" : "Disabled",
+            mod.IsEnabled ? theme.Parse(theme.SurfaceElevated) : Color.Argb(80, 120, 120, 120),
+            mod.IsEnabled ? theme.Parse(theme.Success) : theme.Parse(theme.TextMuted));
+        togglePill.Click += (_, _) =>
+        {
+            ModManagerService.ToggleModEnabled(mod);
+            activity.ShowToast($"{mod.Name} {(mod.IsEnabled ? "enabled" : "disabled")}");
+            activity.RefreshCurrentTab();
+        };
+        footer.AddView(togglePill);
+        tile.AddView(footer);
+
+        // Tap anywhere on the tile to open the custom themed Mod Details modal!
+        tile.Click += (_, _) => OpenInstalledModModal(activity, theme, mod);
+        return tile;
+    }
+
+    private static void OpenInstalledModModal(MainActivity activity, ValleyTheme theme, InstalledModInfo mod)
+    {
+        bool isBundled = mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase);
+        var actions = new List<ModalAction>();
+
+        actions.Add(new ModalAction(
+            mod.IsEnabled ? "Disable Mod" : "Enable Mod",
+            () =>
+            {
+                ModManagerService.ToggleModEnabled(mod);
+                activity.ShowToast($"{mod.Name} {(mod.IsEnabled ? "enabled" : "disabled")}");
+                activity.RefreshCurrentTab();
+            },
+            Primary: true));
+
+        if (mod.NexusModId.HasValue)
+        {
+            actions.Add(new ModalAction(
+                !string.IsNullOrEmpty(mod.AvailableUpdateVersion) ? "Update on Nexus" : "Nexus Files",
+                () => OpenNexusModSheet(activity, theme, new NexusModSummary
+                {
+                    ModId = mod.NexusModId.Value,
+                    Name = mod.Name,
+                    Author = mod.Author,
+                    Version = mod.Version,
+                    Summary = mod.Description
+                })));
+        }
+
+        if (!isBundled)
+        {
+            actions.Add(new ModalAction("Remove", () =>
+            {
+                UiKit.ShowConfirmModal(
+                    activity,
+                    $"Remove {mod.Name}?",
+                    $"Delete folder '{mod.FolderName}' from Mods/?",
+                    "Remove",
+                    () =>
+                    {
+                        ModManagerService.DeleteMod(mod);
+                        activity.ShowToast($"Removed {mod.Name}");
+                        activity.RefreshCurrentTab();
+                    },
+                    danger: true);
+            }, Danger: true));
+        }
+
+        UiKit.ShowModal(
+            activity,
+            mod.Name,
+            $"v{mod.Version}  •  by {mod.Author}  •  {mod.UniqueId}",
+            (body, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(mod.Description))
+                {
+                    var d = UiKit.BodyText(activity, theme, mod.Description, 13.5f);
+                    d.SetLineSpacing(0f, 1.25f);
+                    body.AddView(d);
+                }
+                if (mod.MissingDependencies.Count > 0)
+                {
+                    var w = UiKit.BodyText(activity, theme, "\nMissing required dependencies:\n• " + string.Join("\n• ", mod.MissingDependencies), 12.5f);
+                    w.SetTextColor(theme.Parse(theme.Warning));
+                    body.AddView(w);
+                }
+                if (!string.IsNullOrEmpty(mod.AvailableUpdateVersion))
+                {
+                    var u = UiKit.BodyText(activity, theme, $"\nUpdate available: v{mod.AvailableUpdateVersion} (detected from SMAPI log)", 12.5f);
+                    u.SetTextColor(theme.Parse(theme.Primary));
+                    body.AddView(u);
+                }
+                var pathTv = UiKit.BodyText(activity, theme, $"\nFolder: {mod.FolderName}", 11.5f, muted: true);
+                body.AddView(pathTv);
+            },
+            actions.ToArray());
+    }
+
+    private static void BuildBrowseGrid(MainActivity activity, ValleyTheme theme, LinearLayout root, int columns)
     {
         var apiKey = ConfigManager.Current.NexusApiKey;
 
-        // Nexus API Key Card
+        // Nexus API Key Banner
         var keyCard = UiKit.Card(activity, theme, 14, elevated: true);
         var keyRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         keyRow.SetGravity(GravityFlags.CenterVertical);
         var kCol = new LinearLayout(activity) { Orientation = Orientation.Vertical };
         kCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        kCol.AddView(UiKit.TitleText(activity, theme, string.IsNullOrWhiteSpace(apiKey) ? "Connect Nexus Mods API Key" : "Nexus Mods Connected", 14.5f));
+        kCol.AddView(UiKit.TitleText(activity, theme, string.IsNullOrWhiteSpace(apiKey) ? "Connect Nexus Mods API Key" : "Nexus Mods Connected", 14f));
         kCol.AddView(UiKit.BodyText(activity, theme,
             string.IsNullOrWhiteSpace(apiKey)
-                ? "Add your free Personal API Key to browse live Nexus feeds, view files, and download mods in-app."
-                : "Live Nexus feeds & mod file lookup active. Tap to edit or validate your key.", 12f));
-        var kBtn = UiKit.SecondaryButton(activity, theme, string.IsNullOrWhiteSpace(apiKey) ? "Set API Key" : "Manage Key",
+                ? "Add your free Personal API Key for live Nexus feeds & in-app file lookup."
+                : "Live Nexus feeds & mod file lookup active.", 11.5f));
+        var kBtn = UiKit.SecondaryButton(activity, theme, string.IsNullOrWhiteSpace(apiKey) ? "Set Key" : "Manage",
             () => PromptNexusApiKey(activity, theme));
         keyRow.AddView(kCol);
         keyRow.AddView(kBtn);
         keyCard.AddView(keyRow);
         root.AddView(keyCard);
 
-        // Search by Mod Name, Nexus Mod ID, or Nexus URL
+        // Search Bar
         var searchRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         var srLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         srLp.BottomMargin = UiKit.Dp(activity, 10);
         searchRow.LayoutParameters = srLp;
 
-        var searchInput = UiKit.InputBox(activity, theme, "Search catalog or paste Nexus Mod ID / URL (e.g. 1915)...");
+        var searchInput = UiKit.InputBox(activity, theme, "Search catalog or paste Nexus Mod ID / URL...");
         searchInput.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         var goBtn = UiKit.PrimaryButton(activity, theme, "Find", async () =>
         {
@@ -302,13 +404,9 @@ public static class ModsView
                          || m.Author.Contains(q, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (_cachedFeed.Count == 0)
-            {
                 activity.OpenExternalUrl($"https://www.nexusmods.com/stardewvalley/search/?BH=0&gsearch={Uri.EscapeDataString(q)}&gsearchtype=mods");
-            }
             else
-            {
                 activity.RefreshCurrentTab();
-            }
         });
         var gLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
         gLp.LeftMargin = UiKit.Dp(activity, 8);
@@ -361,94 +459,127 @@ public static class ModsView
                         _cachedFeed = await ModManagerService.FetchNexusFeedAsync(id, ConfigManager.Current.NexusApiKey);
                         activity.RefreshCurrentTab();
                     }
-                    catch (Exception ex)
-                    {
-                        activity.ShowToast($"Nexus fetch failed: {ex.Message}");
-                    }
+                    catch (Exception ex) { activity.ShowToast($"Nexus fetch failed: {ex.Message}"); }
                 }
             };
             feedRow.AddView(pill);
         }
         root.AddView(feedRow);
 
-        // Essential Controls Pack Banner (explains why Cinderbox Pack is needed & lets user install/update!)
-        var packCard = UiKit.Card(activity, theme, 16);
-        packCard.AddView(UiKit.TitleText(activity, theme, "Essential Controls & Touch Fixes Pack (v11)", 15.5f));
-        packCard.AddView(UiKit.BodyText(activity, theme,
-            "Includes CinderTap (Tap-to-Move, auto-gates, queued fertilizer), LetMeRemap (controller & hotkey rebinding), " +
-            "UI Info Suite 2 Redux, SoManyToolbars, SoManyButtons, and 11 mobile/touch patches (HorseHitbox, FishingBar, " +
-            "ElevatorScale, ZoomRange, BetterShopMenu, BetterShippingMenu, CarpenterTouch, CaveLevels, DayTimeMoneyBox, Tooltips, BetterKeyboard).", 12.5f));
-        var pRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var prLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        prLp.TopMargin = UiKit.Dp(activity, 10);
-        pRow.LayoutParameters = prLp;
-        pRow.AddView(UiKit.PrimaryButton(activity, theme, "Install / Update Pack", () => activity.RunInstallEssentialPack()));
-        packCard.AddView(pRow);
-        root.AddView(packCard);
-
-        // Render mod catalog cards
+        // Multi-Column Animated Grid for Nexus Browse
         var installedNexusIds = new HashSet<int>(ModManagerService.ScanInstalledMods().Where(m => m.NexusModId.HasValue).Select(m => m.NexusModId!.Value));
-        foreach (var item in _cachedFeed)
+        int tileIdx = 0;
+        for (int i = 0; i < _cachedFeed.Count; i += columns)
         {
-            bool installed = installedNexusIds.Contains(item.ModId);
-            var card = UiKit.Card(activity, theme, 14);
-            var top = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-            top.SetGravity(GravityFlags.CenterVertical);
+            var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+            var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            rLp.BottomMargin = UiKit.Dp(activity, 10);
+            row.LayoutParameters = rLp;
 
-            var col = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-            col.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-            col.AddView(UiKit.TitleText(activity, theme, item.Name + (installed ? "  ✓" : ""), 15f));
-            col.AddView(UiKit.BodyText(activity, theme, $"by {item.Author}  •  Nexus #{item.ModId}" + (string.IsNullOrEmpty(item.Version) ? "" : $"  •  v{item.Version}"), 11.5f, muted: true));
-            if (!string.IsNullOrWhiteSpace(item.Summary))
+            for (int c = 0; c < columns; c++)
             {
-                var sum = UiKit.BodyText(activity, theme, item.Summary, 12.5f);
-                sum.SetPadding(0, UiKit.Dp(activity, 4), UiKit.Dp(activity, 8), 0);
-                col.AddView(sum);
+                int idx = i + c;
+                if (idx < _cachedFeed.Count)
+                {
+                    var item = _cachedFeed[idx];
+                    bool installed = installedNexusIds.Contains(item.ModId);
+                    var tile = BuildBrowseModTile(activity, theme, item, installed);
+                    var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f);
+                    if (c < columns - 1) tLp.RightMargin = UiKit.Dp(activity, 10);
+                    tile.LayoutParameters = tLp;
+                    row.AddView(tile);
+                    UiKit.AnimateRiseUp(tile, tileIdx++, stepDelayMs: 28, travelDp: 26f);
+                }
+                else
+                {
+                    var spacer = new View(activity);
+                    var sLp2 = new LinearLayout.LayoutParams(0, 1, 1f);
+                    if (c < columns - 1) sLp2.RightMargin = UiKit.Dp(activity, 10);
+                    spacer.LayoutParameters = sLp2;
+                    row.AddView(spacer);
+                }
             }
-
-            var dlBtn = installed
-                ? UiKit.SecondaryButton(activity, theme, "Files", () => OpenNexusModSheet(activity, theme, item))
-                : UiKit.PrimaryButton(activity, theme, "Get", () => OpenNexusModSheet(activity, theme, item));
-
-            top.AddView(col);
-            top.AddView(dlBtn);
-            card.AddView(top);
-            root.AddView(card);
+            root.AddView(row);
         }
+    }
+
+    private static LinearLayout BuildBrowseModTile(MainActivity activity, ValleyTheme theme, NexusModSummary item, bool installed)
+    {
+        var tile = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        int p = UiKit.Dp(activity, 13);
+        tile.SetPadding(p, p, p, p);
+        UiKit.AttachInteractiveLift(tile, theme, radiusDp: 14f);
+
+        var topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        topRow.SetGravity(GravityFlags.CenterVertical);
+        var catLbl = new TextView(activity)
+        {
+            Text = string.IsNullOrWhiteSpace(item.Category) ? $"NEXUS #{item.ModId}" : item.Category.ToUpperInvariant(),
+            TextSize = 9.5f,
+            LetterSpacing = 0.06f
+        };
+        catLbl.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        catLbl.SetTextColor(installed ? theme.Parse(theme.Success) : theme.Parse(theme.Primary));
+        catLbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        topRow.AddView(catLbl);
+
+        if (installed)
+            topRow.AddView(UiKit.Pill(activity, "✓", theme.Parse(theme.Success), theme.Parse(theme.PrimaryText)));
+        tile.AddView(topRow);
+
+        var titleTv = UiKit.TitleText(activity, theme, item.Name, 14f);
+        titleTv.SetMaxLines(2);
+        titleTv.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 2));
+        tile.AddView(titleTv);
+
+        tile.AddView(UiKit.BodyText(activity, theme, $"by {item.Author}", 11f, muted: true));
+
+        if (!string.IsNullOrWhiteSpace(item.Summary))
+        {
+            var sum = UiKit.BodyText(activity, theme, item.Summary, 11.5f);
+            sum.SetMaxLines(3);
+            sum.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 6));
+            tile.AddView(sum);
+        }
+
+        tile.Click += (_, _) => OpenNexusModSheet(activity, theme, item);
+        return tile;
     }
 
     private static void PromptNexusApiKey(MainActivity activity, ValleyTheme theme)
     {
-        var box = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-        int p = UiKit.Dp(activity, 18);
-        box.SetPadding(p, p, p, p);
-        box.AddView(UiKit.BodyText(activity, theme, "Get your free Personal API Key at nexusmods.com/users/myaccount?tab=api+access", 12.5f));
-        var et = UiKit.InputBox(activity, theme, "Paste Nexus Mods API key...", ConfigManager.Current.NexusApiKey);
-        var eLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        eLp.TopMargin = UiKit.Dp(activity, 10);
-        et.LayoutParameters = eLp;
-        box.AddView(et);
-
-        new AlertDialog.Builder(activity)
-            .SetTitle("Nexus Mods API Key")
-            .SetView(box)
-            .SetPositiveButton("Save & Verify", async (_, _) =>
+        EditText? et = null;
+        UiKit.ShowModal(
+            activity,
+            "Nexus Mods API Key",
+            "Connect your free Personal API Key from Nexus Mods",
+            (body, _) =>
             {
-                var key = (et.Text ?? "").Trim();
-                ConfigManager.Current.NexusApiKey = key;
-                ConfigManager.Save();
-                if (!string.IsNullOrEmpty(key))
+                body.AddView(UiKit.BodyText(activity, theme, "Find your Personal API Key at nexusmods.com/users/myaccount?tab=api+access", 12.5f));
+                et = UiKit.InputBox(activity, theme, "Paste Nexus Mods API key...", ConfigManager.Current.NexusApiKey);
+                var eLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+                eLp.TopMargin = UiKit.Dp(activity, 10);
+                et.LayoutParameters = eLp;
+                body.AddView(et);
+            },
+            new[]
+            {
+                new ModalAction("Get Key", () => activity.OpenExternalUrl("https://www.nexusmods.com/users/myaccount?tab=api+access")),
+                new ModalAction("Save & Verify", async () =>
                 {
-                    var (valid, user, premium) = await ModManagerService.ValidateNexusApiKeyAsync(key);
-                    activity.ShowToast(valid
-                        ? $"Signed in as {user} ({(premium ? "Premium — direct download enabled" : "Free account")})"
-                        : "Key saved, but validation failed — double check your API key.");
-                }
-                activity.RefreshCurrentTab();
-            })
-            .SetNeutralButton("Get Key in Browser", (_, _) => activity.OpenExternalUrl("https://www.nexusmods.com/users/myaccount?tab=api+access"))
-            .SetNegativeButton("Cancel", (_, _) => { })
-            .Show();
+                    var key = (et?.Text ?? "").Trim();
+                    ConfigManager.Current.NexusApiKey = key;
+                    ConfigManager.Save();
+                    if (!string.IsNullOrEmpty(key))
+                    {
+                        var (valid, user, premium) = await ModManagerService.ValidateNexusApiKeyAsync(key);
+                        activity.ShowToast(valid
+                            ? $"Signed in as {user} ({(premium ? "Premium — direct download enabled" : "Free account")})"
+                            : "Key saved, but validation failed.");
+                    }
+                    activity.RefreshCurrentTab();
+                }, Primary: true)
+            });
     }
 
     private static async void OpenNexusModSheet(MainActivity activity, ValleyTheme theme, NexusModSummary mod)
@@ -456,13 +587,20 @@ public static class ModsView
         var apiKey = ConfigManager.Current.NexusApiKey;
         if (string.IsNullOrWhiteSpace(apiKey))
         {
-            new AlertDialog.Builder(activity)
-                .SetTitle(mod.Name)
-                .SetMessage($"{mod.Summary}\n\nOpen this mod on Nexus Mods to download its .zip archive, then tap '+ Install Archive' in Valley Duo (or add your Nexus API key for direct browsing & Premium one-tap downloads).")
-                .SetPositiveButton("Open on Nexus Mods", (_, _) => activity.OpenExternalUrl(mod.NexusUrl))
-                .SetNeutralButton("Set API Key", (_, _) => PromptNexusApiKey(activity, theme))
-                .SetNegativeButton("Close", (_, _) => { })
-                .Show();
+            UiKit.ShowModal(
+                activity,
+                mod.Name,
+                $"by {mod.Author}  •  Nexus #{mod.ModId}",
+                (body, _) =>
+                {
+                    body.AddView(UiKit.BodyText(activity, theme,
+                        $"{mod.Summary}\n\nOpen this mod on Nexus Mods to download its archive, then tap '+ Install Archive' (or add your free Nexus API key for in-app file browsing).", 13f));
+                },
+                new[]
+                {
+                    new ModalAction("Set API Key", () => PromptNexusApiKey(activity, theme)),
+                    new ModalAction("Open on Nexus", () => activity.OpenExternalUrl(mod.NexusUrl), Primary: true)
+                });
             return;
         }
 
@@ -476,36 +614,31 @@ public static class ModsView
                 return;
             }
 
-            var labels = files.Select(f => $"{f.Name} (v{f.Version}, {f.SizeKb / 1024.0:F1} MB) [{f.CategoryName}]").ToArray();
-            new AlertDialog.Builder(activity)
-                .SetTitle($"Download {mod.Name}")
-                .SetItems(labels, async (_, e) =>
+            var opts = files.Select(f => new ActionMenuOption(
+                $"{f.Name}  (v{f.Version})",
+                $"{f.SizeKb / 1024.0:F1} MB  •  {f.CategoryName}  •  {f.FileName}",
+                async () =>
                 {
-                    var chosen = files[e.Which];
                     try
                     {
-                        var link = await ModManagerService.GetNexusDownloadLinkAsync(mod.ModId, chosen.FileId, apiKey);
+                        var link = await ModManagerService.GetNexusDownloadLinkAsync(mod.ModId, f.FileId, apiKey);
                         if (string.IsNullOrWhiteSpace(link))
                         {
-                            // Free Nexus accounts require browser download — open exact file download page!
-                            activity.ShowToast("Free Nexus accounts download via browser — once saved, use '+ Install Archive'.");
-                            activity.OpenExternalUrl($"{mod.NexusUrl}?tab=files&file_id={chosen.FileId}");
+                            activity.ShowToast("Free Nexus accounts download via browser — once saved, tap '+ Install Archive'.");
+                            activity.OpenExternalUrl($"{mod.NexusUrl}?tab=files&file_id={f.FileId}");
                             return;
                         }
-
                         var prog = new Progress<string>(msg => activity.ShowToast(msg));
-                        var installed = await ModManagerService.DownloadAndInstallFromUrlAsync(link, chosen.FileName, prog);
+                        var installed = await ModManagerService.DownloadAndInstallFromUrlAsync(link, f.FileName, prog);
                         activity.ShowToast($"Installed: {string.Join(", ", installed)}");
                         activity.RefreshCurrentTab();
                     }
-                    catch (Exception ex)
-                    {
-                        activity.ShowToast($"Download failed: {ex.Message}");
-                    }
-                })
-                .SetNeutralButton("Open Web Page", (_, _) => activity.OpenExternalUrl(mod.NexusUrl))
-                .SetNegativeButton("Cancel", (_, _) => { })
-                .Show();
+                    catch (Exception ex) { activity.ShowToast($"Download failed: {ex.Message}"); }
+                },
+                Highlight: f.IsPrimary)).ToList();
+
+            opts.Add(new ActionMenuOption("Open Nexus Web Page", mod.NexusUrl, () => activity.OpenExternalUrl(mod.NexusUrl)));
+            UiKit.ShowActionMenu(activity, $"Download {mod.Name}", "Select a release file to download & install", opts);
         }
         catch (Exception ex)
         {

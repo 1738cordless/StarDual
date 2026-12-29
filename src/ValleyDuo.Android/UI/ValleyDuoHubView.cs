@@ -90,6 +90,25 @@ public static class ValleyDuoHubView
         btnRow.AddView(repairBtn);
         statusCard.AddView(btnRow);
         root.AddView(statusCard);
+        UiKit.AnimateRiseUp(statusCard, 0);
+
+        // 1b. Calm Launcher Dual-Screen Companion (when NOT in-game)
+        root.AddView(UiKit.SectionHeader(activity, theme, "Launcher Companion (Out of Game)"));
+        var launcherCompCard = UiKit.Card(activity, theme, 16);
+        launcherCompCard.AddView(UiKit.ToggleRow(
+            activity,
+            theme,
+            "Show Calm Companion on Display 2",
+            "Displays a quiet, OLED-friendly marquee and status strip on the second screen while browsing Valley Duo menus. Yields cleanly when launching Stardew Valley.",
+            ConfigManager.Current.EnableLauncherSecondScreen,
+            v =>
+            {
+                ConfigManager.Current.EnableLauncherSecondScreen = v;
+                ConfigManager.Save();
+                activity.RefreshLauncherSecondScreen();
+            }));
+        root.AddView(launcherCompCard);
+        UiKit.AnimateRiseUp(launcherCompCard, 1);
 
         // 2. Second Screen Colours
         root.AddView(UiKit.SectionHeader(activity, theme, "Second Screen Colours"));
@@ -126,6 +145,7 @@ public static class ValleyDuoHubView
         }
         colCard.AddView(colourRow);
         root.AddView(colCard);
+        UiKit.AnimateRiseUp(colCard, 2);
 
         // 3. Bumper Controls (LB / RB)
         root.AddView(UiKit.SectionHeader(activity, theme, "Handheld Bumper Controls (LB / RB)"));
@@ -161,6 +181,7 @@ public static class ValleyDuoHubView
         }
         bmpCard.AddView(bmpRow);
         root.AddView(bmpCard);
+        UiKit.AnimateRiseUp(bmpCard, 3);
 
         // 4. Display & Performance Toggles
         root.AddView(UiKit.SectionHeader(activity, theme, "Screen Care & Touch"));
@@ -180,6 +201,7 @@ public static class ValleyDuoHubView
             cfg.HalfResolution = v; ConfigManager.SaveModConfig(cfg);
         }));
         root.AddView(careCard);
+        UiKit.AnimateRiseUp(careCard, 4);
 
         // 5. What Moves to the Second Screen
         root.AddView(UiKit.SectionHeader(activity, theme, "HUD Elements Moved to Second Screen"));
@@ -196,6 +218,7 @@ public static class ValleyDuoHubView
         hudCard.AddView(UiKit.Divider(activity, theme));
         hudCard.AddView(UiKit.ToggleRow(activity, theme, "Title Screen & Save List", "Display New, Load, Co-op, Exit, and tappable save slots on Display 2.", cfg.TitleOnSecondScreen, v => { cfg.TitleOnSecondScreen = v; ConfigManager.SaveModConfig(cfg); }));
         root.AddView(hudCard);
+        UiKit.AnimateRiseUp(hudCard, 5);
 
         return scroll;
     }

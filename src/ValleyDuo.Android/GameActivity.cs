@@ -14,6 +14,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
 using ValleyDuo.GameHost;
 using ValleyDuo.Services;
+using ValleyDuo.UI;
 using Path = System.IO.Path;
 
 namespace ValleyDuo;
@@ -339,12 +340,17 @@ public class GameActivity : AndroidGameActivity
 
                 RunOnUiThread(() =>
                 {
-                    new AlertDialog.Builder(this)
-                        .SetTitle("Launch Error")
-                        .SetMessage(ex.Message)
-                        .SetCancelable(false)
-                        .SetPositiveButton("Return to Launcher", (_, _) => FinishAndKillGameProcess())
-                        .Show();
+                    UiKit.ShowModal(
+                        this,
+                        "Launch Error",
+                        "Could not start Stardew Valley",
+                        (body, _) =>
+                        {
+                            var tv = UiKit.BodyText(this, ThemeService.Active, ex.Message, 13.5f);
+                            body.AddView(tv);
+                        },
+                        new[] { new ModalAction("Return to Launcher", FinishAndKillGameProcess, Primary: true) },
+                        cancelable: false);
                 });
             }
         });
@@ -502,41 +508,28 @@ public class GameActivity : AndroidGameActivity
 
     private void ShowLiveControlsMenu()
     {
-        var items = new[]
+        var curStyle = ConfigManager.Current.ControlStyle;
+        var opts = new[]
         {
-            "Control Style: Tap to Move (CinderTap)",
-            "Control Style: Virtual Joypad",
-            "Control Style: Hybrid (Tap + Joypad)",
-            "Control Style: Controller Only",
-            "Adjust Virtual Joypad Positions",
-            "Exit to Valley Duo Launcher"
+            new ActionMenuOption("Tap to Move (CinderTap)", "Direct touch pathfinding & interaction", () => ApplyLiveStyle("TapToMove", false), Highlight: curStyle == "TapToMove"),
+            new ActionMenuOption("Virtual Joypad", "On-screen analog stick & action buttons", () => ApplyLiveStyle("VirtualJoypad", true), Highlight: curStyle == "VirtualJoypad"),
+            new ActionMenuOption("Hybrid (Tap + Joypad)", "Tap to interact alongside the virtual stick", () => ApplyLiveStyle("Hybrid", true), Highlight: curStyle == "Hybrid"),
+            new ActionMenuOption("Controller Only", "Clean screen for handheld gamepad play", () => ApplyLiveStyle("ControllerOnly", false), Highlight: curStyle == "ControllerOnly"),
+            new ActionMenuOption("Adjust Virtual Joypad Positions", "Drag stick and buttons to your preferred spot", () =>
+            {
+                if (_joypadOverlay != null)
+                {
+                    _joypadOverlay.IsAdjustMode = true;
+                    _joypadOverlay.Invalidate();
+                }
+                if (_doneAdjustBtn != null) _doneAdjustBtn.Visibility = ViewStates.Visible;
+                ApplyImmersiveSystemUi();
+            }),
+            new ActionMenuOption("Exit to Valley Duo Launcher", "Close Stardew Valley and return to menus", FinishAndKillGameProcess)
         };
 
-        new AlertDialog.Builder(this)
-            .SetTitle("Valley Duo Controls")
-            .SetItems(items, (_, e) =>
-            {
-                switch (e.Which)
-                {
-                    case 0: ApplyLiveStyle("TapToMove", false); break;
-                    case 1: ApplyLiveStyle("VirtualJoypad", true); break;
-                    case 2: ApplyLiveStyle("Hybrid", true); break;
-                    case 3: ApplyLiveStyle("ControllerOnly", false); break;
-                    case 4:
-                        if (_joypadOverlay != null)
-                        {
-                            _joypadOverlay.IsAdjustMode = true;
-                            _joypadOverlay.Invalidate();
-                        }
-                        if (_doneAdjustBtn != null) _doneAdjustBtn.Visibility = ViewStates.Visible;
-                        break;
-                    case 5:
-                        FinishAndKillGameProcess();
-                        break;
-                }
-            })
-            .SetNegativeButton("Resume", (_, _) => ApplyImmersiveSystemUi())
-            .Show();
+        var dlg = UiKit.ShowActionMenu(this, "Valley Duo Controls", "Tap outside or ✕ to resume gameplay", opts);
+        dlg.DismissEvent += (_, _) => ApplyImmersiveSystemUi();
     }
 
     private void ApplyLiveStyle(string style, bool showJoypad)

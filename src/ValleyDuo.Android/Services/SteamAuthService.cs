@@ -1,7 +1,8 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using SteamKit2;
+using Android.Graphics;
+using QRCoder;
 using SteamKit2.Authentication;
 
 namespace ValleyDuo.Services;
@@ -9,10 +10,9 @@ namespace ValleyDuo.Services;
 public sealed record SteamAuthResult(string AccountName, string RefreshToken, string GuardData);
 
 /// <summary>
-/// Standalone Steam authentication service supporting:
-/// 1. Username + Password with Steam Guard Email 2FA, Authenticator TOTP, or One-Tap Steam App Device Confirmation.
-/// 2. Passwordless Steam QR / One-Tap Mobile App Login (BeginAuthSessionViaQRAsync).
-/// Saves the refresh token into ConfigManager so both Steam Cloud Save Sync and Game File Downloads share one session.
+/// Standalone Steam authentication service powered by ResilientSteamSession (live CM discovery + WebSocket/TCP fallback).
+/// Supports BOTH Passwordless QR / Steam Mobile App Sign-In (with real scannable QR Bitmap rendering!)
+/// AND Username + Password (Email 2FA, Authenticator TOTP, Mobile App Approval).
 /// </summary>
 public static class SteamAuthService
 {
@@ -28,6 +28,43 @@ public static class SteamAuthService
         ConfigManager.Current.SteamRefreshToken = "";
         ConfigManager.Current.SteamGuardData = "";
         ConfigManager.Save();
+    }
+
+    /// <summary>Renders a crisp, high-contrast scannable QR code Bitmap for the Steam s.team/q/... URL.</summary>
+    public static Bitmap? RenderQrBitmap(string url, int pixelSize = 512)
+    {
+        try
+        {
+            using var gen = new QRCodeGenerator();
+            using var data = gen.CreateQrCode(url, QRCodeGenerator.ECCLevel.M);
+            var matrix = data.ModuleMatrix;
+            int modules = matrix.Count;
+            int quiet = 2;
+            int total = modules + quiet * 2;
+            int scale = Math.Max(4, pixelSize / total);
+            int size = total * scale;
+
+            var bmp = Bitmap.CreateBitmap(size, size, Bitmap.Config.Argb8888!)!;
+            using var canvas = new Canvas(bmp);
+            canvas.DrawColor(Color.White);
+            using var darkPaint = new Paint { Color = Color.Black };
+            darkPaint.SetStyle(Paint.Style.Fill);
+
+            for (int y = 0; y < modules; y++)
+            {
+                for (int x = 0; x < modules; x++)
+                {
+                    if (matrix[y][x])
+                    {
+                        float left = (x + quiet) * scale;
+                        float top = (y + quiet) * scale;
+                        canvas.DrawRect(left, top, left + scale, top + scale, darkPaint);
+                    }
+                }
+            }
+            return bmp;
+        }
+        catch { return null; }
     }
 
     private sealed class InteractiveAuthenticator : IAuthenticator
@@ -67,127 +104,54 @@ public static class SteamAuthService
         Action<string> onStatus,
         CancellationToken ct = default)
     {
-        var cfg = SteamConfiguration.Create(b => b.WithProtocolTypes(ProtocolTypes.WebSocket));
-        var client = new SteamClient(cfg);
-        var callbacks = new CallbackManager(client);
+        using var conn = await ResilientSteamSession.ConnectAsync(onStatus, ct);
 
-        var connectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => connectedTcs.TrySetResult(true));
-        callbacks.Subscribe<SteamClient.DisconnectedCallback>(cb =>
+        onStatus("Verifying Steam credentials...");
+        string existingGuard = ConfigManager.Current.SteamGuardData;
+        var session = await conn.Client.Authentication.BeginAuthSessionViaCredentialsAsync(new AuthSessionDetails
         {
-            if (!connectedTcs.Task.IsCompleted)
-                connectedTcs.TrySetException(new Exception("Could not connect to Steam servers. Check your internet connection."));
-            else if (!cb.UserInitiated)
-            {
-                // Reconnect automatically if the user switched to the Steam Mobile app to approve login!
-                try { client.Connect(); } catch { }
-            }
+            Username = username.Trim(),
+            Password = password,
+            IsPersistentSession = true,
+            DeviceFriendlyName = "Valley Duo (Android)",
+            GuardData = string.IsNullOrWhiteSpace(existingGuard) ? null : existingGuard,
+            Authenticator = new InteractiveAuthenticator(prompt2FaCode, onStatus)
         });
 
-        using var pumpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pumpTask = Task.Run(() =>
-        {
-            while (!pumpCts.Token.IsCancellationRequested)
-                callbacks.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
-        }, pumpCts.Token);
-
-        try
-        {
-            onStatus("Connecting to Steam...");
-            client.Connect();
-            await connectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
-
-            onStatus("Verifying Steam credentials...");
-            string existingGuard = ConfigManager.Current.SteamGuardData;
-            var session = await client.Authentication.BeginAuthSessionViaCredentialsAsync(new AuthSessionDetails
-            {
-                Username = username.Trim(),
-                Password = password,
-                IsPersistentSession = true,
-                DeviceFriendlyName = "Valley Duo (Android)",
-                GuardData = string.IsNullOrWhiteSpace(existingGuard) ? null : existingGuard,
-                Authenticator = new InteractiveAuthenticator(prompt2FaCode, onStatus)
-            });
-
-            var result = await session.PollingWaitForResultAsync(ct);
-            var guard = !string.IsNullOrWhiteSpace(result.NewGuardData) ? result.NewGuardData : existingGuard;
-            SaveSession(result.AccountName, result.RefreshToken, guard);
-            onStatus($"Signed in as {result.AccountName}!");
-            return new SteamAuthResult(result.AccountName, result.RefreshToken, guard);
-        }
-        finally
-        {
-            pumpCts.Cancel();
-            try { client.Disconnect(); } catch { }
-            try { await pumpTask; } catch { }
-        }
+        var result = await session.PollingWaitForResultAsync(ct);
+        var guard = !string.IsNullOrWhiteSpace(result.NewGuardData) ? result.NewGuardData : existingGuard;
+        SaveSession(result.AccountName, result.RefreshToken, guard);
+        onStatus($"Signed in as {result.AccountName}!");
+        return new SteamAuthResult(result.AccountName, result.RefreshToken, guard);
     }
 
-    /// <summary>
-    /// Passwordless QR / One-Tap Steam Mobile App login.
-    /// Passes the live s.team/q/... challenge URL to onChallengeUrl so the UI can show
-    /// a "Open in Steam App" button or scannable QR code.
-    /// </summary>
     public static async Task<SteamAuthResult> SignInWithQrAsync(
         Action<string> onChallengeUrl,
         Action<string> onStatus,
         CancellationToken ct = default)
     {
-        var cfg = SteamConfiguration.Create(b => b.WithProtocolTypes(ProtocolTypes.WebSocket));
-        var client = new SteamClient(cfg);
-        var callbacks = new CallbackManager(client);
+        using var conn = await ResilientSteamSession.ConnectAsync(onStatus, ct);
 
-        var connectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => connectedTcs.TrySetResult(true));
-        callbacks.Subscribe<SteamClient.DisconnectedCallback>(cb =>
+        onStatus("Requesting Steam QR session...");
+        var session = await conn.Client.Authentication.BeginAuthSessionViaQRAsync(new AuthSessionDetails
         {
-            if (!connectedTcs.Task.IsCompleted)
-                connectedTcs.TrySetException(new Exception("Could not connect to Steam servers."));
-            else if (!cb.UserInitiated)
-            {
-                try { client.Connect(); } catch { }
-            }
+            IsPersistentSession = true,
+            DeviceFriendlyName = "Valley Duo (Android)"
         });
 
-        using var pumpCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pumpTask = Task.Run(() =>
+        session.ChallengeURLChanged = () =>
         {
-            while (!pumpCts.Token.IsCancellationRequested)
-                callbacks.RunWaitCallbacks(TimeSpan.FromMilliseconds(100));
-        }, pumpCts.Token);
+            if (!string.IsNullOrWhiteSpace(session.ChallengeURL))
+                onChallengeUrl(session.ChallengeURL);
+        };
 
-        try
-        {
-            onStatus("Connecting to Steam for QR / Mobile App sign-in...");
-            client.Connect();
-            await connectedTcs.Task.WaitAsync(TimeSpan.FromSeconds(20), ct);
+        onChallengeUrl(session.ChallengeURL);
+        onStatus("Scan the QR code with the Steam Mobile app, or tap Open in Steam App.");
 
-            var session = await client.Authentication.BeginAuthSessionViaQRAsync(new AuthSessionDetails
-            {
-                IsPersistentSession = true,
-                DeviceFriendlyName = "Valley Duo (Android)"
-            });
-
-            session.ChallengeURLChanged = () =>
-            {
-                if (!string.IsNullOrWhiteSpace(session.ChallengeURL))
-                    onChallengeUrl(session.ChallengeURL);
-            };
-
-            onChallengeUrl(session.ChallengeURL);
-            onStatus("Approve in the Steam Mobile app (or scan with another device)...");
-
-            var result = await session.PollingWaitForResultAsync(ct);
-            SaveSession(result.AccountName, result.RefreshToken, result.NewGuardData ?? "");
-            onStatus($"Signed in as {result.AccountName}!");
-            return new SteamAuthResult(result.AccountName, result.RefreshToken, result.NewGuardData ?? "");
-        }
-        finally
-        {
-            pumpCts.Cancel();
-            try { client.Disconnect(); } catch { }
-            try { await pumpTask; } catch { }
-        }
+        var result = await session.PollingWaitForResultAsync(ct);
+        SaveSession(result.AccountName, result.RefreshToken, result.NewGuardData ?? "");
+        onStatus($"Signed in as {result.AccountName}!");
+        return new SteamAuthResult(result.AccountName, result.RefreshToken, result.NewGuardData ?? "");
     }
 
     private static void SaveSession(string accountName, string refreshToken, string guardData)
