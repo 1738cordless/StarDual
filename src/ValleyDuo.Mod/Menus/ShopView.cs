@@ -8,17 +8,18 @@ using SObject = StardewValley.Object;
 
 namespace ValleyDuo;
 
-/// <summary>Minus, a number you can type, plus and Max.</summary>
+/// <summary>Minus, a number you can type, plus and Max. With <c>none</c> they are greyed out, and a tap runs that instead.</summary>
 static class Amount
 {
-    public static void Draw(Shell s, SpriteBatch b, Rectangle r, int now, int max, Action<int> set)
+    public static void Draw(Shell s, SpriteBatch b, Rectangle r, int now, int max, Action<int> set, Action none = null)
     {
         int side = 74;
-        s.Button(b, new Rectangle(r.X, r.Y, side, r.Height), "-", () => { set(Math.Max(1, now - 1)); Game1.playSound("smallSelect"); });
+        bool on = none == null;
+        s.Button(b, new Rectangle(r.X, r.Y, side, r.Height), "-", none ?? (() => { set(Math.Max(1, now - 1)); Game1.playSound("smallSelect"); }), on);
         var mid = new Rectangle(r.X + side + 6, r.Y, r.Width - side * 2 - 112 - 18, r.Height);
-        s.Button(b, mid, now.ToString(), () => s.AskNumber("How many?", now, max, set), on: true);
-        s.Button(b, new Rectangle(mid.Right + 6, r.Y, side, r.Height), "+", () => { set(Math.Min(max, now + 1)); Game1.playSound("smallSelect"); });
-        s.Button(b, new Rectangle(mid.Right + side + 12, r.Y, 112, r.Height), "Max", () => { set(max); Game1.playSound("smallSelect"); });
+        s.Button(b, mid, now.ToString(), none ?? (() => s.AskNumber("How many?", now, max, set)), on, on: on);
+        s.Button(b, new Rectangle(mid.Right + 6, r.Y, side, r.Height), "+", none ?? (() => { set(Math.Min(max, now + 1)); Game1.playSound("smallSelect"); }), on);
+        s.Button(b, new Rectangle(mid.Right + side + 12, r.Y, 112, r.Height), "Max", none ?? (() => { set(max); Game1.playSound("smallSelect"); }), on);
     }
 }
 

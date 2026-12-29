@@ -109,6 +109,9 @@ public sealed partial class Shell
         };
     }
 
+    /// <summary>This kind of menu went wrong here before, so it is left to the top screen.</summary>
+    public bool GaveUpOn(IClickableMenu menu) => broken.Contains(menu.GetType().FullName);
+
     View Pick()
     {
         if (!Context.IsWorldReady)
