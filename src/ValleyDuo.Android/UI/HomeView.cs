@@ -122,12 +122,12 @@ public static class HomeView
         View? second = null;
         if (home.IsReadyToPlay)
         {
-            main = UiKit.PrimaryButton(activity, theme, "Play", () => activity.LaunchGame(useSmapi: true), icon: UiIconKind.Play, focusKey: "home:play");
+            main = UiKit.PrimaryButton(activity, theme, "Play", () => activity.LaunchGame(useSmapi: true), icon: UiIconKind.Play, focusKey: "home:play", onArt: true);
             second = TextOnArt(activity, "Play without mods", () => activity.LaunchGame(useSmapi: false), "home:vanilla");
         }
         else
         {
-            main = UiKit.PrimaryButton(activity, theme, "Finish setup", () => activity.OpenSetupWizard(), focusKey: "home:play");
+            main = UiKit.PrimaryButton(activity, theme, "Finish setup", () => activity.OpenSetupWizard(), focusKey: "home:play", onArt: true);
             if (home.HasCinderboxData)
                 second = TextOnArt(activity, "Import from Cinderbox", () => activity.PromptImportFromCinderbox(), "home:import_cb");
         }
@@ -188,7 +188,7 @@ public static class HomeView
             Card(activity, theme, "hub:mods", UiIconKind.Mods, "Mods", ModsLine(home), () => activity.NavigateToTab(1, returnFocusKey: "hub:mods")),
             Card(activity, theme, "hub:dual", UiIconKind.DualScreen, "Dual Screen", DetectSecondaryDisplay(activity) ? "Second screen ready" : "No second screen found",
                 () => activity.NavigateToTab(2, returnFocusKey: "hub:dual")),
-            Card(activity, theme, "hub:saves", UiIconKind.Saves, "Saves", home.FarmName == null ? "No farms yet" : $"{home.FarmName}, {home.FarmDate}",
+            Card(activity, theme, "hub:saves", UiIconKind.Saves, "Saves", home.FarmName == null ? "No farms yet" : home.FarmName,
                 () => activity.NavigateToTab(3, openLogsSubTab: false, returnFocusKey: "hub:saves")),
             Card(activity, theme, "hub:settings", UiIconKind.Settings, "Settings", theme.Name, () => activity.NavigateToTab(4, returnFocusKey: "hub:settings"))
         };
@@ -259,6 +259,7 @@ public static class HomeView
         var card = new LinearLayout(ctx) { Orientation = Orientation.Vertical, DescendantFocusability = DescendantFocusability.BlockDescendants };
         int pad = UiKit.Dp(ctx, 16);
         card.SetPadding(pad, pad, pad, pad);
+        card.SetClipToPadding(false); // The icon hops into the padding.
         UiKit.AttachInteractiveLift(card, theme);
         // The artwork shows through a little.
         card.Background = UiKit.FocusableStateBox(Faded(theme.Parse(theme.Surface), 0.74f), Faded(UiKit.FocusedFill(theme), 0.94f), Color.Transparent,

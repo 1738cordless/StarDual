@@ -314,7 +314,7 @@ public sealed class ModsView : FrameLayout
     {
         int Dp(float v) => UiKit.Dp(_activity, v);
         var primary = _theme.Parse(_theme.Primary);
-        var fill = selected ? primary : _theme.Parse(_theme.SurfaceElevated);
+        var fill = selected ? primary : UiKit.ButtonFill(_theme);
         var ink = _theme.Parse(selected ? _theme.PrimaryText : _theme.TextPrimary);
         var chip = new TextView(_activity) { Text = text, TextSize = 12.5f, Gravity = GravityFlags.Center, Focusable = true, Clickable = true };
         chip.SetSingleLine(true);
