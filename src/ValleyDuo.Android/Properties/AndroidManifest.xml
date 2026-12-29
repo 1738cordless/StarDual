@@ -54,7 +54,7 @@
         android:name="com.cordless.valleyduo.MainActivity"
         android:label="Valley Duo"
         android:exported="true"
-        android:launchMode="singleTask"
+        android:launchMode="singleTop"
         android:windowSoftInputMode="adjustResize"
         android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density">
       <intent-filter>
@@ -79,6 +79,6 @@
         android:launchMode="singleTask"
         android:theme="@style/ValleyDuoGameTheme"
         android:windowSoftInputMode="adjustPan"
-        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection" />
+        android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection|colorMode|touchscreen" />
   </application>
 </manifest>

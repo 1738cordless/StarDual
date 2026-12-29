@@ -51,6 +51,9 @@ public static class AppPaths
     /// <summary>/storage/emulated/0/ValleyDuo/desktop/Mods</summary>
     public static string Mods => Path.Combine(DesktopRoot, "Mods");
 
+    /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/no-mods, the empty mods folder for "Play without mods".</summary>
+    public static string NoMods => Path.Combine(Internal, "no-mods");
+
     /// <summary>/storage/emulated/0/ValleyDuo/desktop/Saves</summary>
     public static string Saves => Path.Combine(DesktopRoot, "Saves");
 

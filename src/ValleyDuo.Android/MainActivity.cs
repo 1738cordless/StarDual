@@ -31,7 +31,8 @@ namespace ValleyDuo;
     Label = "Valley Duo",
     MainLauncher = true,
     Exported = true,
-    LaunchMode = LaunchMode.SingleTask,
+    // Not SingleTask: that makes Android close the running game whenever the app icon is tapped.
+    LaunchMode = LaunchMode.SingleTop,
     Theme = "@style/ValleyDuoTheme",
     ConfigurationChanges = ConfigChanges.Orientation
         | ConfigChanges.ScreenSize
@@ -80,6 +81,13 @@ public class MainActivity : AppCompatActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+
+        // Some home screens open a second launcher on top of the running game. Step aside, so the icon goes back to the game.
+        if (!IsTaskRoot && Intent?.Action == Intent.ActionMain && Intent.HasCategory(Intent.CategoryLauncher))
+        {
+            Finish();
+            return;
+        }
 
         FreezeLog.Start("Launcher");
         ConfigManager.Load();

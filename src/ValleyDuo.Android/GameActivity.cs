@@ -41,7 +41,14 @@ namespace ValleyDuo;
         | Android.Content.PM.ConfigChanges.KeyboardHidden
         | Android.Content.PM.ConfigChanges.Navigation
         | Android.Content.PM.ConfigChanges.UiMode
-        | Android.Content.PM.ConfigChanges.Density)]
+        | Android.Content.PM.ConfigChanges.Density
+        // Without these, changing the text size or language closes the game and loses the day.
+        | Android.Content.PM.ConfigChanges.FontScale
+        | Android.Content.PM.ConfigChanges.FontWeightAdjustment
+        | Android.Content.PM.ConfigChanges.Locale
+        | Android.Content.PM.ConfigChanges.LayoutDirection
+        | Android.Content.PM.ConfigChanges.ColorMode
+        | Android.Content.PM.ConfigChanges.Touchscreen)]
 public class GameActivity : AndroidGameActivity
 {
     public const string ExtraUseSmapi = "use_smapi";
@@ -58,6 +65,7 @@ public class GameActivity : AndroidGameActivity
     private volatile bool _loadingHasProblems;
 
     private bool _launched;
+    private volatile bool _resumed;
     private bool _isLoadingVisible = true;
 
     protected override void OnCreate(Bundle? savedInstanceState)
@@ -159,6 +167,7 @@ public class GameActivity : AndroidGameActivity
     protected override void OnResume()
     {
         base.OnResume();
+        _resumed = true;
         ApplyImmersiveSystemUi();
         UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
         _gameView?.RequestFocus();
@@ -166,6 +175,7 @@ public class GameActivity : AndroidGameActivity
 
     protected override void OnPause()
     {
+        _resumed = false;
         // The finger's "up" goes to whatever covers the game now, so don't wait for it.
         _joypadOverlay?.ForgetPointer();
         Haptics.Stop();
@@ -483,9 +493,12 @@ public class GameActivity : AndroidGameActivity
                 Directory.SetCurrentDirectory(AppPaths.GameFiles);
                 System.Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", AppPaths.DesktopRoot);
 
-                if (useSmapi && AppPaths.HasValidSmapi)
+                // "Play without mods" uses SMAPI too, with an empty mods folder, so the game starts the same way as always.
+                // SMAPI can't run older game versions, and it may be missing. Those start the game directly.
+                bool smapiCanRun = AppPaths.HasValidSmapi && (gameVersion == null || gameVersion >= new Version(1, 6, 14));
+                if (smapiCanRun)
                 {
-                    await LaunchWithSmapiAsync();
+                    await LaunchWithSmapiAsync(useSmapi ? AppPaths.Mods : AppPaths.NoMods);
                 }
                 else
                 {
@@ -601,8 +614,9 @@ public class GameActivity : AndroidGameActivity
         return sb.ToString().Trim();
     }
 
-    private async Task LaunchWithSmapiAsync()
+    private async Task LaunchWithSmapiAsync(string modsFolder)
     {
+        Directory.CreateDirectory(modsFolder);
         await UpdateLoadingOverlayAsync("Loading SMAPI 4.5.2.5...", 0.10f, 0, 0);
 
         var smapiAsm = AssemblyResolverHost.Resolve(new AssemblyName("StardewModdingAPI"))
@@ -669,7 +683,7 @@ public class GameActivity : AndroidGameActivity
                 "stardewData" => AppPaths.DesktopRoot,
                 "smapiLogs" => AppPaths.Logs,
                 "saves" => AppPaths.Saves,
-                "mods" => AppPaths.Mods,
+                "mods" => modsFolder,
                 "externalRoot" => AppPaths.Root,
                 "gameFiles" => AppPaths.GameFiles,
                 "isMobile" => false,
@@ -711,7 +725,43 @@ public class GameActivity : AndroidGameActivity
         }
 
         await UpdateLoadingOverlayAsync("Ready!", 1.0f, 0, 0);
-        runner.Run();
+        // MonoGame draws nothing until its view is resumed and the game is marked active. Its own resume event did that
+        // before the game existed, so do it again here, in the same order as SMAPI.
+        SynchronizationContext? uiContext = null;
+        await RunOnUiThreadAsync(() =>
+        {
+            uiContext = SynchronizationContext.Current;
+            (gameView as MonoGameAndroidGameView)?.Resume();
+        });
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(uiContext); // Run() takes it from the thread it is called on
+        try { runner.Run(); }
+        finally { SynchronizationContext.SetSynchronizationContext(before); }
+        if (_resumed) MarkGameActive(runner);
+    }
+
+    private static void MarkGameActive(Game game)
+    {
+        const BindingFlags instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var platform = typeof(Game).GetField("Platform", instance)?.GetValue(game);
+        var isActive = platform?.GetType().GetProperty("IsActive", instance)
+            ?? throw new MissingMemberException("Game.Platform.IsActive not found.");
+        isActive.SetValue(platform, true);
+    }
+
+    private Task RunOnUiThreadAsync(Action action)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        RunOnUiThread(() =>
+        {
+            try
+            {
+                action();
+                done.SetResult();
+            }
+            catch (Exception ex) { done.SetException(ex); }
+        });
+        return done.Task;
     }
 
     private void WaitForSurfaceReady(SurfaceView? surfaceView)
