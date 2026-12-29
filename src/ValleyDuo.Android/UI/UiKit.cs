@@ -500,22 +500,6 @@ public static class UiKit
         return pill;
     }
 
-    public static void StyleSwitch(Switch sw, ValleyTheme theme)
-    {
-        var primary = theme.Parse(theme.Primary);
-        var thumbOff = theme.Parse(theme.TextMuted);
-        var trackOn = Color.Argb(130, primary.R, primary.G, primary.B);
-        var trackOff = theme.Parse(theme.Border);
-
-        var states = new int[][]
-        {
-            new[] { Android.Resource.Attribute.StateChecked },
-            Array.Empty<int>()
-        };
-        sw.ThumbTintList = new ColorStateList(states, new int[] { primary.ToArgb(), thumbOff.ToArgb() });
-        sw.TrackTintList = new ColorStateList(states, new int[] { trackOn.ToArgb(), trackOff.ToArgb() });
-    }
-
     public static LinearLayout ToggleRow(
         Context ctx,
         ValleyTheme theme,
@@ -524,116 +508,7 @@ public static class UiKit
         bool initial,
         Action<bool> onChanged,
         string? focusKey = null)
-    {
-        var primary = theme.Parse(theme.Primary);
-        var row = new LinearLayout(ctx)
-        {
-            Orientation = Orientation.Horizontal,
-            Focusable = true,
-            Clickable = true,
-            DescendantFocusability = DescendantFocusability.BlockDescendants
-        };
-        DisableSystemFocusWash(row);
-        row.SetGravity(GravityFlags.CenterVertical);
-        int hPad = Dp(ctx, 10);
-        int vPad = Dp(ctx, 10);
-        row.SetPadding(hPad, vPad, hPad, vPad);
-
-        row.Background = FocusableStateBox(
-            Color.Transparent, theme.Parse(theme.SurfaceElevated),
-            Color.Transparent, primary,
-            Dp(ctx, Corner), 0, Math.Max(4, Dp(ctx, 2f)),
-            Color.Argb(40, primary.R, primary.G, primary.B));
-
-        var left = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        left.AddView(TitleText(ctx, theme, title, 14f));
-        if (!string.IsNullOrWhiteSpace(subtitle))
-        {
-            var sub = BodyText(ctx, theme, subtitle, 12f);
-            sub.SetPadding(0, Dp(ctx, 2), Dp(ctx, 12), 0);
-            left.AddView(sub);
-        }
-
-        var sw = new Switch(ctx)
-        {
-            Checked = initial,
-            Focusable = false,
-            Clickable = false
-        };
-        StyleSwitch(sw, theme);
-
-        row.AddView(left);
-        row.AddView(sw);
-
-        row.Click += (_, _) =>
-        {
-            sw.Checked = !sw.Checked;
-            onChanged(sw.Checked);
-        };
-
-        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(row, focusKey);
-        return row;
-    }
-
-    public static LinearLayout SliderRow(
-        Context ctx,
-        ValleyTheme theme,
-        string title,
-        float min,
-        float max,
-        float current,
-        Func<float, string> formatValue,
-        Action<float> onChanged,
-        string? focusKey = null)
-    {
-        var primary = theme.Parse(theme.Primary);
-        var box = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        DisableSystemFocusWash(box);
-        int pad = Dp(ctx, 10);
-        box.SetPadding(pad, Dp(ctx, 8), pad, Dp(ctx, 8));
-
-        var normalBg = RoundedBox(Color.Transparent, Dp(ctx, Corner));
-        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, Corner), primary, Math.Max(4, Dp(ctx, 2f)));
-        box.Background = normalBg;
-
-        var header = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
-        header.SetGravity(GravityFlags.CenterVertical);
-
-        var lbl = TitleText(ctx, theme, title, 14f);
-        lbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        var valTv = BodyText(ctx, theme, formatValue(current), 13f);
-        valTv.SetTextColor(primary);
-        valTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        header.AddView(lbl);
-        header.AddView(valTv);
-        box.AddView(header);
-
-        var seek = new SeekBar(ctx)
-        {
-            Max = 100,
-            Progress = (int)Math.Clamp(Math.Round((current - min) / (max - min) * 100f), 0, 100),
-            Focusable = true
-        };
-        DisableSystemFocusWash(seek);
-        seek.ProgressTintList = ColorStateList.ValueOf(primary);
-        seek.ThumbTintList = ColorStateList.ValueOf(primary);
-        seek.FocusChange += (_, e) => box.Background = e.HasFocus ? focusedBg : normalBg;
-
-        var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        sLp.TopMargin = Dp(ctx, 4);
-        seek.LayoutParameters = sLp;
-        seek.ProgressChanged += (_, e) =>
-        {
-            if (!e.FromUser) return;
-            float val = min + (e.Progress / 100f) * (max - min);
-            valTv.Text = formatValue(val);
-            onChanged(val);
-        };
-        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(seek, focusKey);
-        box.AddView(seek);
-        return box;
-    }
+        => SettingRows.Toggle(ctx, theme, title, subtitle, initial, onChanged, focusKey);
 
     public static View Divider(Context ctx, ValleyTheme theme)
     {
