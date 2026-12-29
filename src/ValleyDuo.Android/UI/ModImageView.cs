@@ -44,7 +44,7 @@ public sealed class ModImageView : ImageView
     public void Load(string? url, int widthPx)
     {
         var key = string.IsNullOrWhiteSpace(url) ? "" : $"{widthPx}|{url}";
-        if (key == _wanted && Drawable != null) return;
+        if (key == _wanted && Drawable is Android.Graphics.Drawables.BitmapDrawable shown) { Loaded?.Invoke(shown.IntrinsicWidth, shown.IntrinsicHeight); return; }
         _wanted = key;
         Animate()?.Cancel();
         SetImageDrawable(null);

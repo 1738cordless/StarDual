@@ -28,7 +28,7 @@ public sealed class ModEntry
 /// </summary>
 public sealed class ModCard : LinearLayout
 {
-    public const int HeightDp = 186;
+    public const int HeightDp = 160;
 
     private readonly ValleyTheme _theme;
     private readonly ModImageView _cover;
@@ -71,6 +71,8 @@ public sealed class ModCard : LinearLayout
 
         _cover = new ModImageView(ctx);
         _cover.SetScaleType(ImageView.ScaleType.CenterCrop);
+        // A turned-off mod's cover is see-through, so the letter behind it has to go.
+        _cover.Loaded = (_, _) => _placeholder.Visibility = ViewStates.Invisible;
         top.AddView(_cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         _badge = UiKit.Pill(ctx, "", Color.Argb(215, 12, 14, 18), Color.White);
@@ -134,7 +136,8 @@ public sealed class ModCard : LinearLayout
         _title.Text = entry?.Name ?? "";
         _title.SetTextColor(_theme.Parse(off ? _theme.TextSecondary : _theme.TextPrimary));
         _placeholder.Text = entry == null || entry.Name.Length == 0 ? "" : entry.Name[..1].ToUpperInvariant();
-        _cover.Load(nexus == null ? null : nexus.ThumbnailUrl.Length > 0 ? nexus.ThumbnailUrl : nexus.PictureUrl, coverWidth);
+        _placeholder.Visibility = ViewStates.Visible;
+        _cover.Load(CoverUrl(nexus), coverWidth);
         _cover.ImageAlpha = off ? 90 : 255;
 
         bool isInstalledPage = mod != null && Toggled != null;
@@ -166,6 +169,9 @@ public sealed class ModCard : LinearLayout
             nexus is { Downloads: > 0 } ? $"{FormatCount(nexus.Downloads)} downloads" : ""
         }.Where(s => s.Length > 0));
     }
+
+    public static string? CoverUrl(NexusModSummary? mod)
+        => mod == null ? null : mod.ThumbnailUrl.Length > 0 ? mod.ThumbnailUrl : mod.PictureUrl;
 
     public static bool Problems(ModEntry? entry)
         => entry?.Installed != null ? entry.Installed.Problems.Count > 0

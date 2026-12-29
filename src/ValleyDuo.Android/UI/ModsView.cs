@@ -58,6 +58,7 @@ public sealed class ModsView : FrameLayout
 
     public ValleyTheme Theme => _theme;
     internal MainActivity Activity => _activity;
+    internal int CoverWidth => Math.Max(240, _grid.Width / Math.Max(1, _layout.SpanCount));
 
     public ModsView(MainActivity activity, ValleyTheme theme) : base(activity)
     {
@@ -74,8 +75,7 @@ public sealed class ModsView : FrameLayout
         _topRow.SetPadding(Dp(20), Dp(12), Dp(20), Dp(8));
         column.AddView(_topRow);
 
-        _chipScroll = new HorizontalScrollView(activity) { HorizontalScrollBarEnabled = false, Focusable = false, HorizontalFadingEdgeEnabled = true };
-        _chipScroll.SetFadingEdgeLength(Dp(24));
+        _chipScroll = new HorizontalScrollView(activity) { HorizontalScrollBarEnabled = false, Focusable = false };
         _chipScroll.SetClipToPadding(false);
         _chipScroll.SetPadding(Dp(20), 0, Dp(20), Dp(10));
         _chipRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
@@ -250,7 +250,7 @@ public sealed class ModsView : FrameLayout
         Add(Chip("Installed", !_browsing, () => SwitchTo(false), "mods:tab_installed"), 14);
         Add(Chip("Browse", _browsing, () => SwitchTo(true), "mods:tab_browse"));
 
-        var search = UiKit.InputBox(_activity, _theme, _browsing ? "Search all mods, or paste a Nexus link" : "Search installed mods", _browsing ? _query.Search : _installedSearch);
+        var search = UiKit.InputBox(_activity, _theme, _browsing ? "Search all mods" : "Search installed mods", _browsing ? _query.Search : _installedSearch);
         search.SetSingleLine(true);
         search.ImeOptions = Android.Views.InputMethods.ImeAction.Search;
         search.SetPadding(Dp(14), 0, Dp(14), 0);
@@ -733,7 +733,7 @@ public sealed class ModsView : FrameLayout
         {
             var card = (ModCard)holder.ItemView;
             card.Toggled = _browsing ? null : c => _page.Toggle(c.Entry!.Installed!);
-            card.Bind(_entries[position], Math.Max(240, _page._grid.Width / Math.Max(1, _page._layout.SpanCount)));
+            card.Bind(_entries[position], _page.CoverWidth);
         }
     }
 
