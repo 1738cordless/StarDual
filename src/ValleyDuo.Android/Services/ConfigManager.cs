@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ValleyDuo.Services;
+
+public sealed class VirtualControlPosition
+{
+    public float NormalizedX { get; set; }
+    public float NormalizedY { get; set; }
+    public float Scale { get; set; } = 1.0f;
+}
+
+public sealed class LauncherConfig
+{
+    // Setup & versions
+    public bool SetupCompleted { get; set; } = false;
+    public string InstalledSmapiVersion { get; set; } = "4.5.2.5";
+    public string InstalledPackVersion { get; set; } = "pack-v11";
+    public string InstalledValleyDuoModVersion { get; set; } = "1.4.0";
+
+    // Theme & UI
+    public string ActiveThemeId { get; set; } = "cedar_night";
+    public bool CheckAppUpdatesOnLaunch { get; set; } = true;
+    public bool IncludePrereleaseUpdates { get; set; } = false;
+    public string? SkippedUpdateVersion { get; set; } = null;
+
+    // Mod downloads
+    public string NexusApiKey { get; set; } = "";
+
+    // Controls & Input (matching & improving on Cinderbox)
+    public string ControlStyle { get; set; } = "TapToMove"; // TapToMove, VirtualJoypad, ControllerOnly, Hybrid
+    public bool ShowVirtualJoypad { get; set; } = false;
+    public bool AutoHideJoypadWithController { get; set; } = true;
+    public float JoystickSensitivity { get; set; } = 1.0f;
+    public float JoypadOpacity { get; set; } = 0.68f;
+    public bool EnableHoldToSplit { get; set; } = true;
+    public bool EnablePinchZoom { get; set; } = true;
+    public bool BackButtonClosesMenu { get; set; } = true;
+    public bool HapticFeedback { get; set; } = true;
+    public bool EnableFullscreenCutout { get; set; } = true;
+
+    public VirtualControlPosition JoystickPos { get; set; } = new() { NormalizedX = 0.12f, NormalizedY = 0.76f, Scale = 1.0f };
+    public VirtualControlPosition ButtonAPos { get; set; } = new() { NormalizedX = 0.89f, NormalizedY = 0.78f, Scale = 1.0f };
+    public VirtualControlPosition ButtonBPos { get; set; } = new() { NormalizedX = 0.79f, NormalizedY = 0.84f, Scale = 1.0f };
+    public VirtualControlPosition ButtonXPos { get; set; } = new() { NormalizedX = 0.80f, NormalizedY = 0.65f, Scale = 0.9f };
+    public VirtualControlPosition ButtonYPos { get; set; } = new() { NormalizedX = 0.90f, NormalizedY = 0.60f, Scale = 0.9f };
+
+    // Performance & SMAPI options
+    public bool LaunchWithSmapi { get; set; } = true;
+    public bool UseRawFileCache { get; set; } = true;
+    public bool OptimizedAnimalProcessing { get; set; } = true;
+    public bool OptimizedDelayedActions { get; set; } = true;
+    public bool EnableEventProfiling { get; set; } = false;
+    public int EventProfilingThresholdMs { get; set; } = 4;
+    public bool PerformanceLogging { get; set; } = false;
+
+    // Steam download preferences
+    public string SteamAccountName { get; set; } = "";
+    public string SteamRefreshToken { get; set; } = "";
+    public string SteamGuardData { get; set; } = "";
+}
+
+/// <summary>
+/// Mirrors Mods/ValleyDuo/config.json so the user can configure the bundled
+/// Valley Duo dual-screen companion mod right from the launcher UI.
+/// </summary>
+public sealed class ValleyDuoModConfig
+{
+    public List<string> TabOrder { get; set; } = new();
+    public List<string> HiddenTabs { get; set; } = new();
+    public string LastTab { get; set; } = "Home";
+    public string Bumpers { get; set; } = "Pages";
+    public string Colours { get; set; } = "Auto";
+    public bool ProtectScreen { get; set; } = true;
+    public bool SwipePages { get; set; } = true;
+    public bool MoveToolbar { get; set; } = true;
+    public bool MoveClock { get; set; } = true;
+    public bool MoveBars { get; set; } = true;
+    public bool MoveBuffs { get; set; } = true;
+    public bool MoveModToolbars { get; set; } = true;
+    public bool TitleOnSecondScreen { get; set; } = true;
+    public bool HalfResolution { get; set; } = false;
+    public bool IgnoreOtherDualScreenMods { get; set; } = false;
+    public bool Diagnostics { get; set; } = false;
+}
+
+public static class ConfigManager
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    private static LauncherConfig? _cached;
+
+    public static LauncherConfig Current => _cached ??= Load();
+
+    public static LauncherConfig Load()
+    {
+        try
+        {
+            AppPaths.EnsureDirectories();
+            if (File.Exists(AppPaths.LauncherConfigFile))
+            {
+                var json = File.ReadAllText(AppPaths.LauncherConfigFile);
+                var cfg = JsonSerializer.Deserialize<LauncherConfig>(json, JsonOpts);
+                if (cfg != null)
+                {
+                    _cached = cfg;
+                    return cfg;
+                }
+            }
+        }
+        catch { }
+
+        _cached = new LauncherConfig();
+        return _cached;
+    }
+
+    public static void Save(LauncherConfig? config = null)
+    {
+        try
+        {
+            AppPaths.EnsureDirectories();
+            var toSave = config ?? Current;
+            _cached = toSave;
+            var tmp = AppPaths.LauncherConfigFile + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(toSave, JsonOpts));
+            File.Move(tmp, AppPaths.LauncherConfigFile, overwrite: true);
+        }
+        catch { }
+    }
+
+    public static ValleyDuoModConfig LoadModConfig()
+    {
+        try
+        {
+            var path = ResolveModConfigPath();
+            if (path != null && File.Exists(path))
+            {
+                var cfg = JsonSerializer.Deserialize<ValleyDuoModConfig>(File.ReadAllText(path), JsonOpts);
+                if (cfg != null)
+                {
+                    cfg.TabOrder ??= new();
+                    cfg.HiddenTabs ??= new();
+                    return cfg;
+                }
+            }
+        }
+        catch { }
+        return new ValleyDuoModConfig();
+    }
+
+    public static void SaveModConfig(ValleyDuoModConfig cfg)
+    {
+        try
+        {
+            var path = ResolveModConfigPath() ?? AppPaths.BundledModConfig;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = path + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, JsonOpts));
+            File.Move(tmp, path, overwrite: true);
+        }
+        catch { }
+    }
+
+    private static string? ResolveModConfigPath()
+    {
+        if (Directory.Exists(AppPaths.BundledModDir))
+            return AppPaths.BundledModConfig;
+        var disabled = Path.Combine(AppPaths.Mods, ".ValleyDuo");
+        if (Directory.Exists(disabled))
+            return Path.Combine(disabled, "config.json");
+        return null;
+    }
+}

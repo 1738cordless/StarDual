@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>GalaxyCSharp</AssemblyName>
+    <Version>3.133.7.0</Version>
+    <AssemblyVersion>3.133.7.0</AssemblyVersion>
+    <FileVersion>3.133.7.0</FileVersion>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+</Project>

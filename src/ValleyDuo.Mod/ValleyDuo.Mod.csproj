@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ValleyDuo</AssemblyName>
+    <RootNamespace>ValleyDuo</RootNamespace>
+    <Version>1.4.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=ValleyDuo</PathMap>
+    <NoWarn>CA1416;MSB3277</NoWarn>
+    <DefineConstants>$(DefineConstants);ANDROID_SCREEN</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <RefsDir Condition="'$(RefsDir)' == ''">../../.refs/mod</RefsDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="**/*.cs" Exclude="bin/**;obj/**" />
+    <Reference Include="$(RefsDir)/*.dll" Private="false" />
+  </ItemGroup>
+</Project>

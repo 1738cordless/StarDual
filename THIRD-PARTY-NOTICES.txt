@@ -1,48 +1,53 @@
 THIRD-PARTY NOTICES
 
-This application incorporates components from the following projects:
+Valley Duo incorporates or interacts with components from the following projects:
 
 ================================================================================
-
-MonoGame
+MonoGame (and Ekyso's Cinderbox MonoGame fork)
 Copyright © 2009-2026 MonoGame Foundation, Inc
-License: Microsoft Public License (Ms-PL)
-
-Portions Copyright © The Mono.Xna Team
-License: MIT
-
+License: Microsoft Public License (Ms-PL) / MIT
 https://github.com/MonoGame/MonoGame
-
-Full license: https://github.com/MonoGame/MonoGame/blob/develop/LICENSE.txt
+https://github.com/Ekyso/MonoGame
 
 ================================================================================
-
-SMAPI
-Copyright © Pathoschild
+SMAPI & SMAPI for Cinderbox
+Copyright © Pathoschild & Ekyso
 License: LGPL v3
-
 https://github.com/Pathoschild/SMAPI
-
-Full license: https://github.com/Pathoschild/SMAPI/blob/develop/LICENSE.txt
+https://github.com/Ekyso/SMAPI-For-Cinderbox
 
 ================================================================================
-
 Harmony
 Copyright © 2017 Andreas Pardeike
 License: MIT
-
 https://github.com/pardeike/Harmony
 
-Full license: https://github.com/pardeike/Harmony/blob/master/LICENSE
-
 ================================================================================
-
 .NET Runtime
 Copyright © .NET Foundation and Contributors
 License: MIT
-
 https://github.com/dotnet/runtime
 
-Full license: https://github.com/dotnet/runtime/blob/main/LICENSE.TXT
+================================================================================
+OpenAL Soft (Ekyso fork)
+License: LGPL v2+
+https://github.com/Ekyso/openal-soft
 
+================================================================================
+SkiaSharp / zstd / LZ4 / SteamKit2 / SharpCompress / NVorbis / DeepCloner / Newtonsoft.Json
+Licenses: MIT / BSD-3-Clause / LGPL
+https://github.com/mono/SkiaSharp
+https://github.com/SteamRE/SteamKit
+https://github.com/adamhathcock/sharpcompress
+
+================================================================================
+Valley Duo Dual-Screen Companion Mod (based on Thor Dual Screen by Hung)
+License: GPL-3.0
+https://github.com/hung-eggie-do-covergo/stardew-thor-dual-screen
+
+================================================================================
+Cinderbox Essentials Pack & Cinderbox Companion Inspiration
+Cinderbox & Cinderbox Essentials by Ekyso (https://github.com/Ekyso/cinderbox-essentials)
+Cinderbox Companion by ObfuscatedVoid (https://github.com/ObfuscatedVoid/Cinderbox-Companion)
+Stardew Valley by ConcernedApe (https://www.stardewvalley.net/)
 ================================================================================

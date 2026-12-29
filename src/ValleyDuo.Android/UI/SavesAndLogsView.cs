@@ -1,0 +1,369 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Android.App;
+using Android.Content;
+using Android.Graphics;
+using Android.Views;
+using Android.Widget;
+using ValleyDuo.Services;
+
+namespace ValleyDuo.UI;
+
+/// <summary>
+/// Combined Saves + Steam Cloud Sync & SMAPI Log Viewer screen.
+/// </summary>
+public static class SavesAndLogsView
+{
+    public static bool ShowingLogs { get; set; }
+    private static string _logFilter = "all"; // all, errors, warnings
+    private static List<CloudSaveSlotStatus>? _cloudSlots;
+
+    public static View Build(MainActivity activity, ValleyTheme theme)
+    {
+        var scroll = UiKit.ScrollContainer(activity, theme, out var root);
+
+        var segRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        segLp.BottomMargin = UiKit.Dp(activity, 12);
+        segRow.LayoutParameters = segLp;
+
+        var savesBtn = !ShowingLogs
+            ? UiKit.PrimaryButton(activity, theme, "Saves & Steam Cloud", () => { ShowingLogs = false; activity.RefreshCurrentTab(); })
+            : UiKit.SecondaryButton(activity, theme, "Saves & Steam Cloud", () => { ShowingLogs = false; activity.RefreshCurrentTab(); });
+        savesBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+
+        var logsBtn = ShowingLogs
+            ? UiKit.PrimaryButton(activity, theme, "SMAPI Log", () => { ShowingLogs = true; activity.RefreshCurrentTab(); })
+            : UiKit.SecondaryButton(activity, theme, "SMAPI Log", () => { ShowingLogs = true; activity.RefreshCurrentTab(); });
+        var lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+        lLp.LeftMargin = UiKit.Dp(activity, 8);
+        logsBtn.LayoutParameters = lLp;
+
+        segRow.AddView(savesBtn);
+        segRow.AddView(logsBtn);
+        root.AddView(segRow);
+
+        if (!ShowingLogs)
+            BuildSavesSection(activity, theme, root);
+        else
+            BuildLogsSection(activity, theme, root);
+
+        return scroll;
+    }
+
+    private static void BuildSavesSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    {
+        // 1. Steam Cloud Sync Card
+        var cloudCard = UiKit.Card(activity, theme, 16, elevated: true);
+        cloudCard.AddView(UiKit.TitleText(activity, theme, "Steam Cloud Save Sync", 16f));
+        cloudCard.AddView(UiKit.BodyText(activity, theme,
+            SteamCloudSyncService.HasSavedSteamSession
+                ? $"Signed in as {ConfigManager.Current.SteamAccountName}. Pull PC saves from Steam Cloud or push Android progress back with automatic pre-sync backups."
+                : "Sign in with your Steam account to sync Stardew Valley saves between PC, Steam Deck, and Valley Duo.",
+            12.5f));
+
+        var cloudBtnRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var cbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        cbLp.TopMargin = UiKit.Dp(activity, 12);
+        cloudBtnRow.LayoutParameters = cbLp;
+
+        if (SteamCloudSyncService.HasSavedSteamSession)
+        {
+            cloudBtnRow.AddView(UiKit.PrimaryButton(activity, theme, "Check Steam Cloud", async () =>
+            {
+                try
+                {
+                    activity.ShowToast("Checking Steam Cloud saves...");
+                    _cloudSlots = await SteamCloudSyncService.InspectCloudSavesAsync();
+                    activity.ShowToast($"Found {_cloudSlots.Count} save slot(s) across Cloud & Local.");
+                    activity.RefreshCurrentTab();
+                }
+                catch (Exception ex)
+                {
+                    activity.ShowToast($"Steam Cloud error: {ex.Message}");
+                }
+            }));
+        }
+        else
+        {
+            cloudBtnRow.AddView(UiKit.PrimaryButton(activity, theme, "Sign in with Steam", () => activity.OpenSteamDownloadDialog()));
+        }
+
+        cloudCard.AddView(cloudBtnRow);
+
+        // Render Cloud Sync comparison rows if fetched
+        if (_cloudSlots != null && _cloudSlots.Count > 0)
+        {
+            cloudCard.AddView(UiKit.Divider(activity, theme));
+            foreach (var cs in _cloudSlots)
+            {
+                var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+                row.SetGravity(GravityFlags.CenterVertical);
+                row.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 6));
+
+                var info = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+                info.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                info.AddView(UiKit.TitleText(activity, theme, cs.FolderName, 14f));
+                string times = $"Status: {cs.StateLabel}";
+                if (cs.CloudTimestamp.HasValue) times += $"  •  Cloud: {cs.CloudTimestamp.Value.LocalDateTime:MMM d HH:mm}";
+                if (cs.LocalTimestamp.HasValue) times += $"  •  Local: {cs.LocalTimestamp.Value.LocalDateTime:MMM d HH:mm}";
+                info.AddView(UiKit.BodyText(activity, theme, times, 11.5f));
+                row.AddView(info);
+
+                if (cs.CloudFiles.Count > 0)
+                {
+                    var pullBtn = UiKit.SecondaryButton(activity, theme, "Pull", () => ConfirmPullCloud(activity, cs));
+                    row.AddView(pullBtn);
+                }
+                if (cs.LocalTimestamp.HasValue)
+                {
+                    var pushBtn = UiKit.SecondaryButton(activity, theme, "Push", () => ConfirmPushCloud(activity, cs));
+                    var plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                    plp.LeftMargin = UiKit.Dp(activity, 6);
+                    pushBtn.LayoutParameters = plp;
+                    row.AddView(pushBtn);
+                }
+
+                cloudCard.AddView(row);
+            }
+        }
+        root.AddView(cloudCard);
+
+        // 2. Local Saves & Backups Bar
+        root.AddView(UiKit.SectionHeader(activity, theme, "Local Saves (/ValleyDuo/desktop/Saves)"));
+        var toolRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var tLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        tLp.BottomMargin = UiKit.Dp(activity, 12);
+        toolRow.LayoutParameters = tLp;
+
+        toolRow.AddView(UiKit.PrimaryButton(activity, theme, "Backup All", async () =>
+        {
+            try
+            {
+                var path = await SaveManagerService.BackupAllSavesAsync();
+                activity.ShowToast($"Saved backup: {System.IO.Path.GetFileName(path)}");
+                activity.RefreshCurrentTab();
+            }
+            catch (Exception ex) { activity.ShowToast($"Backup failed: {ex.Message}"); }
+        }));
+
+        var restoreBtn = UiKit.SecondaryButton(activity, theme, "Restore Backup", () => PromptRestoreBackup(activity));
+        var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+        rLp.LeftMargin = UiKit.Dp(activity, 8);
+        restoreBtn.LayoutParameters = rLp;
+        toolRow.AddView(restoreBtn);
+
+        if (System.IO.Directory.Exists(AppPaths.CinderboxSaves))
+        {
+            var cbImport = UiKit.SecondaryButton(activity, theme, "Import Cinderbox Saves", () => activity.PromptImportFromCinderbox());
+            var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+            cLp.LeftMargin = UiKit.Dp(activity, 8);
+            cbImport.LayoutParameters = cLp;
+            toolRow.AddView(cbImport);
+        }
+        root.AddView(toolRow);
+
+        var saves = SaveManagerService.ListSaves();
+        if (saves.Count == 0)
+        {
+            var empty = UiKit.Card(activity, theme, 18);
+            empty.AddView(UiKit.TitleText(activity, theme, "No local saves yet", 15f));
+            empty.AddView(UiKit.BodyText(activity, theme, "Start a new farm in Stardew Valley, pull your saves from Steam Cloud, or import them from Cinderbox.", 13f));
+            root.AddView(empty);
+            return;
+        }
+
+        foreach (var save in saves)
+        {
+            var card = UiKit.Card(activity, theme, 14);
+            var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+            row.SetGravity(GravityFlags.CenterVertical);
+
+            var col = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+            col.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+            col.AddView(UiKit.TitleText(activity, theme, $"{save.FarmerName} — {save.FarmName}", 15.5f));
+            col.AddView(UiKit.BodyText(activity, theme, $"{save.Season} {save.Day}, Year {save.Year}  •  {save.Money:N0}g  •  {save.PlayTimeFormatted}", 12.5f));
+            col.AddView(UiKit.BodyText(activity, theme, $"Folder: {save.FolderName}  •  Updated {save.LastModified:MMM d, yyyy HH:mm}", 11.5f, muted: true));
+
+            var bakBtn = UiKit.SecondaryButton(activity, theme, "Backup", async () =>
+            {
+                var p = await SaveManagerService.BackupSingleSaveAsync(save);
+                activity.ShowToast($"Backed up to {System.IO.Path.GetFileName(p)}");
+            });
+
+            row.AddView(col);
+            row.AddView(bakBtn);
+            card.AddView(row);
+            root.AddView(card);
+        }
+    }
+
+    private static void ConfirmPullCloud(MainActivity activity, CloudSaveSlotStatus cs)
+    {
+        string warn = cs.State == CloudSyncState.LocalNewer
+            ? "\n\nWarning: Your LOCAL save appears newer than Steam Cloud! A safety backup will be created automatically before overwriting."
+            : "\n\nA local safety backup will be created automatically if this save already exists.";
+        new AlertDialog.Builder(activity)
+            .SetTitle($"Pull '{cs.FolderName}' from Steam Cloud?")
+            .SetMessage($"Download {cs.CloudFiles.Count} file(s) from Steam Cloud to Valley Duo?{warn}")
+            .SetPositiveButton("Pull from Cloud", async (_, _) =>
+            {
+                try
+                {
+                    var prog = new Progress<string>(m => activity.ShowToast(m));
+                    await SteamCloudSyncService.PullSaveFromCloudAsync(cs, prog);
+                    _cloudSlots = await SteamCloudSyncService.InspectCloudSavesAsync();
+                    activity.RefreshCurrentTab();
+                }
+                catch (Exception ex) { activity.ShowToast($"Pull failed: {ex.Message}"); }
+            })
+            .SetNegativeButton("Cancel", (_, _) => { })
+            .Show();
+    }
+
+    private static void ConfirmPushCloud(MainActivity activity, CloudSaveSlotStatus cs)
+    {
+        string warn = cs.State == CloudSyncState.CloudNewer
+            ? "\n\nWarning: Steam Cloud appears NEWER than your local save! Pushing will overwrite the cloud version."
+            : "";
+        new AlertDialog.Builder(activity)
+            .SetTitle($"Push '{cs.FolderName}' to Steam Cloud?")
+            .SetMessage($"Upload your local save to Steam Cloud so it syncs to PC / Steam Deck?{warn}")
+            .SetPositiveButton("Push to Cloud", async (_, _) =>
+            {
+                try
+                {
+                    var prog = new Progress<string>(m => activity.ShowToast(m));
+                    await SteamCloudSyncService.PushSaveToCloudAsync(cs.FolderName, prog);
+                    _cloudSlots = await SteamCloudSyncService.InspectCloudSavesAsync();
+                    activity.RefreshCurrentTab();
+                }
+                catch (Exception ex) { activity.ShowToast($"Push failed: {ex.Message}"); }
+            })
+            .SetNegativeButton("Cancel", (_, _) => { })
+            .Show();
+    }
+
+    private static void PromptRestoreBackup(MainActivity activity)
+    {
+        var backups = SaveManagerService.ListBackups();
+        if (backups.Count == 0)
+        {
+            activity.ShowToast("No save backups found yet.");
+            return;
+        }
+        var names = backups.Select(b => $"{b.FileName} ({b.SizeBytes / 1024} KB)").ToArray();
+        new AlertDialog.Builder(activity)
+            .SetTitle("Restore Save Backup")
+            .SetItems(names, async (_, e) =>
+            {
+                try
+                {
+                    await SaveManagerService.RestoreBackupAsync(backups[e.Which].FilePath);
+                    activity.ShowToast("Backup restored to Saves/.");
+                    activity.RefreshCurrentTab();
+                }
+                catch (Exception ex) { activity.ShowToast($"Restore failed: {ex.Message}"); }
+            })
+            .SetNegativeButton("Cancel", (_, _) => { })
+            .Show();
+    }
+
+    private static void BuildLogsSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    {
+        var summary = LogService.ReadLatestLog(1200);
+
+        var bar = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        bLp.BottomMargin = UiKit.Dp(activity, 10);
+        bar.LayoutParameters = bLp;
+
+        bar.AddView(UiKit.PrimaryButton(activity, theme, "Upload to smapi.io", async () =>
+        {
+            try
+            {
+                activity.ShowToast("Uploading log to smapi.io/log...");
+                var url = await LogService.UploadToSmapiIoAsync();
+                activity.CopyToClipboard("SMAPI Log URL", url);
+                new AlertDialog.Builder(activity)
+                    .SetTitle("SMAPI Log Uploaded")
+                    .SetMessage($"Copied to clipboard:\n{url}")
+                    .SetPositiveButton("Open in Browser", (_, _) => activity.OpenExternalUrl(url))
+                    .SetNegativeButton("Done", (_, _) => { })
+                    .Show();
+            }
+            catch (Exception ex) { activity.ShowToast($"Upload failed: {ex.Message}"); }
+        }));
+
+        var shareBtn = UiKit.SecondaryButton(activity, theme, "Share File", () => activity.ShareLatestSmapiLog());
+        var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+        sLp.LeftMargin = UiKit.Dp(activity, 8);
+        shareBtn.LayoutParameters = sLp;
+        bar.AddView(shareBtn);
+        root.AddView(bar);
+
+        // Filter chips
+        var chipRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        cLp.BottomMargin = UiKit.Dp(activity, 10);
+        chipRow.LayoutParameters = cLp;
+
+        foreach (var (id, label) in new[]
+        {
+            ("all", $"All ({summary.Entries.Count})"),
+            ("errors", $"Errors ({summary.ErrorCount})"),
+            ("warnings", $"Warnings ({summary.WarningCount})")
+        })
+        {
+            bool sel = _logFilter == id;
+            var pill = UiKit.Pill(
+                activity,
+                label,
+                sel ? theme.Parse(theme.Primary) : theme.Parse(theme.SurfaceElevated),
+                sel ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextSecondary));
+            var plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+            plp.RightMargin = UiKit.Dp(activity, 8);
+            pill.LayoutParameters = plp;
+            pill.Click += (_, _) => { _logFilter = id; activity.RefreshCurrentTab(); };
+            chipRow.AddView(pill);
+        }
+        root.AddView(chipRow);
+
+        var logCard = UiKit.Card(activity, theme, 12);
+        if (!summary.Exists)
+        {
+            logCard.AddView(UiKit.BodyText(activity, theme, "No SMAPI-latest.txt log exists yet. Launch Stardew Valley once to generate a log.", 13f));
+            root.AddView(logCard);
+            return;
+        }
+
+        var entries = summary.Entries.Where(e => _logFilter switch
+        {
+            "errors" => e.Level == SmapiLogLevel.Error,
+            "warnings" => e.Level == SmapiLogLevel.Warn || e.Level == SmapiLogLevel.Error,
+            _ => true
+        }).TakeLast(250);
+
+        foreach (var e in entries)
+        {
+            var tv = new TextView(activity)
+            {
+                Text = e.RawLine,
+                TextSize = 11f
+            };
+            tv.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+            tv.SetTextColor(e.Level switch
+            {
+                SmapiLogLevel.Error => theme.Parse(theme.Danger),
+                SmapiLogLevel.Warn => theme.Parse(theme.Warning),
+                SmapiLogLevel.Alert => theme.Parse(theme.Primary),
+                SmapiLogLevel.Trace or SmapiLogLevel.Debug => theme.Parse(theme.TextMuted),
+                _ => theme.Parse(theme.TextSecondary)
+            });
+            tv.SetPadding(0, 2, 0, 2);
+            logCard.AddView(tv);
+        }
+        root.AddView(logCard);
+    }
+}

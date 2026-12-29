@@ -1,0 +1,136 @@
+using System;
+using Microsoft.Xna.Framework;
+using StardewValley;
+
+namespace ValleyDuo;
+
+public sealed partial class Shell
+{
+    const int Slop = 18, HoldTicks = 28;
+
+    Point downAt, now;
+    int downTick, lastMoveTick;
+    bool down, held, viewHasFinger;
+    int? pressed;
+    Hit pressedHit;
+    Scroll touching, scrolling, gliding;
+    bool dragging, swiping, waking;
+    int dragSlot = -1;
+
+    public bool Dragging => dragging;
+    public Point DragAt => now;
+    public int DragSlot => dragging ? dragSlot : -1;
+
+    void ForgetTouch()
+    {
+        down = held = viewHasFinger = dragging = swiping = false;
+        pressed = null; pressedHit = null; touching = scrolling = gliding = null; dragSlot = -1;
+    }
+
+    public void Touch(TouchPoint t)
+    {
+        if (current == null || W == 0) return;
+        bool wasDark = Dimmed >= 1f;
+        Awake();
+        // The touch that wakes a dark screen does nothing else.
+        if (wasDark && t.Kind == TouchKind.Down) waking = true;
+        if (waking) { if (t.Kind is TouchKind.Up or TouchKind.Cancel) waking = false; Redraw(); return; }
+        int x = (int)(t.X * W), y = (int)(t.Y * H);
+        try { Touch(t.Kind, x, y); }
+        catch (Exception ex) { ForgetTouch(); Failed(current, ex); }
+        Redraw();
+    }
+
+    void Touch(TouchKind kind, int x, int y)
+    {
+        var last = now;
+        now = new Point(x, y);
+        bool covered = infoItem != null || numpadMax > 0;
+        switch (kind)
+        {
+            case TouchKind.Down:
+                ForgetTouch();
+                if (!covered && current.Touch(kind, x, y)) { viewHasFinger = true; return; }
+                down = true; downAt = now; downTick = lastMoveTick = Game1.ticks;
+                for (int i = hits.Count - 1; i >= 0; i--)
+                    if (hits[i].Area.Contains(x, y)) { pressed = i; pressedHit = hits[i]; break; }
+                foreach (var (s, view) in scrolls) if (view.Contains(x, y)) touching = s;
+                break;
+
+            case TouchKind.Move:
+                if (viewHasFinger) { current.Touch(kind, x, y); return; }
+                if (!down) return;
+                int dx = x - downAt.X, dy = y - downAt.Y;
+                if (!dragging && scrolling == null && !held && Math.Abs(dx) + Math.Abs(dy) > Slop)
+                {
+                    int slot = pressedHit?.Slot ?? -1;
+                    // Sideways or out of a list picks the item up; up and down in a list scrolls it.
+                    if (slot >= 0 && current.CanDrag && BagItem(slot) != null && (touching == null || touching.Max == 0 || Math.Abs(dx) > Math.Abs(dy)))
+                    {
+                        dragging = true; dragSlot = slot;
+                    }
+                    else if (touching != null && touching.Max > 0 && Math.Abs(dy) * 2 > Math.Abs(dx)) scrolling = touching;
+                    else if (Config.SwipePages && slot < 0 && !covered && !Typing && !current.Full && current.Heading == null && panel.Contains(downAt) && Math.Abs(dx) > Math.Abs(dy) * 2) swiping = true;
+                    pressed = null;
+                    if (dragging || scrolling != null || Math.Abs(dx) + Math.Abs(dy) > Slop * 2) pressedHit = null;
+                }
+                if (scrolling != null)
+                {
+                    scrolling.Y -= y - last.Y;
+                    int ticks = Math.Max(1, Game1.ticks - lastMoveTick);
+                    scrolling.Speed = MathHelper.Lerp(scrolling.Speed, (last.Y - y) / (float)ticks, 0.5f);
+                    scrolling.Clamp();
+                }
+                lastMoveTick = Game1.ticks;
+                break;
+
+            case TouchKind.Up:
+                if (viewHasFinger) { viewHasFinger = false; current.Touch(kind, x, y); return; }
+                if (!down) return;
+                var hit = pressedHit;
+                var moved = scrolling;
+                bool wasHeld = held, wasDragging = dragging, wasSwiping = swiping;
+                int across = x - downAt.X, along = y - downAt.Y;
+                int from = dragSlot;
+                ForgetTouch();
+                if (wasDragging)
+                {
+                    for (int i = drops.Count - 1; i >= 0; i--)
+                        if (drops[i].area.Contains(x, y)) { drops[i].drop(from); break; }
+                }
+                else if (wasSwiping) { if (Math.Abs(across) > 150 && Math.Abs(across) > Math.Abs(along) * 2) Turn(across < 0 ? 1 : -1); }
+                else if (moved != null) { if (Math.Abs(moved.Speed) > 2f && Game1.ticks - lastMoveTick < 6) gliding = moved; }
+                else if (!wasHeld && hit?.Tap != null)
+                {
+                    // A little slack, so a thumb that rolls off the edge still counts.
+                    var area = hit.Area;
+                    area.Inflate(16, 16);
+                    if (area.Contains(x, y)) hit.Tap();
+                }
+                break;
+
+            case TouchKind.Cancel:
+                if (viewHasFinger) current.Touch(kind, x, y);
+                ForgetTouch();
+                break;
+        }
+    }
+
+    void TickTouch()
+    {
+        if (down && !held && !dragging && scrolling == null && pressedHit?.Hold is Action hold && Game1.ticks - downTick >= HoldTicks)
+        {
+            held = true; pressed = null;
+            try { hold(); } catch (Exception ex) { Failed(current, ex); }
+            Redraw();
+        }
+        if (gliding != null)
+        {
+            gliding.Y += gliding.Speed;
+            gliding.Speed *= 0.93f;
+            gliding.Clamp();
+            if (Math.Abs(gliding.Speed) < 0.5f) gliding = null;
+            Redraw();
+        }
+    }
+}

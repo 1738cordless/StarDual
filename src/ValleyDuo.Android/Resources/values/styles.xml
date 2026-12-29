@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="ValleyDuoTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <item name="android:windowBackground">#171411</item>
+    <item name="android:statusBarColor">#171411</item>
+    <item name="android:navigationBarColor">#1C1713</item>
+    <item name="colorPrimary">#DF9841</item>
+    <item name="colorPrimaryVariant">#B87528</item>
+    <item name="colorOnPrimary">#1B1206</item>
+    <item name="colorSecondary">#74A562</item>
+    <item name="colorOnSecondary">#0E1A0B</item>
+  </style>
+
+  <style name="ValleyDuoGameTheme" parent="Theme.AppCompat.NoActionBar">
+    <item name="android:windowBackground">#000000</item>
+    <item name="android:windowFullscreen">true</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+  </style>
+</resources>

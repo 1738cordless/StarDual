@@ -1,0 +1,107 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <RootNamespace>ValleyDuo</RootNamespace>
+    <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+
+    <!-- Unique non-conflicting package identity -->
+    <ApplicationId>com.cordless.valleyduo</ApplicationId>
+    <ApplicationTitle>Valley Duo</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+
+    <!-- ARM64 target matching patched Mono runtime + OpenAL Soft -->
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AndroidUseAapt2>true</AndroidUseAapt2>
+    <AndroidCreatePackagePerAbi>false</AndroidCreatePackagePerAbi>
+    <AndroidLinkMode>None</AndroidLinkMode>
+    <PublishTrimmed>false</PublishTrimmed>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <TieredCompilation>false</TieredCompilation>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <NoWarn>CA1416;CA1422;CS0618;CS1570;XA0101;XA0137;MSB3277;NU1701;NU1902</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+    <AndroidKeyStore>true</AndroidKeyStore>
+    <AndroidSigningKeyStore>$(MSBuildThisFileDirectory)valleyduo-release.keystore</AndroidSigningKeyStore>
+    <AndroidSigningKeyAlias>valleyduo</AndroidSigningKeyAlias>
+    <AndroidSigningKeyPass>valleyduo2026</AndroidSigningKeyPass>
+    <AndroidSigningStorePass>valleyduo2026</AndroidSigningStorePass>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- AndroidX & Material UI -->
+    <PackageReference Include="Xamarin.AndroidX.AppCompat" Version="1.7.0.5" />
+    <PackageReference Include="Xamarin.AndroidX.Core" Version="1.15.0.2" />
+    <PackageReference Include="Xamarin.AndroidX.RecyclerView" Version="1.3.2.10" />
+    <PackageReference Include="Xamarin.AndroidX.SwipeRefreshLayout" Version="1.1.0.25" />
+    <PackageReference Include="Xamarin.Google.Android.Material" Version="1.12.0.2" />
+
+    <!-- Steam Downloader & Mod Archive Extraction -->
+    <PackageReference Include="SteamKit2" Version="3.4.0" />
+    <PackageReference Include="SharpCompress" Version="0.47.4" />
+
+    <!-- Runtime dependencies for Desktop Stardew Valley & SMAPI -->
+    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+    <PackageReference Include="DeepCloner" Version="0.10.4" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="System.Data.HashFunction.xxHash" Version="2.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Patched MonoGame Framework (from Cinderbox build-deps-v3) -->
+    <Reference Include="MonoGame.Framework">
+      <HintPath>..\..\libs\managed\MonoGame.Framework.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+
+    <!-- Compile-time references to SMAPI & Harmony (runtime DLLs also live in smapi-internal) -->
+    <Reference Include="0Harmony">
+      <HintPath>..\..\libs\smapi\0Harmony.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Native ARM64 libraries (OpenAL Soft patched, rebuilt SkiaSharp, zstd, LWJGL LZ4) -->
+    <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\libopenal.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\libzstd.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\liblwjgl_lz4.so" Abi="arm64-v8a" />
+  </ItemGroup>
+
+  <!-- Substitute patched Mono runtime, CoreLib, and 16KB-aligned SkiaSharp from build-deps-v3 -->
+  <Target Name="OverwritePatchedCoreLib" BeforeTargets="_CollectAssembliesToCompress" Condition="Exists('..\..\libs\runtime\android-arm64\System.Private.CoreLib.dll')">
+    <ItemGroup>
+      <_ResolvedFrameworkAssemblies Update="@(_ResolvedFrameworkAssemblies)" Condition="'%(Filename)%(Extension)' == 'System.Private.CoreLib.dll'">
+        <OriginalItemSpec>$([System.IO.Path]::GetFullPath('..\..\libs\runtime\android-arm64\System.Private.CoreLib.dll'))</OriginalItemSpec>
+      </_ResolvedFrameworkAssemblies>
+    </ItemGroup>
+    <Copy SourceFiles="..\..\libs\runtime\android-arm64\System.Private.CoreLib.dll"
+          DestinationFiles="$(IntermediateOutputPath)android\assets\arm64-v8a\System.Private.CoreLib.dll"
+          Condition="Exists('$(IntermediateOutputPath)android\assets\arm64-v8a\System.Private.CoreLib.dll')"
+          OverwriteReadOnlyFiles="true" />
+  </Target>
+
+  <Target Name="InjectPatchedRuntimeDeps" AfterTargets="_ProcessAssemblyCompressionFailures" BeforeTargets="_BuildApkEmbed">
+    <ItemGroup Condition="Exists('..\..\libs\native\arm64-v8a\libSkiaSharp.so')">
+      <AndroidNativeLibrary Remove="@(AndroidNativeLibrary)" Condition="'%(Filename)%(Extension)' == 'libSkiaSharp.so'" />
+      <FrameworkNativeLibrary Remove="@(FrameworkNativeLibrary)" Condition="'%(Filename)%(Extension)' == 'libSkiaSharp.so'" />
+      <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\libSkiaSharp.so" Abi="arm64-v8a" />
+    </ItemGroup>
+    <ItemGroup Condition="Exists('..\..\libs\runtime\android-arm64\libmonosgen-2.0.so')">
+      <FrameworkNativeLibrary Remove="@(FrameworkNativeLibrary)" Condition="'%(Filename)%(Extension)' == 'libmonosgen-2.0.so'" />
+      <AndroidNativeLibrary Remove="@(AndroidNativeLibrary)" Condition="'%(Filename)%(Extension)' == 'libmonosgen-2.0.so'" />
+      <FrameworkNativeLibrary Include="..\..\libs\runtime\android-arm64\libmonosgen-2.0.so" Abi="arm64-v8a" />
+    </ItemGroup>
+  </Target>
+</Project>
