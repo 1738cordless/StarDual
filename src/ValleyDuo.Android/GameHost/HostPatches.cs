@@ -148,6 +148,15 @@ public static class HostPatches
                     postfix: new HarmonyMethod(typeof(HostPatches), nameof(Postfix_DrawHud)));
             }
 
+            // 5b. The picture belongs to the game's thread
+            try
+            {
+                var createSurface = AccessTools.Method(typeof(MonoGameAndroidGameView), "CreateGLSurface")
+                    ?? throw new MissingMethodException("MonoGameAndroidGameView.CreateGLSurface");
+                _harmony.Patch(createSurface, prefix: new HarmonyMethod(typeof(HostPatches), nameof(Prefix_CreateGLSurface)));
+            }
+            catch (Exception ex) { HostLog.Once("CreateGLSurface", ex); }
+
             // 6. Vibration that follows the game
             Haptics.Install(_harmony, sdvAsm);
 
@@ -218,6 +227,12 @@ public static class HostPatches
         __result = path;
         return false;
     }
+
+    /// <summary>
+    /// While starting, SMAPI looks from Android's main thread whether the game has something to draw on, and makes it if
+    /// not. The game's own thread may be remaking it at that very moment, and then the two would take it from each other.
+    /// </summary>
+    private static bool Prefix_CreateGLSurface() => Android.OS.Looper.MyLooper() != Android.OS.Looper.MainLooper;
 
     private static bool Prefix_GetSavesFolder(ref string __result)
     {

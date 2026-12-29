@@ -64,8 +64,14 @@ public class GameActivity : AndroidGameActivity
     {
         base.OnCreate(savedInstanceState);
 
+        // Give the game its own thread. By default MonoGame runs every tick on Android's main thread, and SMAPI loads all
+        // mods inside one of those ticks. Android then can't deliver a tap or button press, and after five seconds it
+        // says the app isn't responding. MonoGame copies this when the game is created, so it has to be set first.
+        RenderOnUIThread = false;
+
         ConfigureImmersiveDisplay();
         AppPaths.EnsureDirectories();
+        FreezeLog.Start("Game");
         ConfigManager.Load();
 
         // Immediately detect built-in handheld / external controller BEFORE frame 0 so virtual controls NEVER flash!
@@ -633,11 +639,17 @@ public class GameActivity : AndroidGameActivity
             ?.SetValue(null, new Action(() =>
             {
                 HostPatches.ApplyAfterModsInitialized();
-                // Read the log here, before the fade starts, so its length can allow for any problems found.
-                // This is SMAPI's loading thread, so the wait doesn't hold up the screen.
-                Thread.Sleep(150);
-                ShowLoadingProblems(LogService.ReadLatestLog(1));
-                _ = UpdateLoadingOverlayAsync("Ready!", 1.0f, 0, 0);
+                // SMAPI calls this in the middle of a game tick, so the game must not wait for the log.
+                // Read it before the fade starts, so the fade's length can allow for any problems found.
+                Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(150);
+                        ShowLoadingProblems(LogService.ReadLatestLog(1));
+                    }
+                    finally { _ = UpdateLoadingOverlayAsync("Ready!", 1.0f, 0, 0); }
+                });
             }));
 
         // 4. Invoke SmapiAndroidLauncher.Launch(...)
@@ -806,10 +818,10 @@ public class GameActivity : AndroidGameActivity
 
     protected override void OnDestroy()
     {
-        base.OnDestroy();
-        // Cleanly tear down the isolated :game process so OpenAL audio, MonoGame GL, and SMAPI statics
-        // are 100% freed for the next launch!
+        // End the isolated :game process so OpenAL audio, MonoGame GL and SMAPI statics are freed for the next launch.
+        // First, because base.OnDestroy takes the game apart while its thread may still be running, and could get stuck.
         FinishAndKillGameProcess();
+        base.OnDestroy();
     }
 
     private void FinishAndKillGameProcess()
