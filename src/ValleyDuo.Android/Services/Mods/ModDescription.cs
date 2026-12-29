@@ -27,7 +27,7 @@ public static class ModDescription
         if (string.IsNullOrWhiteSpace(source)) return blocks;
 
         var text = Regex.Replace(source, @"<br\s*/?>(\r?\n)?", "\n", RegexOptions.IgnoreCase);
-        text = WebUtility.HtmlDecode(text).Replace("\r\n", "\n").Replace('\r', '\n');
+        text = Regex.Replace(WebUtility.HtmlDecode(text), "[\uFEFF\u200B]", "").Replace("\r\n", "\n").Replace('\r', '\n');
 
         var html = new StringBuilder();
         var open = new List<(string Name, string Start, string End)>();
@@ -38,7 +38,7 @@ public static class ModDescription
         {
             for (int i = open.Count - 1; i >= 0; i--) html.Append(open[i].End);
             var content = TrimBreaks(html.ToString());
-            if (Regex.Replace(content, "<[^>]+>", "").Trim().Length > 0)
+            if (WebUtility.HtmlDecode(Regex.Replace(content, "<[^>]+>", "")).Trim().Length > 0)
                 blocks.Add(new DescriptionBlock(DescriptionBlockKind.Text, content));
             html.Clear();
             foreach (var tag in open) html.Append(tag.Start);
@@ -171,5 +171,5 @@ public static class ModDescription
     }
 
     private static string TrimBreaks(string html)
-        => Regex.Replace(Regex.Replace(html, @"^(\s|<br>)+", ""), @"(\s|<br>)+$", "");
+        => Regex.Replace(Regex.Replace(Regex.Replace(html, @"<a [^>]*>((?:\s|<br>)*)</a>", "$1"), @"^(\s|<br>)+", ""), @"(\s|<br>)+$", "");
 }

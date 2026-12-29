@@ -38,6 +38,8 @@ public static class NexusCatalog
 {
     public const string Domain = "stardewvalley";
     public const int PageSize = 40;
+    /// <summary>SMAPI is built into Valley Duo, and the PC download of it would do nothing here.</summary>
+    private const int SmapiModId = 2400;
 
     /// <summary>Stardew Valley 1.6 changed how most mods work, so older uploads are hidden unless asked for.</summary>
     public static readonly DateTimeOffset Game16Release = new(2024, 3, 19, 0, 0, 0, TimeSpan.Zero);
@@ -89,8 +91,13 @@ public static class NexusCatalog
             ["adultContent"] = new object[] { new { value = false, op = "EQUALS" } }
         };
         var words = query.Search.Trim();
-        if (words.Length > 0) filter["name"] = Is($"*{words.Replace("*", "")}*", "WILDCARD");
-        if (query.Category.Length > 0) filter["categoryName"] = Is(query.Category);
+        if (words.Length > 0) filter["name"] = Is(words, "WILDCARD"); // Matches anywhere in the name. Adding * finds nothing.
+        if (query.Category.Length > 0)
+        {
+            // Nexus matches part of the name too, so "Characters" would include every "New Characters" mod.
+            var overlap = Categories.Where(c => c != query.Category && c.Contains(query.Category)).Select(c => Is(c, "NOT_EQUALS")[0]);
+            filter["categoryName"] = Is(query.Category).Concat(overlap).ToArray();
+        }
         if (!query.IncludeOlder) filter["updatedAt"] = Is(Game16Release.ToUnixTimeSeconds().ToString(), "GTE");
         return filter;
     }
@@ -154,7 +161,7 @@ public static class NexusCatalog
     private static NexusModSummary? ParseMod(JsonElement el)
     {
         int id = (int)Number(el, "modId");
-        if (id == 0) return null;
+        if (id is 0 or SmapiModId) return null;
         var mod = new NexusModSummary
         {
             ModId = id,
@@ -177,7 +184,7 @@ public static class NexusCatalog
                 mod.Requirements.Add(new NexusRequirement(external || reqId == 0 ? null : reqId, Text(r, "modName"), Text(r, "notes"), Text(r, "url")));
             }
         // SMAPI itself is built in, so it's never something the player has to add.
-        mod.Requirements.RemoveAll(r => r.ModId == 2400 || r.Name.StartsWith("SMAPI", StringComparison.OrdinalIgnoreCase));
+        mod.Requirements.RemoveAll(r => r.ModId == SmapiModId || r.Name.StartsWith("SMAPI", StringComparison.OrdinalIgnoreCase));
         return mod;
     }
 
