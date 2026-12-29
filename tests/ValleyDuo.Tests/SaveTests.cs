@@ -30,12 +30,14 @@ public sealed class SaveTests : LauncherFolder
     [Fact]
     public async Task A_backup_brings_the_save_back()
     {
-        Write(SaveFile, "good");
+        const string good = "<SaveGame>good</SaveGame>";
+        Write(SaveFile, good);
+        Write(Path.Combine(AppPaths.Saves, "Robin_123", "SaveGameInfo"), "<Farmer><name>Robin</name></Farmer>");
         var zip = await SaveManagerService.BackupAllSavesAsync();
         Write(SaveFile, "damaged");
 
         await SaveManagerService.RestoreBackupAsync(zip);
 
-        Assert.Equal("good", File.ReadAllText(SaveFile));
+        Assert.Equal(good, File.ReadAllText(SaveFile));
     }
 }
