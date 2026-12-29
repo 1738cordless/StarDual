@@ -59,8 +59,6 @@ public sealed class LauncherConfig
     // Performance & SMAPI options
     public bool LaunchWithSmapi { get; set; } = true;
     public bool UseRawFileCache { get; set; } = true;
-    public bool OptimizedAnimalProcessing { get; set; } = true;
-    public bool OptimizedDelayedActions { get; set; } = true;
     public bool EnableEventProfiling { get; set; } = false;
     public int EventProfilingThresholdMs { get; set; } = 4;
     public bool PerformanceLogging { get; set; } = false;

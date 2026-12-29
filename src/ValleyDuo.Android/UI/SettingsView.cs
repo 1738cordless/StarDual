@@ -279,10 +279,6 @@ public static class SettingsView
         var perfCard = UiKit.Card(activity, theme, 16);
         perfCard.AddView(UiKit.ToggleRow(activity, theme, "Raw File Cache", "Persist decoded PNG/JSON assets across invalidations for dramatically faster load times.", cfg.UseRawFileCache, v => { cfg.UseRawFileCache = v; ConfigManager.Save(); }, focusKey: "set:tog_raw"));
         perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Animal Processing", "Reduces farm tick spikes on large ranches.", cfg.OptimizedAnimalProcessing, v => { cfg.OptimizedAnimalProcessing = v; ConfigManager.Save(); }, focusKey: "set:tog_anim"));
-        perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Delayed Actions", "Smooths out multi-mod tick scheduling.", cfg.OptimizedDelayedActions, v => { cfg.OptimizedDelayedActions = v; ConfigManager.Save(); }, focusKey: "set:tog_delay"));
-        perfCard.AddView(UiKit.Divider(activity, theme));
         perfCard.AddView(UiKit.ToggleRow(activity, theme, "SMAPI Event Profiling", "Log mod event handlers exceeding 4ms to SMAPI-latest.txt (diagnostics).", cfg.EnableEventProfiling, v => { cfg.EnableEventProfiling = v; ConfigManager.Save(); }, focusKey: "set:tog_prof"));
         perfCard.AddView(UiKit.Divider(activity, theme));
         perfCard.AddView(UiKit.ToggleRow(activity, theme, "Performance Metrics Logging", "Record frame time & memory snapshots every 60s.", cfg.PerformanceLogging, v => { cfg.PerformanceLogging = v; ConfigManager.Save(); }, focusKey: "set:tog_perf"));
