@@ -25,7 +25,7 @@ public sealed class SetupStatus
 /// </summary>
 public static class SetupService
 {
-    public const string BundledValleyDuoModVersion = "1.4.2";
+    public const string BundledValleyDuoModVersion = "1.4.3";
 
     /// <summary>Reads the actual installed Version from /Mods/ValleyDuo/manifest.json on disk.</summary>
     public static string? GetInstalledBundledModVersionOnDisk()

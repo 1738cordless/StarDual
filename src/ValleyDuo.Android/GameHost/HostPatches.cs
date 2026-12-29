@@ -195,10 +195,26 @@ public static class HostPatches
         return false;
     }
 
+    /// <summary>True ONLY when Stardew is showing an inventory/chest/shop menu where Hold-to-Split makes sense.</summary>
+    public static bool IsInventoryMenuActive()
+    {
+        try
+        {
+            var menu = _activeMenuProp?.GetValue(null);
+            if (menu == null) return false;
+            var name = menu.GetType().Name;
+            return name is "GameMenu" or "ItemGrabMenu" or "ShopMenu" or "InventoryPage" or "MenuWithInventory";
+        }
+        catch { return false; }
+    }
+
     private static bool Prefix_UpdateControlInput()
     {
         try
         {
+            // Drain queued DirectTouchEvents cleanly on the MonoGame Game Thread before PreInput hooks run!
+            Cinderbox.Game.Input.DirectTouchEvents.DrainOnGameThread();
+
             // Move Android MonoGame's initial (0, 0) top-left cursor to screen center once on TitleMenu startup
             if (!_centeredStartupCursor && _activeMenuProp != null && _getMouseXMethod != null && _getMouseYMethod != null && _setMousePosMethod != null)
             {

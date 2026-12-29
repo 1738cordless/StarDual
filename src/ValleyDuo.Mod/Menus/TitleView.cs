@@ -31,6 +31,11 @@ public sealed class TitleView : View
     /// <summary>True while the bottom screen buttons have focus (vs D-pad focus on the top screen).</summary>
     public static bool IsBottomFocused => activeInstance != null && activeInstance.bottomFocused;
 
+    /// <summary>True while the top-screen cursor should stay hidden on the Start Screen (during intro animation
+    /// or while the Left Joystick is focused on the bottom screen — clears immediately on D-Pad or opening any submenu).</summary>
+    public static bool HideTopCursor
+        => activeInstance != null && Title is TitleMenu && TitleMenu.subMenu == null && activeInstance.bottomFocused;
+
     /// <summary>Internal re-entrancy guard so TitleView can read raw pad before HudPatches filters it.</summary>
     public static bool ReadingRawPad;
 

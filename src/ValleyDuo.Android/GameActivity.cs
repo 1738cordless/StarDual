@@ -82,10 +82,20 @@ public class GameActivity : AndroidGameActivity
         TitleContainer.ExternalContentRoot = AppPaths.GameContent;
         AssemblyResolverHost.Install(this);
 
-        // Build initial loading screen view
+        // Mount permanent root FrameLayout ONCE so inserting MonoGame's SurfaceView later NEVER flashes!
+        _rootOverlayHost = new FrameLayout(this)
+        {
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        UiKit.DisableSystemFocusWash(_rootOverlayHost);
+        _rootOverlayHost.SetBackgroundColor(Android.Graphics.Color.Black);
+
         _loadingOverlay = BuildLoadingOverlay();
         UiKit.DisableSystemFocusWashRecursive(_loadingOverlay);
-        SetContentView(_loadingOverlay);
+        _rootOverlayHost.AddView(_loadingOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        base.SetContentView(_rootOverlayHost);
         UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
 
         bool useSmapi = Intent?.GetBooleanExtra(ExtraUseSmapi, ConfigManager.Current.LaunchWithSmapi) ?? true;
@@ -155,7 +165,7 @@ public class GameActivity : AndroidGameActivity
 
     /// <summary>
     /// Overrides SetContentView so when SMAPI/MonoGame attaches the game SurfaceView,
-    /// Valley Duo wraps it cleanly with our VirtualJoypadOverlay + live Loading Overlay.
+    /// Valley Duo inserts it smoothly BEHIND the already-mounted loading overlay (ZERO window flash!).
     /// </summary>
     public override void SetContentView(View? view)
     {
@@ -165,41 +175,47 @@ public class GameActivity : AndroidGameActivity
             return;
         }
 
-        var container = new FrameLayout(this)
+        if (_rootOverlayHost == null)
         {
-            Focusable = false,
-            FocusableInTouchMode = false
-        };
-        UiKit.DisableSystemFocusWash(container);
-        container.SetBackgroundColor(Android.Graphics.Color.Black);
+            _rootOverlayHost = new FrameLayout(this)
+            {
+                Focusable = false,
+                FocusableInTouchMode = false
+            };
+            UiKit.DisableSystemFocusWash(_rootOverlayHost);
+            _rootOverlayHost.SetBackgroundColor(Android.Graphics.Color.Black);
+            base.SetContentView(_rootOverlayHost);
+        }
 
         if (view.Parent is ViewGroup oldParent)
             oldParent.RemoveView(view);
+        if (_gameView != null && _gameView.Parent is ViewGroup prevParent)
+            prevParent.RemoveView(_gameView);
+
         _gameView = view;
         // CRITICAL: Disable Android's system defaultFocusHighlight on MonoGame's SurfaceView!
-        // Without this, focusing _gameView on Android 16 paints a translucent grey wash across the entire game!
         UiKit.DisableSystemFocusWash(view);
-        container.AddView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        // Insert game SurfaceView at index 0 (BEHIND _loadingOverlay so there is ZERO startup flash!)
+        _rootOverlayHost.AddView(view, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        if (_joypadOverlay != null && _joypadOverlay.Parent is ViewGroup jp)
+            jp.RemoveView(_joypadOverlay);
 
         // ALWAYS mount the touch/joypad bridge overlay (even in ControllerOnly mode!).
         // In ControllerOnly mode it draws ZERO virtual controls on screen, while keeping touchscreen taps,
-        // CinderTap, Pinch-to-Zoom, Hold-to-Split, and Rearrange HUD (DirectTouchEvents / SoManyElements) 100% working!
+        // CinderTap, Pinch-to-Zoom, Hold-to-Split, and Rearrange HUD (DirectTouchEvents / SoManyToolbars) 100% working!
         _joypadOverlay = new VirtualJoypadOverlayView(this)
         {
             Focusable = false,
             FocusableInTouchMode = false
         };
         UiKit.DisableSystemFocusWash(_joypadOverlay);
-        container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        _rootOverlayHost.AddView(_joypadOverlay, 1, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
+        // Keep _loadingOverlay on top until GL finishes rendering initial frames
         if (_loadingOverlay != null && _isLoadingVisible)
-        {
-            if (_loadingOverlay.Parent is ViewGroup lp) lp.RemoveView(_loadingOverlay);
-            container.AddView(_loadingOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        }
+            _loadingOverlay.BringToFront();
 
-        _rootOverlayHost = container;
-        base.SetContentView(container);
         UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
 
         // Ensure MonoGameAndroidGameView keeps hardware gamepad / Retroid Pocket Duo button focus!
@@ -354,11 +370,24 @@ public class GameActivity : AndroidGameActivity
                 }
             }
 
-            if (progress >= 0.99f || message.Contains("Starting game", StringComparison.OrdinalIgnoreCase))
+            if ((progress >= 0.99f || message.Contains("Starting game", StringComparison.OrdinalIgnoreCase)) && _isLoadingVisible)
             {
                 _isLoadingVisible = false;
-                if (_loadingOverlay != null)
-                    _loadingOverlay.Visibility = ViewStates.Gone;
+                var overlay = _loadingOverlay;
+                if (overlay != null)
+                {
+                    // Wait 350ms for MonoGame's GL thread to paint its first clean frame underneath,
+                    // then smoothly cross-fade out so there is ZERO startup flash!
+                    overlay.Animate()
+                        ?.Alpha(0f)
+                        .SetStartDelay(350)
+                        .SetDuration(280)
+                        .WithEndAction(new Java.Lang.Runnable(() =>
+                        {
+                            try { overlay.Visibility = ViewStates.Gone; } catch { }
+                        }))
+                        .Start();
+                }
             }
         });
         return Task.CompletedTask;
@@ -686,7 +715,20 @@ public class GameActivity : AndroidGameActivity
     {
         if (e != null && (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad)))
         {
-            _joypadOverlay?.YieldToPhysicalController();
+            // CRITICAL: Only yield VirtualMouse to the physical controller when a stick/hat/trigger
+            // ACTUALLY moves past deadzone! Hall-effect handhelds (Retroid Pocket Duo) fire resting
+            // stick noise (~0.005) at 120Hz — yielding on resting noise fights touch drags in Rearrange HUD!
+            bool activeStickInput =
+                Math.Abs(e.GetAxisValue(Axis.X)) > 0.25f ||
+                Math.Abs(e.GetAxisValue(Axis.Y)) > 0.25f ||
+                Math.Abs(e.GetAxisValue(Axis.Z)) > 0.25f ||
+                Math.Abs(e.GetAxisValue(Axis.Rz)) > 0.25f ||
+                Math.Abs(e.GetAxisValue(Axis.HatX)) > 0.5f ||
+                Math.Abs(e.GetAxisValue(Axis.HatY)) > 0.5f;
+
+            if (activeStickInput)
+                _joypadOverlay?.YieldToPhysicalController();
+
             if (!VirtualJoypadOverlayView.PhysicalGamepadDetected)
             {
                 VirtualJoypadOverlayView.PhysicalGamepadDetected = true;

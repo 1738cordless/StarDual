@@ -39,7 +39,6 @@ public sealed class VirtualJoypadOverlayView : View
     private long _directTouchDownMs;
     private bool _holdSplitTriggered;
     private Java.Lang.Runnable? _holdSplitRunnable;
-    private Java.Lang.Runnable? _releaseMouseRunnable;
     private float _pinchStartDist;
 
     public bool IsTouchMouseDown => _mousePointerId >= 0;
@@ -184,24 +183,24 @@ public sealed class VirtualJoypadOverlayView : View
         if (IsAdjustMode)
             return HandleAdjustTouch(action, x, y);
 
-        // Forward direct touch events in exact Cinderbox signature: Began(sx, sy), Held(sx, sy, elapsedMs), Ended(sx, sy, elapsedMs)
-        // Used by SoManyElements (Rearrange HUD) and SoManyToolbars!
+        // Queue direct touch events for the MonoGame Game Thread (exact Cinderbox signature & thread safety!)
+        // Used by SoManyToolbars (Rearrange HUD) and SoManyElements!
         int sx = (int)MathF.Round(x);
         int sy = (int)MathF.Round(y);
         if (action == (int)MotionEventActions.Down)
         {
             _directTouchDownMs = SystemClock.UptimeMillis();
-            DirectTouchEvents.RaiseBegan(sx, sy);
+            DirectTouchEvents.EnqueueBegan(sx, sy);
         }
         else if (action == (int)MotionEventActions.Move)
         {
             int elapsed = (int)Math.Max(0, SystemClock.UptimeMillis() - _directTouchDownMs);
-            DirectTouchEvents.RaiseHeld(sx, sy, elapsed);
+            DirectTouchEvents.EnqueueHeld(sx, sy, elapsed);
         }
         else if (action == (int)MotionEventActions.Up || action == (int)MotionEventActions.Cancel)
         {
             int elapsed = (int)Math.Max(0, SystemClock.UptimeMillis() - _directTouchDownMs);
-            DirectTouchEvents.RaiseEnded(sx, sy, elapsed);
+            DirectTouchEvents.EnqueueEnded(sx, sy, elapsed);
         }
 
         // Two-finger pinch detection for CarpenterTouch / ZoomRange
@@ -378,7 +377,6 @@ public sealed class VirtualJoypadOverlayView : View
 
         if (action == (int)MotionEventActions.Down && _mousePointerId < 0)
         {
-            CancelReleaseMouse();
             _mousePointerId = pointerId;
             _mouseDownX = x;
             _mouseDownY = y;
@@ -391,14 +389,15 @@ public sealed class VirtualJoypadOverlayView : View
             VirtualMouse.Y = iy;
             VirtualMouse.LeftButton = ButtonState.Pressed;
             VirtualMouse.RightButton = ButtonState.Released;
+            try { Mouse.SetPosition(ix, iy); } catch { }
 
-            // Hold-to-split / attach-detach bait & tackle (Cinderbox 0.8.1: only activates if finger stays in same slot!)
-            if (ConfigManager.Current.EnableHoldToSplit)
+            // Hold-to-split ONLY inside Stardew inventory/chest/shop menus — NEVER in Rearrange HUD or general dragging!
+            if (ConfigManager.Current.EnableHoldToSplit && HostPatches.IsInventoryMenuActive())
             {
                 CancelHoldSplit();
                 _holdSplitRunnable = new Java.Lang.Runnable(() =>
                 {
-                    if (_mousePointerId == pointerId)
+                    if (_mousePointerId == pointerId && HostPatches.IsInventoryMenuActive())
                     {
                         _holdSplitTriggered = true;
                         MenuHoldDriver.IsSplitActive = true;
@@ -406,15 +405,16 @@ public sealed class VirtualJoypadOverlayView : View
                         VirtualMouse.RightButton = ButtonState.Pressed;
                     }
                 });
-                _uiHandler.PostDelayed(_holdSplitRunnable, 340);
+                _uiHandler.PostDelayed(_holdSplitRunnable, 380);
             }
         }
         else if (action == (int)MotionEventActions.Move && pointerId == _mousePointerId)
         {
             VirtualMouse.X = ix;
             VirtualMouse.Y = iy;
-            // If finger moved outside the starting slot (>18dp), cancel hold-to-split!
-            if (!_holdSplitTriggered && Distance(x, y, _mouseDownX, _mouseDownY) > 18f * density)
+            try { Mouse.SetPosition(ix, iy); } catch { }
+            // If finger moved outside the starting slot (>16dp), cancel hold-to-split!
+            if (!_holdSplitTriggered && Distance(x, y, _mouseDownX, _mouseDownY) > 16f * density)
                 CancelHoldSplit();
         }
         else if ((action == (int)MotionEventActions.Up || action == (int)MotionEventActions.Cancel) && pointerId == _mousePointerId)
@@ -428,34 +428,18 @@ public sealed class VirtualJoypadOverlayView : View
             VirtualMouse.LeftButton = ButtonState.Released;
             VirtualMouse.RightButton = ButtonState.Released;
             VirtualMouse.IsUITouchActive = false;
-
-            // After Stardew processes the release frame, hand mouse ownership cleanly back to gamepad/native mouse
-            CancelReleaseMouse();
-            _releaseMouseRunnable = new Java.Lang.Runnable(() =>
-            {
-                if (_mousePointerId < 0)
-                    VirtualMouse.IsActive = false;
-            });
-            _uiHandler.PostDelayed(_releaseMouseRunnable, 120);
+            try { Mouse.SetPosition(ix, iy); } catch { }
         }
     }
 
     public void YieldToPhysicalController()
     {
-        if (_mousePointerId < 0)
+        if (_mousePointerId < 0 && VirtualMouse.IsActive)
         {
-            CancelReleaseMouse();
+            // Sync underlying MonoGame Mouse position BEFORE releasing VirtualMouse so cursor NEVER teleports!
+            try { Mouse.SetPosition(VirtualMouse.X, VirtualMouse.Y); } catch { }
             VirtualMouse.IsActive = false;
             VirtualMouse.IsUITouchActive = false;
-        }
-    }
-
-    private void CancelReleaseMouse()
-    {
-        if (_releaseMouseRunnable != null)
-        {
-            _uiHandler.RemoveCallbacks(_releaseMouseRunnable);
-            _releaseMouseRunnable = null;
         }
     }
 

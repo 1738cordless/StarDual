@@ -68,6 +68,7 @@ public static class HudPatches
                     harmony.Patch(subPad, postfix: Mine(nameof(FilterTitlePad), last));
             }
             harmony.Patch(Need(typeof(TitleMenu), "receiveGamePadButton", typeof(Buttons)), prefix: Mine(nameof(Prefix_TitleGamePadButton), first));
+            harmony.Patch(Need(typeof(IClickableMenu), "drawMouse", typeof(SpriteBatch), typeof(bool), typeof(int)), prefix: Mine(nameof(SkipTopTitleMouse), first));
         });
 
         // Cinderbox's clock box add-on draws its touch buttons after the clock, even when the clock is skipped.
@@ -129,6 +130,17 @@ public static class HudPatches
     static void NoClockTouch(ref bool __result) => __result &= !HidesClock;
     static void NoBuffsTouch(ref bool __result) => __result &= !HidesBuffs;
     static bool SkipRowSwap(bool right) => !(On && bumpers.Blocks(right));
+
+    /// <summary>Hides the stray top-screen cursor on the Start Screen while the bottom screen companion
+    /// is showing the intro or has joystick focus. Reappears immediately as soon as the user picks a menu
+    /// option (TitleMenu.subMenu != null) or presses D-Pad to control the top screen.</summary>
+    static bool SkipTopTitleMouse(IClickableMenu __instance)
+    {
+        if (On && config.TitleOnSecondScreen && __instance is TitleMenu && TitleMenu.subMenu == null
+            && TitleView.HideTopCursor)
+            return false;
+        return true;
+    }
 
     /// <summary>On the main Start Screen only: keeps Left Stick & bottom-focused A off the top screen's
     /// TitleMenu while letting D-Pad (and top-focused A) pass straight through untouched.</summary>

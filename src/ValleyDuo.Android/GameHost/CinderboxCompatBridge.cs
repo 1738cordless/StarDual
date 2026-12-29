@@ -28,16 +28,34 @@ namespace Cinderbox.Game.Input
     public static class DirectTouchEvents
     {
         // Exact Cinderbox.Game.Input.DirectTouchEvents signatures verified against SoManyElements & SoManyToolbars!
-        // Began(int screenX, int screenY)
-        // Held(int screenX, int screenY, int elapsedMs)
-        // Ended(int screenX, int screenY, int elapsedMs)
+        // Queued from Android UI thread and drained cleanly on the MonoGame Game Thread inside UpdateControlInput!
         public static event Action<int, int>? Began;
         public static event Action<int, int, int>? Held;
         public static event Action<int, int, int>? Ended;
 
-        internal static void RaiseBegan(int screenX, int screenY) => Began?.Invoke(screenX, screenY);
-        internal static void RaiseHeld(int screenX, int screenY, int elapsedMs) => Held?.Invoke(screenX, screenY, elapsedMs);
-        internal static void RaiseEnded(int screenX, int screenY, int elapsedMs) => Ended?.Invoke(screenX, screenY, elapsedMs);
+        private readonly record struct QueuedTouch(int Kind, int X, int Y, int ElapsedMs); // 0=Began, 1=Held, 2=Ended
+        private static readonly ConcurrentQueue<QueuedTouch> Queue = new();
+
+        internal static void EnqueueBegan(int screenX, int screenY) => Queue.Enqueue(new(0, screenX, screenY, 0));
+        internal static void EnqueueHeld(int screenX, int screenY, int elapsedMs) => Queue.Enqueue(new(1, screenX, screenY, elapsedMs));
+        internal static void EnqueueEnded(int screenX, int screenY, int elapsedMs) => Queue.Enqueue(new(2, screenX, screenY, elapsedMs));
+
+        internal static void DrainOnGameThread()
+        {
+            while (Queue.TryDequeue(out var ev))
+            {
+                try
+                {
+                    switch (ev.Kind)
+                    {
+                        case 0: Began?.Invoke(ev.X, ev.Y); break;
+                        case 1: Held?.Invoke(ev.X, ev.Y, ev.ElapsedMs); break;
+                        case 2: Ended?.Invoke(ev.X, ev.Y, ev.ElapsedMs); break;
+                    }
+                }
+                catch { }
+            }
+        }
     }
 
     public static class FontHelper

@@ -588,10 +588,12 @@ public static class UiKit
 
     /// <summary>
     /// Precision handheld Left Analog Stick navigator with:
-    /// - Asymmetric hysteresis (engage 0.62 / release 0.35) to stop jitter
-    /// - 1.35x cardinal dominance cone to prevent accidental 45° diagonal jumps
-    /// - 130ms opposite-axis snap-back guard for Hall-effect sticks
-    /// - Deliberate console repeat cadence (400ms initial hold, 220ms repeat)
+    /// - ALWAYS consumes Joystick/Gamepad MotionEvents (prevents Android ViewRootImpl's
+    ///   SyntheticJoystickHandler from injecting duplicate rapid-fire D-pad KeyEvents!)
+    /// - Asymmetric hysteresis (engage 0.65 / release 0.35) to stop jitter
+    /// - 1.40x cardinal dominance cone to prevent accidental diagonal jumps
+    /// - 150ms Hall-effect snap-back guard + 170ms global minimum step cooldown
+    /// - Calm console hold-to-repeat cadence (430ms initial hold, 250ms repeat)
     /// </summary>
     public sealed class StickNavigator
     {
@@ -603,7 +605,8 @@ public static class UiKit
 
         public bool Process(MotionEvent e, Action<FocusSearchDirection> onMove)
         {
-            if (!e.Source.HasFlag(InputSourceType.Joystick) && !e.Source.HasFlag(InputSourceType.Gamepad))
+            bool isStickSource = e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad);
+            if (!isStickSource)
                 return false;
 
             float ax = e.GetAxisValue(Axis.X);
@@ -615,22 +618,21 @@ public static class UiKit
             FocusSearchDirection dir = 0;
             if (_heldDir != 0)
             {
-                // Release hysteresis: stay latched until stick drops below 0.35
                 if (mag >= 0.35f)
                 {
-                    if (absX > absY * 1.35f)
+                    if (absX > absY * 1.40f)
                         dir = ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
-                    else if (absY > absX * 1.35f)
+                    else if (absY > absX * 1.40f)
                         dir = ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
                     else
                         dir = _heldDir;
                 }
             }
-            else if (mag >= 0.62f)
+            else if (mag >= 0.65f)
             {
-                if (absX > absY * 1.35f)
+                if (absX > absY * 1.40f)
                     dir = ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
-                else if (absY > absX * 1.35f)
+                else if (absY > absX * 1.40f)
                     dir = ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
             }
 
@@ -645,15 +647,21 @@ public static class UiKit
                 }
                 _heldDir = 0;
                 _firstRepeatDone = false;
-                return false;
+                // CRITICAL: Return true even at neutral so Android's SyntheticJoystickHandler
+                // NEVER fires duplicate synthetic D-pad KeyEvents on top of our navigator!
+                return true;
             }
 
-            // Hall-effect snap-back guard: ignore opposite-direction spike within 130ms of release
-            if (_heldDir == 0 && (now - _lastNeutralMs) <= 130 && IsOpposite(dir, _lastReleasedDir))
+            // Hall-effect snap-back guard: ignore opposite-direction spike within 150ms of release
+            if (_heldDir == 0 && (now - _lastNeutralMs) <= 150 && IsOpposite(dir, _lastReleasedDir))
                 return true;
 
             if (dir != _heldDir)
             {
+                // Minimum 170ms cooldown between direction changes so thumb rolling never double-skips
+                if (now - _lastNavMs < 170)
+                    return true;
+
                 _heldDir = dir;
                 _lastNavMs = now;
                 _firstRepeatDone = false;
@@ -661,7 +669,7 @@ public static class UiKit
                 return true;
             }
 
-            long interval = _firstRepeatDone ? 220 : 400;
+            long interval = _firstRepeatDone ? 250 : 430;
             if (now - _lastNavMs >= interval)
             {
                 _lastNavMs = now;
@@ -790,8 +798,8 @@ public static class UiKit
                     if (cCy >= curT + 4f) continue;
                     float gapY = Math.Max(0f, curT - cB);
                     float hOverlap = Math.Min(curR, cR) - Math.Max(curL, cL);
-                    primaryDist = gapY * 2.6 + (curCy - cCy) * 0.35;
-                    secondaryDist = hOverlap > 0f ? Math.Abs(cCx - curCx) * 0.25 : Math.Abs(cCx - curCx) * 1.15 + 120.0;
+                    primaryDist = gapY * 5.0 + (curCy - cCy) * 0.45;
+                    secondaryDist = hOverlap > 0f ? Math.Abs(cCx - curCx) * 0.20 : Math.Abs(cCx - curCx) * 0.85 + 80.0;
                     break;
                 }
                 case FocusSearchDirection.Down:
@@ -799,8 +807,8 @@ public static class UiKit
                     if (cCy <= curB - 4f) continue;
                     float gapY = Math.Max(0f, cT - curB);
                     float hOverlap = Math.Min(curR, cR) - Math.Max(curL, cL);
-                    primaryDist = gapY * 2.6 + (cCy - curCy) * 0.35;
-                    secondaryDist = hOverlap > 0f ? Math.Abs(cCx - curCx) * 0.25 : Math.Abs(cCx - curCx) * 1.15 + 120.0;
+                    primaryDist = gapY * 5.0 + (cCy - curCy) * 0.45;
+                    secondaryDist = hOverlap > 0f ? Math.Abs(cCx - curCx) * 0.20 : Math.Abs(cCx - curCx) * 0.85 + 80.0;
                     break;
                 }
                 default:
