@@ -38,7 +38,10 @@ public sealed class VirtualJoypadOverlayView : View
     private float _mouseDownX, _mouseDownY;
     private bool _holdSplitTriggered;
     private Java.Lang.Runnable? _holdSplitRunnable;
+    private Java.Lang.Runnable? _releaseMouseRunnable;
     private float _pinchStartDist;
+
+    public bool IsTouchMouseDown => _mousePointerId >= 0;
 
     // Interactive Adjust Mode (drag controls to reposition)
     public bool IsAdjustMode { get; set; }
@@ -72,8 +75,9 @@ public sealed class VirtualJoypadOverlayView : View
             var cfg = ConfigManager.Current;
             if (cfg.AutoHideJoypadWithController && (VirtualGamePad.HasPhysicalGamePad || PhysicalGamepadDetected))
                 return false;
-            var style = Game1Compat.ControlStyle;
-            if (style.Equals("ControllerOnly", StringComparison.OrdinalIgnoreCase))
+            var style = cfg.ControlStyle ?? "ControllerOnly";
+            if (style.Equals("ControllerOnly", StringComparison.OrdinalIgnoreCase)
+                || style.Equals("TapToMove", StringComparison.OrdinalIgnoreCase))
                 return false;
             return cfg.ShowVirtualJoypad
                 || style.Equals("VirtualJoypad", StringComparison.OrdinalIgnoreCase)
@@ -342,6 +346,7 @@ public sealed class VirtualJoypadOverlayView : View
 
         if (action == (int)MotionEventActions.Down && _mousePointerId < 0)
         {
+            CancelReleaseMouse();
             _mousePointerId = pointerId;
             _mouseDownX = x;
             _mouseDownY = y;
@@ -391,6 +396,34 @@ public sealed class VirtualJoypadOverlayView : View
             VirtualMouse.LeftButton = ButtonState.Released;
             VirtualMouse.RightButton = ButtonState.Released;
             VirtualMouse.IsUITouchActive = false;
+
+            // After Stardew processes the release frame, hand mouse ownership cleanly back to gamepad/native mouse
+            CancelReleaseMouse();
+            _releaseMouseRunnable = new Java.Lang.Runnable(() =>
+            {
+                if (_mousePointerId < 0)
+                    VirtualMouse.IsActive = false;
+            });
+            _uiHandler.PostDelayed(_releaseMouseRunnable, 120);
+        }
+    }
+
+    public void YieldToPhysicalController()
+    {
+        if (_mousePointerId < 0)
+        {
+            CancelReleaseMouse();
+            VirtualMouse.IsActive = false;
+            VirtualMouse.IsUITouchActive = false;
+        }
+    }
+
+    private void CancelReleaseMouse()
+    {
+        if (_releaseMouseRunnable != null)
+        {
+            _uiHandler.RemoveCallbacks(_releaseMouseRunnable);
+            _releaseMouseRunnable = null;
         }
     }
 

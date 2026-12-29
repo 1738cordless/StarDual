@@ -825,8 +825,8 @@ public class MainActivity : AppCompatActivity
         var opts = new[]
         {
             new ActionMenuOption(
-                "Controller Only (Recommended for Handhelds)",
-                "Clean fullscreen with zero touch overlays — ideal for Retroid Pocket Duo & gamepads",
+                "Controller + Touch (Recommended for Handhelds)",
+                "Clean fullscreen with zero on-screen joypad — full gamepad support plus tap-to-interact & HUD drag anytime",
                 () => Pick("ControllerOnly", false),
                 Highlight: true,
                 Icon: UiIconKind.Gamepad),

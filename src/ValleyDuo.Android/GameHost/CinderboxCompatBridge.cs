@@ -178,7 +178,15 @@ namespace Cinderbox.Game.Mobile
 
         public static string ControlStyle
         {
-            get => _controlStyle;
+            get
+            {
+                // Keep CinderTap active in ControllerOnly & Hybrid modes too so handheld players can
+                // freely tap the screen (CinderTap, menus, Rearrange HUD) while playing with controller!
+                if (_controlStyle.Equals("ControllerOnly", StringComparison.OrdinalIgnoreCase)
+                    || _controlStyle.Equals("Hybrid", StringComparison.OrdinalIgnoreCase))
+                    return "TapToMove";
+                return _controlStyle;
+            }
             set
             {
                 if (string.IsNullOrWhiteSpace(value)) return;
@@ -190,7 +198,7 @@ namespace Cinderbox.Game.Mobile
                     ConfigManager.Save();
                 }
                 catch { }
-                ControlStyleChanged?.Invoke(_controlStyle);
+                ControlStyleChanged?.Invoke(ControlStyle);
             }
         }
 

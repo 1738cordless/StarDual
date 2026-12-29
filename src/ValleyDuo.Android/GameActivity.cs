@@ -166,21 +166,16 @@ public class GameActivity : AndroidGameActivity
         UiKit.DisableSystemFocusWash(view);
         container.AddView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        bool isControllerOnly = string.Equals(ConfigManager.Current.ControlStyle, "ControllerOnly", StringComparison.OrdinalIgnoreCase);
-        if (!isControllerOnly)
+        // ALWAYS mount the touch/joypad bridge overlay (even in ControllerOnly mode!).
+        // In ControllerOnly mode it draws ZERO virtual controls on screen, while keeping touchscreen taps,
+        // CinderTap, Pinch-to-Zoom, Hold-to-Split, and Rearrange HUD (DirectTouchEvents / SoManyElements) 100% working!
+        _joypadOverlay = new VirtualJoypadOverlayView(this)
         {
-            _joypadOverlay = new VirtualJoypadOverlayView(this)
-            {
-                Focusable = false,
-                FocusableInTouchMode = false
-            };
-            UiKit.DisableSystemFocusWash(_joypadOverlay);
-            container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        }
-        else
-        {
-            _joypadOverlay = null;
-        }
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        UiKit.DisableSystemFocusWash(_joypadOverlay);
+        container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         if (_loadingOverlay != null && _isLoadingVisible)
         {
@@ -563,8 +558,7 @@ public class GameActivity : AndroidGameActivity
 
     public override bool DispatchTouchEvent(MotionEvent? e)
     {
-        if (e != null && !_isLoadingVisible && _joypadOverlay != null &&
-            !string.Equals(ConfigManager.Current.ControlStyle, "ControllerOnly", StringComparison.OrdinalIgnoreCase))
+        if (e != null && !_isLoadingVisible && _joypadOverlay != null)
         {
             if (_joypadOverlay.ProcessDispatchTouchEvent(e))
                 return true;
@@ -588,9 +582,10 @@ public class GameActivity : AndroidGameActivity
             return true;
         }
 
-        // Detect physical gamepad automatically so Virtual Joypad auto-hides
+        // Detect physical gamepad automatically so Virtual Joypad auto-hides & VirtualMouse yields cleanly
         if (e != null && (e.Source.HasFlag(InputSourceType.Gamepad) || e.Source.HasFlag(InputSourceType.Joystick)))
         {
+            _joypadOverlay?.YieldToPhysicalController();
             if (!VirtualJoypadOverlayView.PhysicalGamepadDetected)
             {
                 VirtualJoypadOverlayView.PhysicalGamepadDetected = true;
@@ -605,6 +600,7 @@ public class GameActivity : AndroidGameActivity
     {
         if (e != null && (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad)))
         {
+            _joypadOverlay?.YieldToPhysicalController();
             if (!VirtualJoypadOverlayView.PhysicalGamepadDetected)
             {
                 VirtualJoypadOverlayView.PhysicalGamepadDetected = true;

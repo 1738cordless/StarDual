@@ -586,6 +586,9 @@ public static class UiKit
         {
             FillViewport = true,
             SmoothScrollingEnabled = true,
+            VerticalScrollBarEnabled = false,
+            HorizontalScrollBarEnabled = false,
+            ScrollBarSize = 0,
             Focusable = false,
             FocusableInTouchMode = false,
             DescendantFocusability = DescendantFocusability.AfterDescendants
@@ -790,6 +793,9 @@ public static class UiKit
         public MaxHeightScrollView(Context ctx, int maxHeightPx) : base(ctx)
         {
             MaxHeightPx = maxHeightPx;
+            VerticalScrollBarEnabled = false;
+            HorizontalScrollBarEnabled = false;
+            ScrollBarSize = 0;
             Focusable = false;
             FocusableInTouchMode = false;
             DescendantFocusability = DescendantFocusability.AfterDescendants;
