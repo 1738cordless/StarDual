@@ -78,6 +78,8 @@ public sealed partial class Shell
 
     void PressKey(string key)
     {
+        // Already closed: a second tap on OK can arrive before the pad is gone from the picture.
+        if (numpadMax <= 0) return;
         Game1.playSound("smallSelect");
         if (key == "Del") numpadText = numpadText.Length > 0 ? numpadText[..^1] : "";
         else if (key == "OK")

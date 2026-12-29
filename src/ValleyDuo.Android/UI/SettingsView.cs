@@ -433,6 +433,7 @@ public sealed class SettingsView : LinearLayout
             {
                 cfg.KeepAppRunning = v;
                 _activity.ApplyKeepRunningState();
+                if (v) _activity.AskForNotifications();
             }),
             Action("Turn both screens off", "Downloads keep going. Double-tap or press B to wake them.", "Turn off", "set:screen_off", _activity.EnterScreenOffMode));
     }

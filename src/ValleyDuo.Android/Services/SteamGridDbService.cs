@@ -45,7 +45,7 @@ public static class SteamGridDbService
         return c;
     }
 
-    public static bool HasApiKey => !string.IsNullOrWhiteSpace(ConfigManager.Current.SteamGridDbApiKey);
+    public static bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKeyStore.SteamGridDb);
     public static bool HasHeroArtwork => File.Exists(AppPaths.HeroBackgroundFile);
     public static bool HasMarqueeArtwork => File.Exists(AppPaths.MarqueeLogoFile);
 

@@ -466,7 +466,7 @@ public static class SavesAndLogsView
         });
     }
 
-    /// <summary>Shows last-crash.txt in plain words if the game failed to start.</summary>
+    /// <summary>Shows last-crash.txt in plain words if the game failed to start or closed by itself.</summary>
     private static void AddCrashCard(MainActivity activity, ValleyTheme theme, LinearLayout root)
     {
         var crashFile = System.IO.Path.Combine(AppPaths.Logs, "last-crash.txt");

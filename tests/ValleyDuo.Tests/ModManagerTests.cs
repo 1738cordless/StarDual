@@ -115,4 +115,45 @@ public sealed class ModManagerTests : LauncherFolder
     public async Task An_archive_without_a_mod_is_refused() =>
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             ModManagerService.InstallModArchiveAsync(Zip(("readme.txt", "hi")), "x.zip"));
+
+    private static Dictionary<string, bool> OnOff() => ModManagerService.ScanInstalledMods().ToDictionary(m => m.UniqueId, m => m.IsEnabled);
+
+    [Fact]
+    public void Turning_on_one_mod_in_a_switched_off_folder_leaves_the_others_off()
+    {
+        AddMod(".Group/Pack/Wanted", """{ "Name": "Wanted", "UniqueID": "a.wanted" }""");
+        AddMod(".Group/Pack/Beside", """{ "Name": "Beside", "UniqueID": "a.beside" }""");
+        AddMod(".Group/Other", """{ "Name": "Other", "UniqueID": "a.other" }""");
+        AddMod("Alone", """{ "Name": "Alone", "UniqueID": "a.alone" }""");
+        var mod = ModManagerService.ScanInstalledMods().Single(m => m.UniqueId == "a.wanted");
+
+        Assert.True(ModManagerService.ToggleModEnabled(mod));
+
+        Assert.True(mod.IsEnabled);
+        Assert.Equal(Path.Combine(AppPaths.Mods, "Group", "Pack", "Wanted"), mod.FolderPath);
+        Assert.Equal(new Dictionary<string, bool> { ["a.wanted"] = true, ["a.beside"] = false, ["a.other"] = false, ["a.alone"] = true }, OnOff());
+    }
+
+    [Fact]
+    public void Turning_on_a_mod_that_is_off_twice_works()
+    {
+        AddMod(".Group/.Wanted", """{ "Name": "Wanted", "UniqueID": "a.wanted" }""");
+
+        ModManagerService.ToggleModEnabled(Assert.Single(ModManagerService.ScanInstalledMods()));
+
+        Assert.True(OnOff()["a.wanted"]);
+    }
+
+    [Fact]
+    public void Two_folders_with_one_name_change_nothing()
+    {
+        AddMod(".Group/Wanted", """{ "Name": "Wanted", "UniqueID": "a.wanted" }""");
+        AddMod(".Group/Beside", """{ "Name": "Beside", "UniqueID": "a.beside" }""");
+        AddMod("Group/Other", """{ "Name": "Other", "UniqueID": "a.other" }""");
+        var mod = ModManagerService.ScanInstalledMods().Single(m => m.UniqueId == "a.wanted");
+
+        Assert.Throws<IOException>(() => ModManagerService.ToggleModEnabled(mod));
+
+        Assert.Equal(new Dictionary<string, bool> { ["a.wanted"] = false, ["a.beside"] = false, ["a.other"] = true }, OnOff());
+    }
 }

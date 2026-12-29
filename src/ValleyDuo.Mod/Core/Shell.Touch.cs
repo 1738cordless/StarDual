@@ -16,6 +16,7 @@ public sealed partial class Shell
     Scroll touching, scrolling, gliding;
     bool dragging, swiping, waking;
     int dragSlot = -1;
+    Item dragItem;
 
     public bool Dragging => dragging;
     public Point DragAt => now;
@@ -24,7 +25,7 @@ public sealed partial class Shell
     void ForgetTouch()
     {
         down = held = viewHasFinger = dragging = swiping = false;
-        pressed = null; pressedHit = null; touching = scrolling = gliding = null; dragSlot = -1;
+        pressed = null; pressedHit = null; touching = scrolling = gliding = null; dragSlot = -1; dragItem = null;
     }
 
     public void Touch(TouchPoint t)
@@ -37,6 +38,9 @@ public sealed partial class Shell
         if (waking) { if (t.Kind is TouchKind.Up or TouchKind.Cancel) waking = false; Redraw(); return; }
         // Nothing can be aimed at in the dark, and taps made while the game was saving arrive all at once afterwards.
         if (veil > 0.4f) { ForgetTouch(); return; }
+        // The same goes for a new touch from while the game was stuck: what it was aimed at may have changed. Without its
+        // start, the rest of that touch does nothing.
+        if (t.Late && t.Kind == TouchKind.Down) { ForgetTouch(); return; }
         int x = (int)(t.X * W), y = (int)(t.Y * H);
         try { Touch(t.Kind, x, y); }
         catch (Exception ex) { ForgetTouch(); Failed(current, ex); }
@@ -69,7 +73,7 @@ public sealed partial class Shell
                     // Sideways or out of a list picks the item up; up and down in a list scrolls it.
                     if (slot >= 0 && current.CanDrag && BagItem(slot) != null && (touching == null || touching.Max == 0 || Math.Abs(dx) > Math.Abs(dy)))
                     {
-                        dragging = true; dragSlot = slot;
+                        dragging = true; dragSlot = slot; dragItem = BagItem(slot);
                     }
                     else if (touching != null && touching.Max > 0 && Math.Abs(dy) * 2 > Math.Abs(dx)) scrolling = touching;
                     else if (Config.SwipePages && slot < 0 && !covered && !Typing && !current.Full && current.Heading == null && panel.Contains(downAt) && Math.Abs(dx) > Math.Abs(dy) * 2) swiping = true;
@@ -87,6 +91,7 @@ public sealed partial class Shell
                 break;
 
             case TouchKind.Up:
+                FollowDragged();
                 if (viewHasFinger) { viewHasFinger = false; current.Touch(kind, x, y); return; }
                 if (!down) return;
                 var hit = pressedHit;
@@ -118,8 +123,21 @@ public sealed partial class Shell
         }
     }
 
+    /// <summary>The bag can change under a drag, for example when a shoulder button swaps rows. Stays with the item that
+    /// was picked up, and lets go when that has left the bag.</summary>
+    void FollowDragged()
+    {
+        if (!dragging || ReferenceEquals(BagItem(dragSlot), dragItem)) return;
+        dragSlot = -1;
+        for (int i = 0; i < Game1.player.Items.Count && dragSlot < 0; i++)
+            if (ReferenceEquals(Game1.player.Items[i], dragItem)) dragSlot = i;
+        if (dragSlot < 0) ForgetTouch();
+        Redraw();
+    }
+
     void TickTouch()
     {
+        FollowDragged();
         if (down && !held && !dragging && scrolling == null && pressedHit?.Hold is Action hold && Game1.ticks - downTick >= HoldTicks)
         {
             held = true; pressed = null;

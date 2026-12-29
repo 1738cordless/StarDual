@@ -265,7 +265,7 @@ public sealed class ModsView : FrameLayout
         if (_browsing)
         {
             Add(Chip(SortName(_query.Sort), false, PickSort, "mods:sort", UiIconKind.Sort));
-            if (string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
+            if (string.IsNullOrWhiteSpace(ApiKeyStore.Nexus))
                 Add(Chip("Connect Nexus", false, PromptNexusKey, "mods:nexus_key", UiIconKind.Account));
         }
         else
@@ -369,7 +369,7 @@ public sealed class ModsView : FrameLayout
                 ? "Go back to mods updated since Stardew Valley 1.6"
                 : "Adds mods last updated before Stardew Valley 1.6. Many of them no longer work",
             () => ChangeQuery(_query with { IncludeOlder = !_query.IncludeOlder })));
-        if (!string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
+        if (!string.IsNullOrWhiteSpace(ApiKeyStore.Nexus))
             options.Add(new ActionMenuOption("Nexus account", "Change or remove your Nexus key", PromptNexusKey));
         UiKit.ShowActionMenu(_activity, "Sort and show", "Choose how mods are ordered", options);
     }
@@ -413,7 +413,7 @@ public sealed class ModsView : FrameLayout
             (body, _) =>
             {
                 body.AddView(UiKit.BodyText(_activity, _theme, "Open your Nexus account page, copy the Personal API Key at the bottom, and paste it here.", 12.5f));
-                box = UiKit.InputBox(_activity, _theme, "Personal API Key", ConfigManager.Current.NexusApiKey);
+                box = UiKit.InputBox(_activity, _theme, "Personal API Key", ApiKeyStore.Nexus, password: true);
                 body.AddView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = UiKit.Dp(_activity, 10) });
             },
             new[]
@@ -422,8 +422,7 @@ public sealed class ModsView : FrameLayout
                 new ModalAction("Save", async () =>
                 {
                     var key = (box?.Text ?? "").Trim();
-                    ConfigManager.Current.NexusApiKey = key;
-                    ConfigManager.Save();
+                    if (!ApiKeyStore.Save(nexus: key)) _activity.ShowToast("The key works now, but couldn't be saved for next time.");
                     BuildHeader();
                     if (key.Length == 0) return;
                     var (valid, user, premium) = await ModManagerService.ValidateNexusApiKeyAsync(key);
