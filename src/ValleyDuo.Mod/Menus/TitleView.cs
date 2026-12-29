@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
+using PadButtons = Microsoft.Xna.Framework.Input.Buttons;
 using StardewModdingAPI;
 using StardewValley;
 using StardewValley.Menus;
@@ -10,11 +12,28 @@ using StardewValley.Menus;
 namespace ValleyDuo;
 
 /// <summary>The title screen, as Thor Dual Screen does it: the same sky moving in step with the top screen, with New,
-/// Load, Co-op and Exit down here and just the logo up there. Your saves are a list you can tap.</summary>
+/// Load, Co-op and Exit down here and just the logo up there. Your saves are a list you can tap.
+/// On the main start screen ONLY, the Left Joystick cleanly navigates New / Load / Co-op / Exit on the bottom screen
+/// while the D-pad controls the top screen icons independently.</summary>
 public sealed class TitleView : View
 {
     static readonly string[] Names = { "New", "Load", "Co-op", "Exit" };
     static TitleMenu Title => Game1.activeClickableMenu as TitleMenu;
+
+    /// <summary>True ONLY on the main Start Screen while New/Load/Co-op/Exit are on the bottom screen.</summary>
+    public static bool OwnsLeftStick { get; private set; }
+
+    /// <summary>True while A should confirm the selected bottom-screen title button (or stay held until released).</summary>
+    public static bool OwnsConfirmA { get; private set; }
+
+    /// <summary>Internal re-entrancy guard so TitleView can read raw hardware stick/A before HudPatches filters them.</summary>
+    public static bool ReadingRawPad;
+
+    public static void ClearPadOwnership()
+    {
+        OwnsLeftStick = false;
+        OwnsConfirmA = false;
+    }
 
     // Clouds drift and the camera pans all the time here.
     public override bool Full => true;
@@ -25,6 +44,16 @@ public sealed class TitleView : View
     readonly List<ClickableTextureComponent> hidden = new();
     readonly Scroll saves = new();
 
+    // Start-screen-only bottom joystick selection state
+    int selectedIndex;
+    bool bottomFocused = true;
+    bool prevA;
+    bool holdSuppressA;
+    int heldStickDir; // 0=none, 1=Left, 2=Right, 3=Up, 4=Down
+    int lastStickTick;
+    bool stickRepeated;
+    bool centeredStartCursor;
+
     static List<ClickableTextureComponent> Buttons(TitleMenu tm) => tm.buttons.Where(c => Names.Contains(c.name)).Take(4).ToList();
 
     /// <summary>The title is done animating in and takes clicks: the same checks the game uses.</summary>
@@ -32,19 +61,206 @@ public sealed class TitleView : View
     /// <summary>The only skip the game has: a click while the camera rises.</summary>
     static bool CanSkip(TitleMenu tm) => tm.logoFadeTimer <= 0 && tm.fadeFromWhiteTimer <= 0 && !tm.titleInPosition && tm.logoSwipeTimer == 0f;
 
+    public override void Opened()
+    {
+        selectedIndex = 0;
+        bottomFocused = true;
+        heldStickDir = 0;
+        stickRepeated = false;
+        holdSuppressA = false;
+        prevA = false;
+        centeredStartCursor = false;
+        ClearPadOwnership();
+    }
+
+    public override void Key(ref HashCode h)
+    {
+        h.Add(shown);
+        h.Add(selectedIndex);
+        h.Add(bottomFocused);
+    }
+
     public override void Tick()
     {
-        if (Title is not TitleMenu tm) return;
-        if (!S.Config.TitleOnSecondScreen) { ShowTopButtons(); return; }
+        if (Title is not TitleMenu tm)
+        {
+            ClearPadOwnership();
+            return;
+        }
+
+        // Prevent Android MonoGame's initial (0, 0) top-left cursor pin during the opening animation
+        if (!centeredStartCursor && Game1.uiViewport.Width > 100 && Game1.uiViewport.Height > 100)
+        {
+            if (Game1.getMouseX() <= 2 && Game1.getMouseY() <= 2)
+                Game1.setMousePosition(Game1.uiViewport.Width / 2, Game1.uiViewport.Height / 2);
+            centeredStartCursor = true;
+        }
+
+        if (!S.Config.TitleOnSecondScreen)
+        {
+            ShowTopButtons();
+            ClearPadOwnership();
+            return;
+        }
+
         var buttons = Buttons(tm);
         foreach (var c in buttons) { if (c.visible) c.visible = false; if (!hidden.Contains(c)) hidden.Add(c); }
-        if (TitleMenu.subMenu != null || !Ready(tm)) { if (!Ready(tm)) shown = 0; return; }
-        // One button every fifth of a second, in time with the game's own count and sound.
-        if (shown >= buttons.Count || shown > 0 && Game1.ticks - shownAt[shown - 1] < 12) return;
-        bool counting = tm.buttonsToShow < 4;
-        if (counting && shown >= tm.buttonsToShow) return;
-        shownAt[shown++] = Game1.ticks;
-        if (!counting) Game1.playSound("Cowboy_gunshot");
+
+        if (TitleMenu.subMenu == null && Ready(tm))
+        {
+            // One button every fifth of a second, in time with the game's own count and sound.
+            if (shown < buttons.Count && (shown == 0 || Game1.ticks - shownAt[shown - 1] >= 12))
+            {
+                bool counting = tm.buttonsToShow < 4;
+                if (!counting || shown < tm.buttonsToShow)
+                {
+                    shownAt[shown++] = Game1.ticks;
+                    if (!counting) Game1.playSound("Cowboy_gunshot");
+                }
+            }
+        }
+        else if (!Ready(tm))
+        {
+            shown = 0;
+            selectedIndex = 0;
+            bottomFocused = true;
+        }
+
+        TickStartScreenController(tm, buttons);
+    }
+
+    void TickStartScreenController(TitleMenu tm, List<ClickableTextureComponent> buttons)
+    {
+        GamePadState pad;
+        ReadingRawPad = true;
+        try { pad = Game1.input.GetGamePadState(); }
+        finally { ReadingRawPad = false; }
+
+        bool aDown = pad.IsButtonDown(PadButtons.A);
+        if (holdSuppressA && !aDown)
+            holdSuppressA = false;
+
+        int visibleCount = Math.Min(shown, buttons.Count);
+        bool activeOnStart = TitleMenu.subMenu == null && Ready(tm) && visibleCount > 0;
+        OwnsLeftStick = activeOnStart;
+
+        if (!activeOnStart)
+        {
+            OwnsConfirmA = holdSuppressA;
+            heldStickDir = 0;
+            stickRepeated = false;
+            prevA = aDown;
+            return;
+        }
+
+        if (selectedIndex >= visibleCount)
+            selectedIndex = Math.Max(0, visibleCount - 1);
+
+        // 1. D-Pad immediately hands focus to the Top Screen (Mute, Language, About, Mod Config, etc.)
+        bool dpadPressed = pad.DPad.Up == ButtonState.Pressed
+                        || pad.DPad.Down == ButtonState.Pressed
+                        || pad.DPad.Left == ButtonState.Pressed
+                        || pad.DPad.Right == ButtonState.Pressed;
+        if (dpadPressed)
+        {
+            if (bottomFocused)
+            {
+                bottomFocused = false;
+                S.Redraw();
+            }
+            heldStickDir = 0;
+            stickRepeated = false;
+            OwnsConfirmA = holdSuppressA;
+            prevA = aDown;
+            return;
+        }
+
+        // 2. Left Analog Stick controls New / Load / Co-op / Exit on the Bottom Screen (2x2 grid)
+        var stick = pad.ThumbSticks.Left;
+        const float deadzone = 0.45f;
+        int dir = 0;
+        if (MathF.Abs(stick.X) >= deadzone || MathF.Abs(stick.Y) >= deadzone)
+        {
+            if (MathF.Abs(stick.X) > MathF.Abs(stick.Y))
+                dir = stick.X < 0f ? 1 : 2; // 1=Left, 2=Right
+            else
+                dir = stick.Y > 0f ? 3 : 4; // 3=Up (+Y in XNA), 4=Down (-Y in XNA)
+        }
+
+        if (dir == 0)
+        {
+            heldStickDir = 0;
+            stickRepeated = false;
+        }
+        else
+        {
+            bool trigger = false;
+            if (dir != heldStickDir)
+            {
+                heldStickDir = dir;
+                lastStickTick = Game1.ticks;
+                stickRepeated = false;
+                trigger = true;
+            }
+            else
+            {
+                int delay = stickRepeated ? 9 : 18;
+                if (Game1.ticks - lastStickTick >= delay)
+                {
+                    lastStickTick = Game1.ticks;
+                    stickRepeated = true;
+                    trigger = true;
+                }
+            }
+
+            if (trigger)
+            {
+                bool wokeBottom = !bottomFocused;
+                bottomFocused = true;
+
+                int col = selectedIndex % 2;
+                int row = selectedIndex / 2;
+                switch (dir)
+                {
+                    case 1: col = 0; break;
+                    case 2: col = 1; break;
+                    case 3: row = 0; break;
+                    case 4: row = 1; break;
+                }
+
+                int candidate = row * 2 + col;
+                if (candidate >= visibleCount) candidate = selectedIndex;
+
+                if (candidate != selectedIndex || wokeBottom)
+                {
+                    selectedIndex = candidate;
+                    Game1.playSound("smallSelect");
+                    S.Redraw();
+                }
+            }
+        }
+
+        // 3. Pressing A while bottom screen is focused activates New / Load / Co-op / Exit cleanly!
+        if (bottomFocused && aDown && !prevA && selectedIndex >= 0 && selectedIndex < visibleCount)
+        {
+            holdSuppressA = true;
+            OwnsConfirmA = true;
+            prevA = true;
+            ActivateButton(tm, buttons[selectedIndex]);
+            return;
+        }
+
+        OwnsConfirmA = bottomFocused || holdSuppressA;
+        prevA = aDown;
+    }
+
+    static void ActivateButton(TitleMenu tm, ClickableTextureComponent c)
+    {
+        if (Title != tm || TitleMenu.subMenu != null) return;
+        // Its copy on top is hidden, and hidden buttons ignore clicks: show it just for this one.
+        c.visible = true;
+        try { tm.receiveLeftClick(c.bounds.Center.X, c.bounds.Center.Y); }
+        finally { c.visible = false; }
     }
 
     /// <summary>Gives the top screen its buttons back, for when this screen goes away.</summary>
@@ -52,6 +268,7 @@ public sealed class TitleView : View
     {
         foreach (var c in hidden) c.visible = true;
         hidden.Clear();
+        ClearPadOwnership();
     }
 
     public override void Draw(SpriteBatch b, Rectangle r)
@@ -88,20 +305,61 @@ public sealed class TitleView : View
         var buttons = Buttons(tm);
         float k = Math.Clamp(MathF.Floor(Math.Min((r.Width - 90) / 148f, (r.Height - 90) / 116f)), 3f, 6f);
         int gap = 36, w = (int)(74 * k), h = (int)(58 * k), x0 = (r.Width - w * 2 - gap) / 2, y0 = (r.Height - h * 2 - gap) / 2;
+        Rectangle? selectedRect = null;
+
         for (int i = 0; i < Math.Min(shown, buttons.Count); i++)
         {
             // Pops in: a quarter bigger, settling over a fifth of a second.
             float t = Math.Clamp((Game1.ticks - shownAt[i]) / 12f, 0f, 1f), pop = 1f + 0.25f * (1f - t) * (1f - t);
             var c = buttons[i];
             var at = new Rectangle(x0 + i % 2 * (w + gap), y0 + i / 2 * (h + gap), w, h);
-            b.Draw(tm.titleButtonsTexture, at.Center.ToVector2(), c.sourceRect, Color.White, 0f, new Vector2(c.sourceRect.Width / 2f, c.sourceRect.Height / 2f), k * pop, SpriteEffects.None, 0f);
+
+            bool isSelected = bottomFocused && i == selectedIndex;
+            float focusScale = isSelected ? 1.06f : 1f;
+
+            // Use Stardew's native hovered/golden button art (58px below the normal sprite) when selected with joystick!
+            var src = isSelected && c.sourceRect.Y + c.sourceRect.Height * 2 <= tm.titleButtonsTexture.Height
+                ? new Rectangle(c.sourceRect.X, c.sourceRect.Y + c.sourceRect.Height, c.sourceRect.Width, c.sourceRect.Height)
+                : c.sourceRect;
+
+            b.Draw(
+                tm.titleButtonsTexture,
+                at.Center.ToVector2(),
+                src,
+                Color.White,
+                0f,
+                new Vector2(src.Width / 2f, src.Height / 2f),
+                k * pop * focusScale,
+                SpriteEffects.None,
+                0f);
+
+            if (isSelected)
+                selectedRect = at;
+
+            int idx = i;
             S.Hot(at, () =>
             {
-                if (Title != tm || TitleMenu.subMenu != null) return;
-                // Its copy on top is hidden, and hidden buttons ignore clicks: show it just for this one.
-                c.visible = true;
-                try { tm.receiveLeftClick(c.bounds.Center.X, c.bounds.Center.Y); } finally { c.visible = false; }
+                selectedIndex = idx;
+                bottomFocused = true;
+                ActivateButton(tm, c);
             }, glow: false);
+        }
+
+        // Draw Stardew's crisp native pointer hand at the corner of the joystick-selected button
+        if (selectedRect is Rectangle sel)
+        {
+            float bob = MathF.Sin(Game1.ticks / 9f) * 4f;
+            float cursorScale = Math.Max(3f, k * 0.9f);
+            b.Draw(
+                Game1.mouseCursors,
+                new Vector2(sel.Right - (int)(12 * k) + bob, sel.Bottom - (int)(12 * k) + bob),
+                new Rectangle(0, 0, 16, 16),
+                Color.White,
+                0f,
+                Vector2.Zero,
+                cursorScale,
+                SpriteEffects.None,
+                0f);
         }
     }
 

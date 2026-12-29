@@ -473,7 +473,11 @@ public class MainActivity : AppCompatActivity
             AppPaths.EnsureDirectories();
             ThemeService.EnsureDefaultThemesExtracted();
 
-            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack)
+            bool modOutdated = !string.Equals(
+                ConfigManager.Current.InstalledValleyDuoModVersion,
+                SetupService.BundledValleyDuoModVersion,
+                StringComparison.OrdinalIgnoreCase);
+            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated)
             {
                 // Run silently on startup (no spammy bottom Android Toast popups!)
                 var prog = new Progress<string>(msg => Android.Util.Log.Info("ValleyDuo.Setup", msg));

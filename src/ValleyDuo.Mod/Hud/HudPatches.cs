@@ -6,6 +6,7 @@ using System.Reflection.Emit;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
 using StardewModdingAPI;
 using StardewValley;
 using StardewValley.Extensions;
@@ -54,6 +55,7 @@ public static class HudPatches
         });
         Try("the energy and health bars", () => harmony.Patch(Need(typeof(Game1), "drawHUD"), transpiler: Mine(nameof(MoveBars), last)));
         Try("the bumpers", () => harmony.Patch(Need(typeof(Farmer), "shiftToolbar", typeof(bool)), prefix: Mine(nameof(SkipRowSwap), first)));
+        Try("the title screen joystick", () => harmony.Patch(Need(typeof(InputState), "GetGamePadState"), postfix: Mine(nameof(FilterTitlePad), last)));
 
         // Cinderbox's clock box add-on draws its touch buttons after the clock, even when the clock is skipped.
         if (helper.ModRegistry.IsLoaded("Cinderbox.DayTimeMoneyBox"))
@@ -114,6 +116,49 @@ public static class HudPatches
     static void NoClockTouch(ref bool __result) => __result &= !HidesClock;
     static void NoBuffsTouch(ref bool __result) => __result &= !HidesBuffs;
     static bool SkipRowSwap(bool right) => !(On && bumpers.Blocks(right));
+
+    /// <summary>ONLY on the main Title start screen when Valley Duo shows New/Load/Co-op/Exit on Display 2:
+    /// isolates the Left Joystick (and A while bottom screen is focused) so the Left Joystick cleanly drives
+    /// the bottom screen while the D-pad stays 100% native on the top screen. Zero effect anywhere else!</summary>
+    static void FilterTitlePad(ref GamePadState __result)
+    {
+        if (!On || TitleView.ReadingRawPad) return;
+        bool stripStick = TitleView.OwnsLeftStick;
+        bool stripA = TitleView.OwnsConfirmA;
+        if (!stripStick && !stripA) return;
+
+        var sticks = stripStick
+            ? new GamePadThumbSticks(Vector2.Zero, __result.ThumbSticks.Right)
+            : __result.ThumbSticks;
+
+        Buttons kept = 0;
+        if (!stripA && __result.IsButtonDown(Buttons.A)) kept |= Buttons.A;
+        if (__result.IsButtonDown(Buttons.B)) kept |= Buttons.B;
+        if (__result.IsButtonDown(Buttons.X)) kept |= Buttons.X;
+        if (__result.IsButtonDown(Buttons.Y)) kept |= Buttons.Y;
+        if (__result.IsButtonDown(Buttons.Start)) kept |= Buttons.Start;
+        if (__result.IsButtonDown(Buttons.Back)) kept |= Buttons.Back;
+        if (__result.IsButtonDown(Buttons.LeftShoulder)) kept |= Buttons.LeftShoulder;
+        if (__result.IsButtonDown(Buttons.RightShoulder)) kept |= Buttons.RightShoulder;
+        if (__result.IsButtonDown(Buttons.LeftStick)) kept |= Buttons.LeftStick;
+        if (__result.IsButtonDown(Buttons.RightStick)) kept |= Buttons.RightStick;
+        if (__result.IsButtonDown(Buttons.BigButton)) kept |= Buttons.BigButton;
+        if (__result.IsButtonDown(Buttons.LeftTrigger)) kept |= Buttons.LeftTrigger;
+        if (__result.IsButtonDown(Buttons.RightTrigger)) kept |= Buttons.RightTrigger;
+        if (__result.IsButtonDown(Buttons.RightThumbstickUp)) kept |= Buttons.RightThumbstickUp;
+        if (__result.IsButtonDown(Buttons.RightThumbstickDown)) kept |= Buttons.RightThumbstickDown;
+        if (__result.IsButtonDown(Buttons.RightThumbstickLeft)) kept |= Buttons.RightThumbstickLeft;
+        if (__result.IsButtonDown(Buttons.RightThumbstickRight)) kept |= Buttons.RightThumbstickRight;
+        if (!stripStick)
+        {
+            if (__result.IsButtonDown(Buttons.LeftThumbstickUp)) kept |= Buttons.LeftThumbstickUp;
+            if (__result.IsButtonDown(Buttons.LeftThumbstickDown)) kept |= Buttons.LeftThumbstickDown;
+            if (__result.IsButtonDown(Buttons.LeftThumbstickLeft)) kept |= Buttons.LeftThumbstickLeft;
+            if (__result.IsButtonDown(Buttons.LeftThumbstickRight)) kept |= Buttons.LeftThumbstickRight;
+        }
+
+        __result = new GamePadState(sticks, __result.Triggers, new GamePadButtons(kept), __result.DPad);
+    }
 
     /// <summary>drawHUD places the bars by the screen's safe area and does more besides, so only that area is changed:
     /// while the bars live on the second screen they are placed far outside the picture. Runs after other mods' changes;

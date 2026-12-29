@@ -96,7 +96,13 @@ public sealed class AndroidScreen : ISecondScreen
         var w = new Presentation(activity, display);
         // Never take key focus: the pad must keep driving the game.
         w.Window.AddFlags(WindowManagerFlags.NotFocusable);
-        var v = new ImageView(activity);
+        var v = new ImageView(activity) { Focusable = false, FocusableInTouchMode = false };
+        if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.O)
+        {
+            v.DefaultFocusHighlightEnabled = false;
+            if (w.Window?.DecorView != null)
+                w.Window.DecorView.DefaultFocusHighlightEnabled = false;
+        }
         v.SetScaleType(ImageView.ScaleType.FitXy);
         v.SetBackgroundColor(Android.Graphics.Color.Black);
         v.Touch += OnTouch;

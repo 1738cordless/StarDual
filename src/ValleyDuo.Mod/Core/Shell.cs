@@ -165,6 +165,7 @@ public sealed partial class Shell
         var now = Pick();
         if (now != current)
         {
+            if (current == title) TitleView.ClearPadOwnership();
             current = now;
             ForgetTouch();
             infoItem = null; numpadMax = 0; typing = null;

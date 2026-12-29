@@ -25,6 +25,8 @@ public sealed class SetupStatus
 /// </summary>
 public static class SetupService
 {
+    public const string BundledValleyDuoModVersion = "1.4.1";
+
     public static SetupStatus Inspect()
     {
         AppPaths.EnsureDirectories();
@@ -68,12 +70,16 @@ public static class SetupService
                 ConfigManager.Current.InstalledSmapiVersion = "4.5.2.5";
             }
 
-            // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed (preserving user config.json!)
-            if (forceReinstall || !AppPaths.HasBundledValleyDuoMod)
+            // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed & up to date (preserving user config.json!)
+            bool modNeedsUpdate = !string.Equals(
+                ConfigManager.Current.InstalledValleyDuoModVersion,
+                BundledValleyDuoModVersion,
+                StringComparison.OrdinalIgnoreCase);
+            if (forceReinstall || !AppPaths.HasBundledValleyDuoMod || modNeedsUpdate)
             {
-                progress?.Report("Installing bundled Valley Duo companion mod...");
+                progress?.Report($"Installing bundled Valley Duo companion mod v{BundledValleyDuoModVersion}...");
                 InstallBundledValleyDuoMod(assets, preserveConfig: true);
-                ConfigManager.Current.InstalledValleyDuoModVersion = "1.4.0";
+                ConfigManager.Current.InstalledValleyDuoModVersion = BundledValleyDuoModVersion;
             }
 
             // 5. Extract Essential Controls & Fixes Pack if missing

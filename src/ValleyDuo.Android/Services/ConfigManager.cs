@@ -19,7 +19,7 @@ public sealed class LauncherConfig
     public bool SetupCompleted { get; set; } = false;
     public string InstalledSmapiVersion { get; set; } = "4.5.2.5";
     public string InstalledPackVersion { get; set; } = "pack-v11";
-    public string InstalledValleyDuoModVersion { get; set; } = "1.4.0";
+    public string InstalledValleyDuoModVersion { get; set; } = "1.4.1";
 
     // Theme & UI
     public string ActiveThemeId { get; set; } = "oled_obsidian";

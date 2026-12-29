@@ -20,6 +20,13 @@ public static class HostPatches
     private static Harmony? _harmony;
     private static bool _appliedBeforeSmapi;
     private static bool _appliedAfterMods;
+    private static bool _centeredStartupCursor;
+    private static Type? _game1Type;
+    private static PropertyInfo? _activeMenuProp;
+    private static PropertyInfo? _uiViewportProp;
+    private static MethodInfo? _getMouseXMethod;
+    private static MethodInfo? _getMouseYMethod;
+    private static MethodInfo? _setMousePosMethod;
 
     public static void ApplyBeforeSmapiStart()
     {
@@ -90,6 +97,12 @@ public static class HostPatches
 
             // 4. Patch Game1.UpdateControlInput for MobileInputHook (SoManyElements / SoManyToolbars)
             var game1Type = sdvAsm.GetType("StardewValley.Game1");
+            _game1Type = game1Type;
+            _activeMenuProp = game1Type?.GetProperty("activeClickableMenu", BindingFlags.Public | BindingFlags.Static);
+            _uiViewportProp = game1Type?.GetProperty("uiViewport", BindingFlags.Public | BindingFlags.Static);
+            _getMouseXMethod = game1Type?.GetMethod("getMouseX", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            _getMouseYMethod = game1Type?.GetMethod("getMouseY", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            _setMousePosMethod = game1Type?.GetMethod("setMousePosition", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(int), typeof(int), typeof(bool) }, null);
             var updateControlInput = game1Type?.GetMethod("UpdateControlInput", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
             if (updateControlInput != null)
             {
@@ -186,6 +199,36 @@ public static class HostPatches
     {
         try
         {
+            // Move Android MonoGame's initial (0, 0) top-left cursor to screen center once on TitleMenu startup
+            if (!_centeredStartupCursor && _activeMenuProp != null && _getMouseXMethod != null && _getMouseYMethod != null && _setMousePosMethod != null)
+            {
+                var menu = _activeMenuProp.GetValue(null);
+                if (menu != null && menu.GetType().Name == "TitleMenu")
+                {
+                    int mx = (int)(_getMouseXMethod.Invoke(null, null) ?? 0);
+                    int my = (int)(_getMouseYMethod.Invoke(null, null) ?? 0);
+                    if (mx <= 2 && my <= 2)
+                    {
+                        var vpObj = _uiViewportProp?.GetValue(null);
+                        if (vpObj != null)
+                        {
+                            var vpType = vpObj.GetType();
+                            int w = (int)(vpType.GetField("Width")?.GetValue(vpObj) ?? vpType.GetProperty("Width")?.GetValue(vpObj) ?? 0);
+                            int h = (int)(vpType.GetField("Height")?.GetValue(vpObj) ?? vpType.GetProperty("Height")?.GetValue(vpObj) ?? 0);
+                            if (w > 100 && h > 100)
+                            {
+                                _setMousePosMethod.Invoke(null, new object[] { w / 2, h / 2, true });
+                                _centeredStartupCursor = true;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _centeredStartupCursor = true;
+                    }
+                }
+            }
+
             if (MobileInputHook.InvokePreInput())
                 return false;
         }

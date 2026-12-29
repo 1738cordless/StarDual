@@ -29,7 +29,7 @@ public static class ValleyDuoHubView
 
         var col = new LinearLayout(activity) { Orientation = Orientation.Vertical };
         col.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        col.AddView(UiKit.TitleText(activity, theme, "Valley Duo Companion Mod v1.4.0", 17f));
+        col.AddView(UiKit.TitleText(activity, theme, $"Valley Duo Companion Mod v{SetupService.BundledValleyDuoModVersion}", 17f));
         col.AddView(UiKit.BodyText(activity, theme,
             hasSecondDisplay
                 ? "Second display connected! Clock, gold, energy, toolbar, Almanac, Bag, Map, Farm, Chests & Shops will open automatically on Display 2."
@@ -79,7 +79,9 @@ public static class ValleyDuoHubView
         var repairBtn = UiKit.SecondaryButton(activity, theme, "Repair Bundled Mod", () =>
         {
             SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
-            activity.ShowToast("Bundled Valley Duo v1.4.0 restored (settings preserved).");
+            ConfigManager.Current.InstalledValleyDuoModVersion = SetupService.BundledValleyDuoModVersion;
+            ConfigManager.Save();
+            activity.ShowToast($"Bundled Valley Duo v{SetupService.BundledValleyDuoModVersion} restored (settings preserved).");
             activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:repair");
         }, icon: UiIconKind.Refresh, focusKey: "duo:repair");
         var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);

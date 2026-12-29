@@ -69,7 +69,9 @@ public class GameActivity : AndroidGameActivity
 
         // Build initial loading screen view
         _loadingOverlay = BuildLoadingOverlay();
+        UiKit.DisableSystemFocusWashRecursive(_loadingOverlay);
         SetContentView(_loadingOverlay);
+        UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
 
         bool useSmapi = Intent?.GetBooleanExtra(ExtraUseSmapi, ConfigManager.Current.LaunchWithSmapi) ?? true;
         StartGameAsync(useSmapi);
@@ -121,6 +123,7 @@ public class GameActivity : AndroidGameActivity
     {
         base.OnResume();
         ApplyImmersiveSystemUi();
+        UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
         _gameView?.RequestFocus();
     }
 
@@ -130,6 +133,7 @@ public class GameActivity : AndroidGameActivity
         if (hasFocus)
         {
             ApplyImmersiveSystemUi();
+            UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
             _gameView?.RequestFocus();
         }
     }
@@ -146,12 +150,20 @@ public class GameActivity : AndroidGameActivity
             return;
         }
 
-        var container = new FrameLayout(this);
+        var container = new FrameLayout(this)
+        {
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        UiKit.DisableSystemFocusWash(container);
         container.SetBackgroundColor(Android.Graphics.Color.Black);
 
         if (view.Parent is ViewGroup oldParent)
             oldParent.RemoveView(view);
         _gameView = view;
+        // CRITICAL: Disable Android's system defaultFocusHighlight on MonoGame's SurfaceView!
+        // Without this, focusing _gameView on Android 16 paints a translucent grey wash across the entire game!
+        UiKit.DisableSystemFocusWash(view);
         container.AddView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         bool isControllerOnly = string.Equals(ConfigManager.Current.ControlStyle, "ControllerOnly", StringComparison.OrdinalIgnoreCase);
@@ -162,6 +174,7 @@ public class GameActivity : AndroidGameActivity
                 Focusable = false,
                 FocusableInTouchMode = false
             };
+            UiKit.DisableSystemFocusWash(_joypadOverlay);
             container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         }
         else
@@ -177,6 +190,7 @@ public class GameActivity : AndroidGameActivity
 
         _rootOverlayHost = container;
         base.SetContentView(container);
+        UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
 
         // Ensure MonoGameAndroidGameView keeps hardware gamepad / Retroid Pocket Duo button focus!
         view.Focusable = true;
