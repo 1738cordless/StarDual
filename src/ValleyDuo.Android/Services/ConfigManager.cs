@@ -106,7 +106,27 @@ public static class ConfigManager
 
     private static LauncherConfig? _cached;
 
+    /// <summary>When the settings file was last read or written by this process.</summary>
+    private static DateTime _fileStamp;
+
     public static LauncherConfig Current => _cached ??= Load();
+
+    /// <summary>
+    /// The game runs in its own process and saves settings too (moved touch buttons, control style). Without reading
+    /// them back, the launcher's next save would undo them. Returns true if the settings were read again.
+    /// </summary>
+    public static bool ReloadIfChangedByGame()
+    {
+        try
+        {
+            if (_cached == null || !File.Exists(AppPaths.LauncherConfigFile)
+                || File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile) == _fileStamp)
+                return false;
+            Load();
+            return true;
+        }
+        catch { return false; }
+    }
 
     public static LauncherConfig Load()
     {
@@ -115,6 +135,7 @@ public static class ConfigManager
             AppPaths.EnsureDirectories();
             if (File.Exists(AppPaths.LauncherConfigFile))
             {
+                _fileStamp = File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile);
                 var json = File.ReadAllText(AppPaths.LauncherConfigFile);
                 var cfg = JsonSerializer.Deserialize<LauncherConfig>(json, JsonOpts);
                 if (cfg != null)
@@ -140,6 +161,7 @@ public static class ConfigManager
             var tmp = AppPaths.LauncherConfigFile + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(toSave, JsonOpts));
             File.Move(tmp, AppPaths.LauncherConfigFile, overwrite: true);
+            _fileStamp = File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile);
         }
         catch { }
     }

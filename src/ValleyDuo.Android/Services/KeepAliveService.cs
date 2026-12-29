@@ -106,6 +106,9 @@ public sealed class KeepAliveService : Service
         return StartCommandResult.Sticky;
     }
 
+    /// <summary>Android 15 and later allow this kind of service six hours a day, then crash the app if it doesn't stop.</summary>
+    public override void OnTimeout(int startId, ForegroundService fgsType) => StopSelf();
+
     public override void OnDestroy()
     {
         IsRunning = false;

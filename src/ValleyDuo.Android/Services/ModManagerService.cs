@@ -8,8 +8,6 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using SharpCompress.Archives;
-using SharpCompress.Common;
 
 namespace ValleyDuo.Services;
 
@@ -262,8 +260,9 @@ public static class ModManagerService
 
         var newPath = Path.Combine(parent, newName);
         if (string.Equals(mod.FolderPath, newPath, StringComparison.Ordinal)) return true;
+        // A second copy of the mod is in the way. It may hold other settings, so move it to the backups instead of deleting it.
         if (Directory.Exists(newPath))
-            Directory.Delete(newPath, true);
+            ModInstaller.MoveAside(newPath, AppPaths.ReplacedMods);
 
         Directory.Move(mod.FolderPath, newPath);
         mod.FolderPath = newPath;
@@ -280,91 +279,39 @@ public static class ModManagerService
 
     /// <summary>
     /// Installs any mod archive (.zip, .7z, .rar, .tar.gz) cleanly into desktop/Mods/.
-    /// Preserves existing config.json files on upgrade and handles nested wrapper folders automatically.
+    /// Updates a mod in place wherever it is installed, and keeps its settings. See <see cref="ModInstaller"/>.
     /// </summary>
     public static async Task<List<string>> InstallModArchiveAsync(
         Stream archiveStream,
         string fileName,
         IProgress<string>? progress = null,
         CancellationToken ct = default)
-    {
-        return await Task.Run(() =>
+        => (await InstallModArchiveDetailedAsync(archiveStream, fileName, progress, ct)).Installed;
+
+    /// <summary>Like <see cref="InstallModArchiveAsync"/>, but also returns notes the player should see.</summary>
+    public static Task<ModInstallResult> InstallModArchiveDetailedAsync(
+        Stream archiveStream,
+        string fileName,
+        IProgress<string>? progress = null,
+        CancellationToken ct = default)
+        => Task.Run(() =>
         {
             AppPaths.EnsureDirectories();
-            var staging = Path.Combine(AppPaths.Updates, "mod_stage_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(staging);
-
+            var work = Path.Combine(AppPaths.Updates, "mod_stage_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
             try
             {
-                progress?.Report($"Extracting {fileName}...");
-                var tempArchive = Path.Combine(staging, fileName);
-                using (var fs = File.Create(tempArchive))
+                // A fixed name: the real one can hold characters that Android's storage refuses.
+                var archive = Path.Combine(work, "download.bin");
+                using (var fs = File.Create(archive))
                     archiveStream.CopyTo(fs);
-
-                var extractDir = Path.Combine(staging, "extracted");
-                Directory.CreateDirectory(extractDir);
-
-                using (var archive = ArchiveFactory.OpenArchive(tempArchive))
-                {
-                    foreach (var entry in archive.Entries)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        if (entry.IsDirectory) continue;
-                        var key = (entry.Key ?? "").Replace('\\', '/').TrimStart('/');
-                        if (string.IsNullOrWhiteSpace(key) || key.Contains("__MACOSX") || key.Contains(".."))
-                            continue;
-                        var dest = Path.Combine(extractDir, key.Replace('/', Path.DirectorySeparatorChar));
-                        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                        entry.WriteToFile(dest, new ExtractionOptions { ExtractFullPath = false, Overwrite = true });
-                    }
-                }
-
-                // Locate all directories containing manifest.json
-                var manifests = Directory.GetFiles(extractDir, "manifest.json", SearchOption.AllDirectories);
-                if (manifests.Length == 0)
-                    throw new InvalidDataException("No SMAPI 'manifest.json' was found inside this archive.");
-
-                var installedNames = new List<string>();
-                foreach (var manifestFile in manifests)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var modSrcDir = Path.GetDirectoryName(manifestFile)!;
-                    var modFolderName = Path.GetFileName(modSrcDir);
-                    if (modFolderName.Equals("extracted", StringComparison.OrdinalIgnoreCase))
-                        modFolderName = Path.GetFileNameWithoutExtension(fileName);
-
-                    var targetDir = Path.Combine(AppPaths.Mods, modFolderName);
-                    string? preservedConfig = null;
-                    var existingConfig = Path.Combine(targetDir, "config.json");
-                    if (File.Exists(existingConfig))
-                    {
-                        try { preservedConfig = File.ReadAllText(existingConfig); } catch { }
-                    }
-
-                    // Overwrite cleanly even if manifest version matches (Cinderbox 0.8 fix)
-                    CopyFolderOverwrite(modSrcDir, targetDir);
-
-                    if (preservedConfig != null && !File.Exists(existingConfig))
-                    {
-                        try { File.WriteAllText(existingConfig, preservedConfig); } catch { }
-                    }
-                    else if (preservedConfig != null)
-                    {
-                        try { File.WriteAllText(existingConfig, preservedConfig); } catch { }
-                    }
-
-                    installedNames.Add(modFolderName);
-                }
-
-                progress?.Report($"Installed {installedNames.Count} mod(s): {string.Join(", ", installedNames)}");
-                return installedNames;
+                return ModInstaller.Install(archive, fileName, AppPaths.Mods, work, AppPaths.ReplacedMods, progress, ct);
             }
             finally
             {
-                try { Directory.Delete(staging, true); } catch { }
+                try { Directory.Delete(work, true); } catch { }
             }
         }, ct);
-    }
 
     // ==================== Nexus Mods API v1 ====================
 
@@ -618,18 +565,6 @@ public static class ModManagerService
             Endorsements = el.TryGetProperty("endorsement_count", out var ec) && ec.ValueKind == JsonValueKind.Number ? ec.GetInt64() : 0,
             UniqueDownloads = el.TryGetProperty("mod_unique_downloads", out var ud) && ud.ValueKind == JsonValueKind.Number ? ud.GetInt64() : 0,
         };
-    }
-
-    private static void CopyFolderOverwrite(string sourceDir, string targetDir)
-    {
-        Directory.CreateDirectory(targetDir);
-        foreach (var file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
-        {
-            var rel = Path.GetRelativePath(sourceDir, file);
-            var dest = Path.Combine(targetDir, rel);
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(file, dest, overwrite: true);
-        }
     }
 
     private static bool TryGetPropertyCI(JsonElement obj, string name, out JsonElement val)
