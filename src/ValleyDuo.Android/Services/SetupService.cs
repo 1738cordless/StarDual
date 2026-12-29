@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -220,17 +221,19 @@ public static class SetupService
     /// <summary>
     /// One-tap copy of Desktop GameFiles (and optionally Saves & Mods) from an existing
     /// Cinderbox installation at /storage/emulated/0/StardewValley/desktop/ into Valley Duo.
-    /// Never modifies or deletes Cinderbox's files.
+    /// Never modifies or deletes Cinderbox's files. Returns saves that were not copied because Valley Duo
+    /// already has a different save with the same name.
     /// </summary>
-    public static async Task ImportFromCinderboxAsync(
+    public static async Task<List<string>> ImportFromCinderboxAsync(
         bool includeGameFiles,
         bool includeSaves,
         bool includeMods,
         IProgress<string>? progress = null,
         CancellationToken ct = default)
     {
-        await Task.Run(() =>
+        return await Task.Run(async () =>
         {
+            var keptExisting = new List<string>();
             AppPaths.EnsureDirectories();
             if (includeGameFiles && Directory.Exists(AppPaths.CinderboxGameFiles))
             {
@@ -240,7 +243,7 @@ public static class SetupService
             if (includeSaves && Directory.Exists(AppPaths.CinderboxSaves))
             {
                 progress?.Report("Importing Saves from Cinderbox (keeping existing saves safe)...");
-                CopyDirectory(AppPaths.CinderboxSaves, AppPaths.Saves, overwrite: false, progress, ct);
+                keptExisting = await SaveManagerService.ImportMissingSavesAsync(AppPaths.CinderboxSaves, progress, ct);
             }
             if (includeMods && Directory.Exists(AppPaths.CinderboxMods))
             {
@@ -258,6 +261,7 @@ public static class SetupService
                 }
             }
             progress?.Report("Import from Cinderbox complete!");
+            return keptExisting;
         }, ct);
     }
 
