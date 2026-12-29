@@ -41,6 +41,8 @@ public sealed class ModPreview : FrameLayout
     private RecyclerView _pictures = null!;
     private PictureAdapter _pictureAdapter = null!;
     private TextView _counter = null!;
+    private TextView _letter = null!;
+    private ModImageView _standIn = null!;
     private LinearLayout _buttons = null!;
     private ScrollView _reader = null!;
     private LinearLayout _facts = null!;
@@ -69,8 +71,8 @@ public sealed class ModPreview : FrameLayout
         {
             if (Handle == IntPtr.Zero || _closing || page.Width == 0) return;
             bool wide = page.Width > page.Height;
-            int w = Math.Min((int)(page.Width * (wide ? 0.84f : 0.92f)), Dp(wide ? 720 : 480));
-            int h = Math.Min((int)(page.Height * (wide ? 0.84f : 0.8f)), Dp(wide ? 400 : 680));
+            int w = Math.Min((int)(page.Width * (wide ? 0.8f : 0.92f)), Dp(wide ? 720 : 480));
+            int h = Math.Min((int)(page.Height * (wide ? 0.82f : 0.8f)), Dp(wide ? 400 : 680));
             _panel.LayoutParameters = new LayoutParams(w, h, GravityFlags.Center);
             BuildFrame(wide, w);
             Fill();
@@ -198,10 +200,23 @@ public sealed class ModPreview : FrameLayout
         gallery.SetBackgroundColor(_theme.Parse(_theme.SurfaceElevated));
         gallery.Foreground = FocusRing(0);
         gallery.Click += (_, _) => TurnPicture(1, wrap: true);
+        // Until the first full-size picture arrives, show the card's own cover, or a letter when there is none.
+        _letter = new TextView(_activity) { TextSize = 46f, Gravity = GravityFlags.Center };
+        _letter.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        _letter.SetTextColor(UiKit.BlendColors(_theme.Parse(_theme.SurfaceElevated), _theme.Parse(_theme.TextMuted), 0.55f));
+        gallery.AddView(_letter, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        _standIn = new ModImageView(_activity);
+        _standIn.SetScaleType(ImageView.ScaleType.FitCenter);
+        _standIn.Loaded = (_, _) => _letter.Visibility = ViewStates.Invisible;
+        gallery.AddView(_standIn, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         _pictures = new RecyclerView(_activity) { HorizontalScrollBarEnabled = false, Focusable = false };
         _pictures.SetLayoutManager(new LinearLayoutManager(_activity, LinearLayoutManager.Horizontal, false));
         _pictures.SetItemAnimator(null);
-        _pictureAdapter = new PictureAdapter(leftWidth);
+        _pictureAdapter = new PictureAdapter(leftWidth, () =>
+        {
+            _letter.Visibility = ViewStates.Invisible;
+            _standIn.Visibility = ViewStates.Invisible;
+        });
         _pictures.SetAdapter(_pictureAdapter);
         new PagerSnapHelper().AttachToRecyclerView(_pictures);
         _pictures.AddOnScrollListener(new PageListener(this));
@@ -270,7 +285,12 @@ public sealed class ModPreview : FrameLayout
     {
         var pictures = _details?.Images.Count > 0 ? _details.Images
             : _entry.Nexus?.PictureUrl is { Length: > 0 } cover ? new List<string> { cover } : new List<string>();
-        _pictureAdapter.Show(pictures, _entry.Name);
+        if (_pictureAdapter.Show(pictures, _entry.Name))
+        {
+            _letter.Text = _entry.Name.Length > 0 ? _entry.Name[..1].ToUpperInvariant() : "";
+            _letter.Visibility = _standIn.Visibility = ViewStates.Visible;
+            _standIn.Load(ModCard.CoverUrl(_entry.Nexus), _page.CoverWidth);
+        }
         _pictures.ScrollToPosition(Math.Min(_picture, Math.Max(0, pictures.Count - 1)));
         UpdateCounter();
         FillFacts();
@@ -380,7 +400,7 @@ public sealed class ModPreview : FrameLayout
         if (requirements.Count > 0)
         {
             int missing = requirements.Count(r => !r.Met);
-            var heading = UiKit.TitleText(_activity, _theme, missing == 0 ? "Needs these mods" : $"Needs these mods ({missing} to sort out)", 13f);
+            var heading = UiKit.TitleText(_activity, _theme, missing == 0 ? "Needs these mods" : $"Needs these mods ({missing} missing or off)", 13f);
             heading.SetPadding(0, Dp(6), 0, Dp(6));
             _notes.AddView(heading);
             foreach (var r in requirements) _notes.AddView(RequirementRow(r));
@@ -610,24 +630,35 @@ public sealed class ModPreview : FrameLayout
         private List<string> _urls = new();
         private string _name = "";
 
-        public PictureAdapter(int width) => _width = width;
+        private readonly Action _loaded;
+
+        public PictureAdapter(int width, Action loaded)
+        {
+            _width = width;
+            _loaded = loaded;
+        }
+
         public override int ItemCount => _urls.Count;
 
-        public void Show(List<string> urls, string name)
+        /// <returns>Whether this started a new set of pictures, instead of adding to the one on screen.</returns>
+        public bool Show(List<string> urls, string name)
         {
+            bool newMod = name != _name;
             _name = name;
             // The cover is already on screen when the rest of the pictures arrive, so leave it alone.
             bool grew = _urls.Count > 0 && urls.Count > _urls.Count && _urls.SequenceEqual(urls.Take(_urls.Count));
             int had = _urls.Count;
-            if (_urls.SequenceEqual(urls)) return;
+            if (_urls.SequenceEqual(urls)) return newMod;
             _urls = urls.ToList();
             if (grew) NotifyItemRangeInserted(had, urls.Count - had); else NotifyDataSetChanged();
+            return newMod;
         }
 
         public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
         {
             var image = new ModImageView(parent.Context!) { LayoutParameters = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent) };
             image.SetScaleType(ImageView.ScaleType.FitCenter);
+            image.Loaded = (_, _) => _loaded();
             return new PictureHolder(image);
         }
 
