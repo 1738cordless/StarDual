@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Android.App;
 using Android.Content;
 using Android.Graphics;
@@ -146,6 +145,11 @@ public sealed class LauncherSecondScreen
         });
     }
 
+    private void RefreshLast()
+    {
+        if (_presentation is { IsShowing: true }) ShowOrRefresh(_lastSection);
+    }
+
     private Display? FindSecondaryDisplay()
     {
         var dm = _activity.GetSystemService(Context.DisplayService) as DisplayManager;
@@ -287,10 +291,10 @@ public sealed class LauncherSecondScreen
 
         if (_telemetryText != null)
         {
-            int activeMods = ModManagerService.ScanInstalledMods().Count(m => m.IsEnabled);
-            int savesCount = SaveManagerService.ListSaves().Count;
+            var home = HomeSnapshot.Latest;
+            HomeSnapshot.Refresh(RefreshLast);
             string steamTag = SteamAuthService.IsSignedIn ? $"Steam: {SteamAuthService.SignedInAccount}" : "Steam: Not Linked";
-            _telemetryText.Text = $"SMAPI {ConfigManager.Current.InstalledSmapiVersion}   •   {activeMods} Active Mods   •   {savesCount} Saves   •   {steamTag}";
+            _telemetryText.Text = $"SMAPI {ConfigManager.Current.InstalledSmapiVersion}   •   {home.ModsOn} Active Mods   •   {home.Farms} Saves   •   {steamTag}";
         }
     }
 }

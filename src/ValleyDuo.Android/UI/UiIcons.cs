@@ -14,6 +14,8 @@ public enum UiIconKind
     Saves,
     Log,
     Settings,
+    Account,
+    Sprout,
     Artwork,
     Back,
     Plus,
@@ -115,19 +117,19 @@ public static class UiIcons
                 }
                 case UiIconKind.Mods:
                 {
-                    // Clean 2x2 rounded tiles with subtle soft fill
-                    float g = s * 0.14f;
-                    float r = s * 0.09f;
-                    float box = s * 0.30f;
-                    var r1 = new RectF(g, g, g + box, g + box);
-                    var r2 = new RectF(s - g - box, g, s - g, g + box);
-                    var r3 = new RectF(g, s - g - box, g + box, s - g);
-                    var r4 = new RectF(s - g - box, s - g - box, s - g, s - g);
-                    canvas.DrawRoundRect(r1, r, r, softFill);
-                    canvas.DrawRoundRect(r1, r, r, stroke);
-                    canvas.DrawRoundRect(r2, r, r, stroke);
-                    canvas.DrawRoundRect(r3, r, r, stroke);
-                    canvas.DrawRoundRect(r4, r, r, fill);
+                    // Puzzle piece
+                    using var p = new Path();
+                    p.MoveTo(s * 0.20f, s * 0.38f);
+                    p.LineTo(s * 0.36f, s * 0.38f);
+                    p.CubicTo(s * 0.30f, s * 0.18f, s * 0.58f, s * 0.18f, s * 0.52f, s * 0.38f);
+                    p.LineTo(s * 0.74f, s * 0.38f);
+                    p.LineTo(s * 0.74f, s * 0.54f);
+                    p.CubicTo(s * 0.92f, s * 0.48f, s * 0.92f, s * 0.76f, s * 0.74f, s * 0.70f);
+                    p.LineTo(s * 0.74f, s * 0.84f);
+                    p.LineTo(s * 0.20f, s * 0.84f);
+                    p.Close();
+                    canvas.DrawPath(p, softFill);
+                    canvas.DrawPath(p, stroke);
                     break;
                 }
                 case UiIconKind.DualScreen:
@@ -143,37 +145,58 @@ public static class UiIcons
                 }
                 case UiIconKind.Saves:
                 {
+                    // Cloud with a tick
                     using var p = new Path();
-                    p.MoveTo(s * 0.28f, s * 0.72f);
-                    p.LineTo(s * 0.74f, s * 0.72f);
-                    p.CubicTo(s * 0.87f, s * 0.72f, s * 0.89f, s * 0.48f, s * 0.73f, s * 0.46f);
-                    p.CubicTo(s * 0.71f, s * 0.25f, s * 0.42f, s * 0.22f, s * 0.36f, s * 0.41f);
-                    p.CubicTo(s * 0.18f, s * 0.41f, s * 0.14f, s * 0.72f, s * 0.28f, s * 0.72f);
+                    p.MoveTo(s * 0.28f, s * 0.76f);
+                    p.LineTo(s * 0.72f, s * 0.76f);
+                    p.CubicTo(s * 0.90f, s * 0.76f, s * 0.92f, s * 0.50f, s * 0.73f, s * 0.47f);
+                    p.CubicTo(s * 0.70f, s * 0.22f, s * 0.40f, s * 0.20f, s * 0.34f, s * 0.42f);
+                    p.CubicTo(s * 0.12f, s * 0.42f, s * 0.10f, s * 0.76f, s * 0.28f, s * 0.76f);
                     p.Close();
                     canvas.DrawPath(p, softFill);
                     canvas.DrawPath(p, stroke);
+                    using var tick = new Path();
+                    tick.MoveTo(s * 0.40f, s * 0.58f);
+                    tick.LineTo(s * 0.48f, s * 0.66f);
+                    tick.LineTo(s * 0.62f, s * 0.51f);
+                    canvas.DrawPath(tick, stroke);
                     break;
                 }
                 case UiIconKind.Log:
                 {
-                    var box = new RectF(s * 0.15f, s * 0.16f, s * 0.85f, s * 0.84f);
-                    canvas.DrawRoundRect(box, s * 0.12f, s * 0.12f, softFill);
-                    canvas.DrawRoundRect(box, s * 0.12f, s * 0.12f, stroke);
-                    canvas.DrawLine(s * 0.30f, s * 0.40f, s * 0.43f, s * 0.51f, stroke);
-                    canvas.DrawLine(s * 0.43f, s * 0.51f, s * 0.30f, s * 0.62f, stroke);
-                    canvas.DrawLine(s * 0.52f, s * 0.62f, s * 0.70f, s * 0.62f, stroke);
+                    // Page with a folded corner
+                    using var p = new Path();
+                    p.MoveTo(s * 0.26f, s * 0.14f);
+                    p.LineTo(s * 0.60f, s * 0.14f);
+                    p.LineTo(s * 0.76f, s * 0.30f);
+                    p.LineTo(s * 0.76f, s * 0.86f);
+                    p.LineTo(s * 0.26f, s * 0.86f);
+                    p.Close();
+                    canvas.DrawPath(p, softFill);
+                    canvas.DrawPath(p, stroke);
+                    canvas.DrawLine(s * 0.38f, s * 0.46f, s * 0.64f, s * 0.46f, stroke);
+                    canvas.DrawLine(s * 0.38f, s * 0.58f, s * 0.64f, s * 0.58f, stroke);
+                    canvas.DrawLine(s * 0.38f, s * 0.7f, s * 0.54f, s * 0.7f, stroke);
                     break;
                 }
                 case UiIconKind.Settings:
                 {
-                    // Clean precision settings sliders
-                    canvas.DrawLine(s * 0.16f, s * 0.27f, s * 0.84f, s * 0.27f, stroke);
-                    canvas.DrawLine(s * 0.16f, s * 0.50f, s * 0.84f, s * 0.50f, stroke);
-                    canvas.DrawLine(s * 0.16f, s * 0.73f, s * 0.84f, s * 0.73f, stroke);
-                    float kr = s * 0.095f;
-                    canvas.DrawCircle(s * 0.35f, s * 0.27f, kr, fill);
-                    canvas.DrawCircle(s * 0.66f, s * 0.50f, kr, fill);
-                    canvas.DrawCircle(s * 0.44f, s * 0.73f, kr, fill);
+                    // Gear: eight teeth around a hub
+                    using var p = new Path();
+                    for (int tooth = 0; tooth < 8; tooth++)
+                    {
+                        foreach (var (turn, reach) in new[] { (-13.0, 0.30), (-8.5, 0.40), (8.5, 0.40), (13.0, 0.30) })
+                        {
+                            double a = (tooth * 45 - 90 + turn) * Math.PI / 180.0;
+                            float px = s * (float)(0.5 + reach * Math.Cos(a));
+                            float py = s * (float)(0.5 + reach * Math.Sin(a));
+                            if (p.IsEmpty) p.MoveTo(px, py); else p.LineTo(px, py);
+                        }
+                    }
+                    p.Close();
+                    canvas.DrawPath(p, softFill);
+                    canvas.DrawPath(p, stroke);
+                    canvas.DrawCircle(s * 0.5f, s * 0.5f, s * 0.12f, stroke);
                     break;
                 }
                 case UiIconKind.Artwork:
@@ -198,6 +221,35 @@ public static class UiIcons
                     p.LineTo(s * 0.32f, s * 0.50f);
                     p.LineTo(s * 0.62f, s * 0.80f);
                     canvas.DrawPath(p, stroke);
+                    break;
+                }
+                case UiIconKind.Account:
+                {
+                    canvas.DrawCircle(s * 0.50f, s * 0.34f, s * 0.16f, softFill);
+                    canvas.DrawCircle(s * 0.50f, s * 0.34f, s * 0.16f, stroke);
+                    using var p = new Path();
+                    p.MoveTo(s * 0.20f, s * 0.84f);
+                    p.CubicTo(s * 0.20f, s * 0.54f, s * 0.80f, s * 0.54f, s * 0.80f, s * 0.84f);
+                    canvas.DrawPath(p, stroke);
+                    break;
+                }
+                case UiIconKind.Sprout:
+                {
+                    using var p = new Path();
+                    p.MoveTo(s * 0.50f, s * 0.56f);
+                    p.CubicTo(s * 0.50f, s * 0.34f, s * 0.32f, s * 0.28f, s * 0.16f, s * 0.28f);
+                    p.CubicTo(s * 0.16f, s * 0.48f, s * 0.30f, s * 0.58f, s * 0.50f, s * 0.56f);
+                    p.Close();
+                    canvas.DrawPath(p, softFill);
+                    canvas.DrawPath(p, stroke);
+                    using var leaf = new Path();
+                    leaf.MoveTo(s * 0.50f, s * 0.48f);
+                    leaf.CubicTo(s * 0.50f, s * 0.28f, s * 0.66f, s * 0.18f, s * 0.84f, s * 0.18f);
+                    leaf.CubicTo(s * 0.84f, s * 0.40f, s * 0.68f, s * 0.50f, s * 0.50f, s * 0.48f);
+                    leaf.Close();
+                    canvas.DrawPath(leaf, softFill);
+                    canvas.DrawPath(leaf, stroke);
+                    canvas.DrawLine(s * 0.50f, s * 0.48f, s * 0.50f, s * 0.86f, stroke);
                     break;
                 }
                 case UiIconKind.Plus:
