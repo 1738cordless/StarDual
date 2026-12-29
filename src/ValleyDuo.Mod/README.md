@@ -51,6 +51,8 @@ While a menu is open on the top screen the bumpers belong to that menu. LT and R
   **Aim** (tap a tile to use what you're holding) and **Settings**.
 - Chests, shops, the shipping bin, geodes, the museum, the forge, tailoring, bundles, questions, level-ups and the
   end of the day open here by themselves. The normal menu stays on the top screen, so a controller works as before.
+- **Shipping bin:** the amount and *Ship* buttons are down here from the moment the bin opens, instead of on the top screen.
+  Pick an item on either screen. With a controller, A picks it and A again ships the amount shown.
 
 Swipe sideways over a page to turn it. Tap a toolbar slot to hold it. Hold an item for its details. Holding food? *Eat* is next to it; it asks for a second tap.
 Stand next to a villager and their hearts, today's gift and whether you've talked show at the side.

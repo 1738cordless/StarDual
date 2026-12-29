@@ -80,6 +80,7 @@ public sealed class ModEntry : Mod
     void OnLaunched(object sender, GameLaunchedEventArgs e)
     {
         HudPatches.Apply(new Harmony(ModManifest.UniqueID), Monitor, Helper, config, bumpers, () => !closing && screen.Ready);
+        BinControls.Apply(new Harmony(ModManifest.UniqueID), Monitor, Helper, shell, () => !closing && screen.Ready);
         ConfigMenu.Register(Helper, ModManifest, config, shell);
         try { screen.Open(); }
         catch (Exception ex) { Monitor.Log($"Couldn't open the second screen: {ex}", LogLevel.Error); }
@@ -90,6 +91,7 @@ public sealed class ModEntry : Mod
     void OnTicked(object sender, UpdateTickedEventArgs e)
     {
         if (standingAside || closing || !Main) return;
+        BinControls.Tick();
         if (Game1.quit) { closing = true; screen.Close(endApp: true); return; }
         if (!screen.Ready) { shell.TopIsWhole(); return; }
         if (Shell.BetweenNightMenus) return;
