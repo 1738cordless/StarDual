@@ -89,6 +89,10 @@ public static class AppPaths
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/config.json</summary>
     public static string LauncherConfigFile => Path.Combine(Internal, "config.json");
 
+    /// <summary>Encrypted Steam sign-in, in app-private storage that other apps can't read and backups skip.</summary>
+    public static string SteamSessionFile =>
+        Path.Combine(Android.App.Application.Context.NoBackupFilesDir!.AbsolutePath, "steam-session.bin");
+
     /// <summary>SMAPI latest log file.</summary>
     public static string SmapiLatestLog => Path.Combine(Logs, "SMAPI-latest.txt");
 
