@@ -132,13 +132,14 @@ internal static class HapticCues
 
     // Hits
     private static readonly HapticEffect Dig = new((28, 0.60f));
-    private static readonly HapticEffect Chop = new((30, 0.75f), (20, 0.30f));
+    private static readonly HapticEffect Chop = new((34, 0.95f), (28, 0.50f), (24, 0.22f));
     private static readonly HapticEffect Strike = new((24, 0.85f), (14, 0.25f));
     private static readonly HapticEffect Hit = new((28, 0.70f));
     private static readonly HapticEffect Crit = new((26, 0.95f), (30, 0f), (22, 0.60f));
     private static readonly HapticEffect Break = new((30, 0.90f), (25, 0.45f), (25, 0.20f));
     private static readonly HapticEffect Hurt = new((60, 1f), (50, 0.50f), (40, 0.25f));
-    private static readonly HapticEffect Crack = new((30, 0.70f), (50, 0f), (40, 0.50f));
+    // Comes in the same tick as the last chop, so it has to be stronger than one or it is never felt.
+    private static readonly HapticEffect Crack = new((38, 1f), (30, 0.45f), (45, 0f), (45, 0.70f), (40, 0.30f));
     private static readonly HapticEffect Fall = new((70, 1f), (60, 0.60f), (70, 0.35f), (70, 0.15f));
 
     // Fishing
