@@ -12,9 +12,9 @@ namespace ValleyDuo.UI;
 /// </summary>
 public static class HomeArt
 {
-    private const int BlurHeight = 90;
+    private const int BlurHeight = 90, SoftHeight = 270;
 
-    private static Bitmap? _farm, _blurred, _blurredFrom;
+    private static Bitmap? _farm, _blurred, _blurredFrom, _soft, _softFrom;
 
     public static Drawable Picture(Context ctx)
     {
@@ -31,7 +31,7 @@ public static class HomeArt
         var from = SteamGridDbService.LoadHeroBitmap() ?? Farm(ctx);
         if (_blurred == null || !ReferenceEquals(_blurredFrom, from))
         {
-            _blurred = Blur(from);
+            _blurred = Blur(from, BlurHeight);
             _blurredFrom = from;
         }
         var picture = new BitmapDrawable(ctx.Resources, _blurred);
@@ -39,15 +39,29 @@ public static class HomeArt
         return picture;
     }
 
+    /// <summary>Only slightly out of focus, for a screen that shows nothing but the picture.</summary>
+    public static Drawable Soft(Context ctx)
+    {
+        var from = SteamGridDbService.LoadHeroBitmap() ?? Farm(ctx);
+        if (_soft == null || !ReferenceEquals(_softFrom, from))
+        {
+            _soft = Blur(from, SoftHeight);
+            _softFrom = from;
+        }
+        var picture = new BitmapDrawable(ctx.Resources, _soft);
+        picture.SetFilterBitmap(true);
+        return picture;
+    }
+
     private static Bitmap Farm(Context ctx)
         => _farm ??= BitmapFactory.DecodeResource(ctx.Resources, Resource.Drawable.home_farm, new BitmapFactory.Options { InScaled = false })!;
 
-    private static Bitmap Blur(Bitmap source)
+    private static Bitmap Blur(Bitmap source, int height)
     {
         // Halving step by step, because shrinking a large picture in one go skips most of its pixels.
         var small = source;
-        while (small.Height > BlurHeight * 2) small = Shrink(small, small.Height / 2, source);
-        if (small.Height > BlurHeight) small = Shrink(small, BlurHeight, source);
+        while (small.Height > height * 2) small = Shrink(small, small.Height / 2, source);
+        if (small.Height > height) small = Shrink(small, height, source);
 
         int w = small.Width, h = small.Height;
         var pixels = new int[w * h];
