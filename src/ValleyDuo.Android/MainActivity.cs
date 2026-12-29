@@ -57,6 +57,8 @@ public class MainActivity : AppCompatActivity
     private Dialog? _screenOffDialog;
     private bool _bootstrapped;
     private bool _updatePopupShownThisSession;
+    private int _renderedTab = -1;
+    private bool _launching;
 
     // Left stick and D-pad navigation
     private readonly UiKit.StickNavigator _stickNav;
@@ -95,12 +97,16 @@ public class MainActivity : AppCompatActivity
     protected override void OnResume()
     {
         base.OnResume();
+        ComeBackFromGame();
         ApplyImmersiveFullscreen();
         if (HasStoragePermission() && ConfigManager.ReloadIfChangedByGame())
             RebuildShellUi(preserveState: true);
         ApplyKeepRunningState();
         if (HasStoragePermission() && !_bootstrapped)
             BootstrapOnStartupAsync();
+        // The farm, mods and log can all be different after playing.
+        if (_currentTab == 0 && HasStoragePermission())
+            HomeSnapshot.Refresh(OnHomeSnapshotChanged);
         RefreshLauncherSecondScreen();
     }
 
@@ -271,7 +277,7 @@ public class MainActivity : AppCompatActivity
                 var cur = CurrentFocus;
                 if (cur != null && cur is not EditText && cur.Clickable)
                 {
-                    cur.PerformClick();
+                    UiMotion.ClickWithPress(cur);
                     return true;
                 }
             }
@@ -457,6 +463,7 @@ public class MainActivity : AppCompatActivity
                         _pendingAppUpdate = upd;
                         RunOnUiThread(() =>
                         {
+                            OnHomeSnapshotChanged();
                             if (!_updatePopupShownThisSession && !IsFinishing && !IsDestroyed)
                             {
                                 _updatePopupShownThisSession = true;
@@ -600,6 +607,11 @@ public class MainActivity : AppCompatActivity
         RebuildShellUi(preserveState: false, explicitFocusKey: _returnHomeFocusKey);
     }
 
+    public void OnHomeSnapshotChanged()
+    {
+        if (_currentTab == 0 && !IsFinishing && !IsDestroyed) RefreshCurrentTab(preserveState: true);
+    }
+
     public void RefreshCurrentTab(bool preserveState = true, string? explicitFocusKey = null)
     {
         if (_contentHost == null) return;
@@ -613,8 +625,6 @@ public class MainActivity : AppCompatActivity
     {
         if (_contentHost == null) return;
         var theme = ThemeService.Active;
-        _contentHost.RemoveAllViews();
-
         bool prevSuppress = UiKit.SuppressEntranceAnimations;
         UiKit.SuppressEntranceAnimations = preserveState;
         View screen;
@@ -642,18 +652,10 @@ public class MainActivity : AppCompatActivity
         {
             scrollContent.AddView(BuildSubPageTopBar(theme), 0);
         }
-        _contentHost.AddView(screen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-
-        if (!preserveState)
-        {
-            screen.Alpha = 0f;
-            screen.TranslationY = UiKit.Dp(this, 8);
-            screen.Animate()
-                ?.Alpha(1f).TranslationY(0f)
-                .SetDuration(175)
-                .SetInterpolator(new DecelerateInterpolator(1.6f))
-                .Start();
-        }
+        var move = preserveState || _renderedTab < 0 || _renderedTab == _currentTab ? PageMove.None
+            : _currentTab == 0 ? PageMove.Back : PageMove.Forward;
+        _renderedTab = _currentTab;
+        UiMotion.SwapPage(_contentHost, screen, move);
 
         // Restore exact ScrollY & FocusKey BEFORE the first frame paints (ZERO flash or jump!)
         var scrollRef = _activeScrollView;
@@ -831,7 +833,24 @@ public class MainActivity : AppCompatActivity
 
         var intent = new Intent(this, typeof(GameActivity));
         intent.PutExtra(GameActivity.ExtraUseSmapi, useSmapi);
-        StartActivity(intent);
+
+        if (_launching) return;
+        _launching = true;
+        if (_shellRoot == null || !UiMotion.Enabled)
+        {
+            StartActivity(intent);
+            return;
+        }
+        // Fade to the black that the game's loading screen starts with, so the two run into each other.
+        _shellRoot.Animate()?.Alpha(0f).SetDuration(200).Start();
+        _shellRoot.PostDelayed(() => StartActivity(intent), 200);
+    }
+
+    private void ComeBackFromGame()
+    {
+        if (!_launching) return;
+        _launching = false;
+        _shellRoot?.Animate()?.Alpha(1f).SetDuration(260).Start();
     }
 
     // ==================== Built-in SteamGridDB Artwork Scraper Modal ====================
