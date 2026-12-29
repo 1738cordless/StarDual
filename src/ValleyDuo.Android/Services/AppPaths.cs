@@ -99,6 +99,10 @@ public static class AppPaths
     public static string SteamSessionFile =>
         Path.Combine(Android.App.Application.Context.NoBackupFilesDir!.AbsolutePath, "steam-session.bin");
 
+    /// <summary>Encrypted Nexus Mods and SteamGridDB keys, in the same private place.</summary>
+    public static string ApiKeysFile =>
+        Path.Combine(Android.App.Application.Context.NoBackupFilesDir!.AbsolutePath, "api-keys.bin");
+
     /// <summary>SMAPI latest log file.</summary>
     public static string SmapiLatestLog => Path.Combine(Logs, "SMAPI-latest.txt");
 

@@ -17,7 +17,8 @@ namespace ValleyDuo;
 public sealed class AndroidScreen : ISecondScreen
 {
     readonly IMonitor monitor;
-    readonly ConcurrentQueue<TouchPoint> touches = new();
+    const int LateMs = 700;
+    readonly ConcurrentQueue<(TouchPoint point, long at)> touches = new();
     readonly object gate = new();
 
     Activity activity;
@@ -126,7 +127,7 @@ public sealed class AndroidScreen : ISecondScreen
             MotionEventActions.Cancel => TouchKind.Cancel,
             _ => (TouchKind?)null,
         };
-        if (kind is TouchKind k) touches.Enqueue(new(k, e.Event.GetX() / v.Width, e.Event.GetY() / v.Height));
+        if (kind is TouchKind k) touches.Enqueue((new(k, e.Event.GetX() / v.Width, e.Event.GetY() / v.Height), e.Event.EventTime));
     }
 
     /// <summary>Twice a second on Android's own thread: notices the game closing, the display going away or coming
@@ -159,7 +160,12 @@ public sealed class AndroidScreen : ISecondScreen
         window = null;
     }
 
-    public bool TryGetTouch(out TouchPoint touch) => touches.TryDequeue(out touch);
+    public bool TryGetTouch(out TouchPoint touch)
+    {
+        bool any = touches.TryDequeue(out var next);
+        touch = next.point with { Late = any && Android.OS.SystemClock.UptimeMillis() - next.at > LateMs };
+        return any;
+    }
 
     public byte[] Borrow(int w, int h)
     {

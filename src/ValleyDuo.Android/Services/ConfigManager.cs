@@ -30,11 +30,7 @@ public sealed class LauncherConfig
     public bool KeepAppRunning { get; set; } = false;
 
     // SteamGridDB Screen Scraper
-    public string SteamGridDbApiKey { get; set; } = "";
     public int SteamGridDbGameId { get; set; } = 0;
-
-    // Mod downloads
-    public string NexusApiKey { get; set; } = "";
 
     // Controls & Input
     public bool ControlStyleChosen { get; set; } = false;
@@ -76,6 +72,15 @@ public sealed class LauncherConfig
     [JsonPropertyName("SteamGuardData")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LegacySteamGuardData { get; set; }
+
+    // Versions up to 0.22 kept these here in plain text. ConfigManager moves them to ApiKeyStore in the same way.
+    [JsonPropertyName("NexusApiKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyNexusApiKey { get; set; }
+
+    [JsonPropertyName("SteamGridDbApiKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacySteamGridDbApiKey { get; set; }
 }
 
 /// <summary>
@@ -149,6 +154,7 @@ public static class ConfigManager
                 {
                     _cached = cfg;
                     MoveSteamSessionToPrivateStorage(cfg);
+                    MoveApiKeysToPrivateStorage(cfg);
                     return cfg;
                 }
             }
@@ -187,6 +193,20 @@ public static class ConfigManager
         cfg.LegacySteamRefreshToken = null;
         cfg.LegacySteamGuardData = null;
         if (hadPlainText) Save(cfg);
+    }
+
+    /// <summary>Does the same for the Nexus Mods and SteamGridDB keys.</summary>
+    private static void MoveApiKeysToPrivateStorage(LauncherConfig cfg)
+    {
+        if (cfg.LegacyNexusApiKey == null && cfg.LegacySteamGridDbApiKey == null) return;
+        static string? ToMove(string? plain, Func<string> saved) => string.IsNullOrWhiteSpace(plain) || saved().Length > 0 ? null : plain;
+        var nexus = ToMove(cfg.LegacyNexusApiKey, () => ApiKeyStore.Nexus);
+        var steamGridDb = ToMove(cfg.LegacySteamGridDbApiKey, () => ApiKeyStore.SteamGridDb);
+        if ((nexus != null || steamGridDb != null) && !ApiKeyStore.Save(nexus, steamGridDb)) return;
+
+        cfg.LegacyNexusApiKey = null;
+        cfg.LegacySteamGridDbApiKey = null;
+        Save(cfg);
     }
 
     public static void Save(LauncherConfig? config = null)

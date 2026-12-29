@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ValleyDuo.Services;
 
@@ -35,8 +36,31 @@ public sealed record HomeSnapshot(
     private static bool _reading;
     private static bool _again;
 
-    /// <summary>The last known state. Only the very first call waits for storage.</summary>
-    public static HomeSnapshot Latest => _last ??= Read();
+    /// <summary>The last known state. When the app opens, that is what it showed before it was closed.</summary>
+    public static HomeSnapshot Latest => _last ??= ReadSaved() ?? Read();
+
+    private static string SavedFile => Path.Combine(Android.App.Application.Context.CacheDir!.AbsolutePath, "home.json");
+
+    private static HomeSnapshot? ReadSaved()
+    {
+        try
+        {
+            if (!File.Exists(SavedFile) || JsonSerializer.Deserialize<HomeSnapshot>(File.ReadAllText(SavedFile)) is not { } saved) return null;
+            // These decide what the Play button does, and are quick to check.
+            var setup = SetupService.Inspect();
+            return saved with
+            {
+                IsReadyToPlay = setup.IsReadyToPlay, HasGameFiles = setup.HasGameFiles, HasSmapi = setup.HasSmapi,
+                HasEssentialPack = setup.HasEssentialPack, HasCompanionMod = setup.HasValleyDuoMod, HasCinderboxData = setup.HasCinderboxData
+            };
+        }
+        catch { return null; }
+    }
+
+    private static void KeepForNextTime(HomeSnapshot snapshot)
+    {
+        try { File.WriteAllText(SavedFile, JsonSerializer.Serialize(snapshot)); } catch { }
+    }
 
     /// <summary>
     /// Reads everything again off the main thread, and calls back only if something is different. Call it on the main
@@ -56,7 +80,12 @@ public sealed record HomeSnapshot(
             while (_again)
             {
                 _again = false;
-                _last = await Task.Run(Read);
+                _last = await Task.Run(() =>
+                {
+                    var now = Read();
+                    if (now != before || !File.Exists(SavedFile)) KeepForNextTime(now);
+                    return now;
+                });
             }
         }
         catch (Exception ex)
@@ -76,6 +105,7 @@ public sealed record HomeSnapshot(
         var mods = ModManagerService.ScanInstalledMods();
         var saves = SaveManagerService.ListSaves();
         var log = LogService.ReadLatestLog(400);
+        GameExitLog.Check(Android.App.Application.Context);
         var farm = saves.FirstOrDefault();
         string? date = farm == null ? null : $"{Capitalised(farm.Season)} {farm.Day}, Year {farm.Year}";
 

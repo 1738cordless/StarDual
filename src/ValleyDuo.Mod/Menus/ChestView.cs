@@ -93,6 +93,17 @@ public sealed class ChestView : BagMenuView
         if (!Game1.player.couldInventoryAcceptThisItem(item.getOne()) && !item.IsRecipe) { S.Say("Your bag is full"); return; }
         ClickSlot(menu, menu.ItemsToGrabMenu, i);
         PutAway(menu);
+        PutBack(i);
+    }
+
+    /// <summary>When only part of a stack fitted in the bag, the rest goes back where it came from instead of staying in
+    /// the hand on the top screen.</summary>
+    void PutBack(int i)
+    {
+        if (Menu is not { heldItem: Item rest, ItemsToGrabMenu.actualInventory: { } items } menu || i >= items.Count || items[i] != null) return;
+        items[i] = rest;
+        menu.heldItem = null;
+        S.Say("Your bag is full");
     }
 
     void TakeAll()
@@ -107,6 +118,7 @@ public sealed class ChestView : BagMenuView
             var (item, stack) = (store.actualInventory[next], store.actualInventory[next].Stack);
             ClickSlot(Menu, store, next);
             PutAway(Menu);
+            PutBack(next);
             if (Menu?.ItemsToGrabMenu is InventoryMenu s && next < s.actualInventory.Count && s.actualInventory[next] == item && item.Stack == stack) break;
         }
         if (Menu?.ItemsToGrabMenu is InventoryMenu left)
@@ -129,6 +141,8 @@ public sealed class ChestView : BagMenuView
     {
         if (S.BagItem(i) is not Item item) return;
         if (item.Stack <= 1 || Chest() is not Chest chest || Menu?.context is not StardewValley.Objects.Chest && Menu?.sourceItem is not StardewValley.Objects.Chest) { S.ShowInfo(item); return; }
+        // Tapping goes through the game's menu, which checks this itself.
+        if (!Usable(item)) { S.Say($"{item.DisplayName} can't go in there"); return; }
         S.AskNumber("Store how many?", Math.Max(1, item.Stack / 2), item.Stack, n =>
         {
             if (Chest() != chest || S.BagItem(i) != item || n > item.Stack) return;

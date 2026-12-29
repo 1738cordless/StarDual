@@ -50,6 +50,11 @@
         android:exported="false"
         android:foregroundServiceType="dataSync" />
 
+    <service
+        android:name="com.cordless.valleyduo.GameHoldService"
+        android:exported="false"
+        android:process=":game" />
+
     <activity
         android:name="com.cordless.valleyduo.MainActivity"
         android:label="Valley Duo"
