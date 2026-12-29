@@ -371,11 +371,14 @@ public static class UiKit
         string text,
         Action onClick,
         UiIconKind? icon = null,
-        string? focusKey = null)
+        string? focusKey = null,
+        bool onArt = false)
     {
-        var primary = theme.Parse(theme.Primary);
-        var fg = theme.Parse(theme.PrimaryText);
-        var focusBorder = theme.IsDark ? Color.White : Color.ParseColor("#0F131A");
+        // On artwork, which can be dark in any theme, the light theme's near-black button would disappear.
+        bool light = onArt && !theme.IsDark;
+        var primary = theme.Parse(light ? theme.Surface : theme.Primary);
+        var fg = theme.Parse(light ? theme.TextPrimary : theme.PrimaryText);
+        var focusBorder = onArt || theme.IsDark ? Color.White : Color.ParseColor("#0F131A");
 
         var btn = new Button(ctx)
         {
@@ -658,7 +661,7 @@ public static class UiKit
         DisableSystemFocusWash(et);
         et.SetTextColor(theme.Parse(theme.TextPrimary));
         et.SetHintTextColor(theme.Parse(theme.TextMuted));
-        et.SetPadding(Dp(ctx, 14), Dp(ctx, Corner), Dp(ctx, 14), Dp(ctx, Corner));
+        et.SetPadding(Dp(ctx, 14), Dp(ctx, 11), Dp(ctx, 14), Dp(ctx, 11));
         et.Background = FocusableStateBox(
             theme.Parse(theme.SurfaceElevated), theme.Parse(theme.SurfaceElevated),
             theme.Parse(theme.Border), primary,
