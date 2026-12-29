@@ -71,17 +71,6 @@ public sealed class CloudSaveSlotStatus
     public string CloudVersion => string.Join("|", CloudFiles
         .OrderBy(f => f.FullPath, StringComparer.Ordinal)
         .Select(f => $"{f.FullPath}:{Convert.ToHexString(f.Sha1)}:{f.SizeBytes}:{f.Timestamp.ToUnixTimeSeconds()}"));
-
-    public string StateLabel => State switch
-    {
-        CloudSyncState.InSync => "In Sync",
-        CloudSyncState.CloudOnly => "Cloud Only",
-        CloudSyncState.LocalOnly => "Local Only",
-        CloudSyncState.CloudNewer => "Cloud Newer",
-        CloudSyncState.LocalNewer => "Local Newer",
-        CloudSyncState.Conflict => "Conflict",
-        _ => "Unknown"
-    };
 }
 
 public sealed record CloudUpload(string CloudPath, byte[] Data, byte[] Sha1, DateTimeOffset Timestamp);
