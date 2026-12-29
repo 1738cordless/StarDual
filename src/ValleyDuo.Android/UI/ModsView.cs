@@ -74,9 +74,18 @@ public static class ModsView
 
         var packBtn = UiKit.SecondaryButton(activity, theme, "Essential Pack", () => activity.RunInstallEssentialPack(), icon: UiIconKind.Sparkle, focusKey: "mods:pack");
         var pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        pLp.LeftMargin = UiKit.Dp(activity, 10);
+        pLp.LeftMargin = UiKit.Dp(activity, 8);
         packBtn.LayoutParameters = pLp;
         actionRow.AddView(packBtn);
+
+        if (AppPaths.HasCinderboxMods)
+        {
+            var cbModsBtn = UiKit.SecondaryButton(activity, theme, "Import Cinderbox Mods", () => activity.PromptImportCinderboxModsOnly(), icon: UiIconKind.Folder, focusKey: "mods:import_cb");
+            var cbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+            cbLp.LeftMargin = UiKit.Dp(activity, 8);
+            cbModsBtn.LayoutParameters = cbLp;
+            actionRow.AddView(cbModsBtn);
+        }
         root.AddView(actionRow);
 
         // Search input

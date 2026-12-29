@@ -47,12 +47,12 @@ public class GameActivity : AndroidGameActivity
     public const string ExtraUseSmapi = "use_smapi";
 
     private FrameLayout? _rootOverlayHost;
+    private View? _gameView;
     private VirtualJoypadOverlayView? _joypadOverlay;
     private LinearLayout? _loadingOverlay;
     private TextView? _loadingMessage;
     private TextView? _loadingCounts;
     private ProgressBar? _loadingBar;
-    private Button? _doneAdjustBtn;
 
     private bool _launched;
     private bool _isLoadingVisible = true;
@@ -117,10 +117,21 @@ public class GameActivity : AndroidGameActivity
         catch { }
     }
 
+    protected override void OnResume()
+    {
+        base.OnResume();
+        ApplyImmersiveSystemUi();
+        _gameView?.RequestFocus();
+    }
+
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
-        if (hasFocus) ApplyImmersiveSystemUi();
+        if (hasFocus)
+        {
+            ApplyImmersiveSystemUi();
+            _gameView?.RequestFocus();
+        }
     }
 
     /// <summary>
@@ -140,67 +151,23 @@ public class GameActivity : AndroidGameActivity
 
         if (view.Parent is ViewGroup oldParent)
             oldParent.RemoveView(view);
+        _gameView = view;
         container.AddView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        _joypadOverlay = new VirtualJoypadOverlayView(this)
+        bool isControllerOnly = string.Equals(ConfigManager.Current.ControlStyle, "ControllerOnly", StringComparison.OrdinalIgnoreCase);
+        if (!isControllerOnly)
         {
-            Focusable = false,
-            FocusableInTouchMode = false
-        };
-        container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-
-        // Done Adjusting button (only visible when dragging controls)
-        _doneAdjustBtn = new Button(this)
-        {
-            Text = "Done Adjusting Controls",
-            Visibility = ViewStates.Gone,
-            Focusable = false,
-            FocusableInTouchMode = false
-        };
-        var doneBg = new GradientDrawable();
-        doneBg.SetColor(Android.Graphics.Color.ParseColor("#DF9841"));
-        doneBg.SetCornerRadius(24f);
-        _doneAdjustBtn.Background = doneBg;
-        _doneAdjustBtn.SetTextColor(Android.Graphics.Color.ParseColor("#1B1206"));
-        _doneAdjustBtn.Click += (_, _) =>
-        {
-            if (_joypadOverlay != null)
+            _joypadOverlay = new VirtualJoypadOverlayView(this)
             {
-                _joypadOverlay.IsAdjustMode = false;
-                _joypadOverlay.Invalidate();
-            }
-            _doneAdjustBtn.Visibility = ViewStates.Gone;
-            view.RequestFocus();
-        };
-        var doneLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.CenterHorizontal)
+                Focusable = false,
+                FocusableInTouchMode = false
+            };
+            container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        }
+        else
         {
-            TopMargin = 24
-        };
-        container.AddView(_doneAdjustBtn, doneLp);
-
-        // Subtle translucent top-center grip pill to switch control style or adjust virtual joypad live
-        var quickPill = new TextView(this)
-        {
-            Text = "•••",
-            TextSize = 11f,
-            Gravity = GravityFlags.Center,
-            Alpha = 0.35f,
-            Clickable = true,
-            Focusable = false,
-            FocusableInTouchMode = false
-        };
-        quickPill.SetTextColor(Android.Graphics.Color.ParseColor("#F5EAD8"));
-        var pillBg = new GradientDrawable();
-        pillBg.SetColor(Android.Graphics.Color.ParseColor("#88171411"));
-        pillBg.SetCornerRadius(16f);
-        quickPill.Background = pillBg;
-        quickPill.SetPadding(18, 4, 18, 4);
-        quickPill.Click += (_, _) => ShowLiveControlsMenu();
-        var qLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.CenterHorizontal)
-        {
-            TopMargin = 4
-        };
-        container.AddView(quickPill, qLp);
+            _joypadOverlay = null;
+        }
 
         if (_loadingOverlay != null && _isLoadingVisible)
         {
@@ -582,60 +549,13 @@ public class GameActivity : AndroidGameActivity
 
     public override bool DispatchTouchEvent(MotionEvent? e)
     {
-        if (e != null && !_isLoadingVisible && _joypadOverlay != null)
+        if (e != null && !_isLoadingVisible && _joypadOverlay != null &&
+            !string.Equals(ConfigManager.Current.ControlStyle, "ControllerOnly", StringComparison.OrdinalIgnoreCase))
         {
-            // Let Done Adjusting button handle taps directly during Adjust Mode
-            if (_doneAdjustBtn != null && _doneAdjustBtn.Visibility == ViewStates.Visible)
-            {
-                int[] loc = new int[2];
-                _doneAdjustBtn.GetLocationOnScreen(loc);
-                if (e.RawX >= loc[0] && e.RawX <= loc[0] + _doneAdjustBtn.Width &&
-                    e.RawY >= loc[1] && e.RawY <= loc[1] + _doneAdjustBtn.Height)
-                {
-                    return base.DispatchTouchEvent(e);
-                }
-            }
-
             if (_joypadOverlay.ProcessDispatchTouchEvent(e))
                 return true;
         }
         return base.DispatchTouchEvent(e);
-    }
-
-    private void ShowLiveControlsMenu()
-    {
-        var curStyle = ConfigManager.Current.ControlStyle;
-        var opts = new[]
-        {
-            new ActionMenuOption("Tap to Move (CinderTap)", "Direct touch pathfinding & interaction", () => ApplyLiveStyle("TapToMove", false), Highlight: curStyle == "TapToMove"),
-            new ActionMenuOption("Virtual Joypad", "On-screen analog stick & action buttons", () => ApplyLiveStyle("VirtualJoypad", true), Highlight: curStyle == "VirtualJoypad"),
-            new ActionMenuOption("Hybrid (Tap + Joypad)", "Tap to interact alongside the virtual stick", () => ApplyLiveStyle("Hybrid", true), Highlight: curStyle == "Hybrid"),
-            new ActionMenuOption("Controller Only", "Clean screen for handheld gamepad play", () => ApplyLiveStyle("ControllerOnly", false), Highlight: curStyle == "ControllerOnly"),
-            new ActionMenuOption("Adjust Virtual Joypad Positions", "Drag stick and buttons to your preferred spot", () =>
-            {
-                if (_joypadOverlay != null)
-                {
-                    _joypadOverlay.IsAdjustMode = true;
-                    _joypadOverlay.Invalidate();
-                }
-                if (_doneAdjustBtn != null) _doneAdjustBtn.Visibility = ViewStates.Visible;
-                ApplyImmersiveSystemUi();
-            }),
-            new ActionMenuOption("Exit to Valley Duo Launcher", "Close Stardew Valley and return to menus", FinishAndKillGameProcess)
-        };
-
-        var dlg = UiKit.ShowActionMenu(this, "Valley Duo Controls", "Tap outside or ✕ to resume gameplay", opts);
-        dlg.DismissEvent += (_, _) => ApplyImmersiveSystemUi();
-    }
-
-    private void ApplyLiveStyle(string style, bool showJoypad)
-    {
-        Cinderbox.Game.Mobile.Game1Compat.ControlStyle = style;
-        ConfigManager.Current.ControlStyle = style;
-        ConfigManager.Current.ShowVirtualJoypad = showJoypad;
-        ConfigManager.Save();
-        _joypadOverlay?.Invalidate();
-        ApplyImmersiveSystemUi();
     }
 
     public override bool DispatchKeyEvent(KeyEvent? e)

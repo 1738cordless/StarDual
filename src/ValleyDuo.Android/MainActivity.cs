@@ -725,6 +725,61 @@ public class MainActivity : AppCompatActivity
             return;
         }
 
+        // First-time launch: let the player choose their preferred control style cleanly before entering Stardew Valley!
+        if (!ConfigManager.Current.ControlStyleChosen)
+        {
+            PromptFirstLaunchControlStyle(useSmapi);
+            return;
+        }
+
+        LaunchGameNow(useSmapi);
+    }
+
+    private void PromptFirstLaunchControlStyle(bool useSmapi)
+    {
+        void Pick(string style, bool showJoypad)
+        {
+            ConfigManager.Current.ControlStyle = style;
+            ConfigManager.Current.ShowVirtualJoypad = showJoypad;
+            ConfigManager.Current.ControlStyleChosen = true;
+            ConfigManager.Save();
+            LaunchGameNow(useSmapi);
+        }
+
+        var opts = new[]
+        {
+            new ActionMenuOption(
+                "Controller Only (Recommended for Handhelds)",
+                "Clean fullscreen with zero touch overlays — ideal for Retroid Pocket Duo & gamepads",
+                () => Pick("ControllerOnly", false),
+                Highlight: true,
+                Icon: UiIconKind.Gamepad),
+            new ActionMenuOption(
+                "Tap to Move (CinderTap)",
+                "Direct touchscreen tap-to-walk and tap-to-interact",
+                () => Pick("TapToMove", false),
+                Icon: UiIconKind.Play),
+            new ActionMenuOption(
+                "Hybrid (Tap + Virtual Joypad)",
+                "Touch interaction alongside an on-screen analog stick & buttons",
+                () => Pick("Hybrid", true),
+                Icon: UiIconKind.DualScreen),
+            new ActionMenuOption(
+                "Virtual Joypad",
+                "Full on-screen virtual stick and A/B/X/Y touch buttons",
+                () => Pick("VirtualJoypad", true),
+                Icon: UiIconKind.Gamepad)
+        };
+
+        UiKit.ShowActionMenu(
+            this,
+            "Choose Your Control Style",
+            "You can change this anytime later in Settings → Controls",
+            opts);
+    }
+
+    private void LaunchGameNow(bool useSmapi)
+    {
         ConfigManager.Current.LaunchWithSmapi = useSmapi;
         ConfigManager.Save();
 
@@ -1070,41 +1125,109 @@ public class MainActivity : AppCompatActivity
     public void PromptImportFromCinderbox()
     {
         var theme = ThemeService.Active;
-        bool impGame = true, impSaves = true, impMods = false;
+        bool impGame = AppPaths.HasCinderboxGameFiles && !AppPaths.HasValidGameFiles;
+        bool impSaves = AppPaths.HasCinderboxSaves;
+        bool impMods = AppPaths.HasCinderboxMods;
 
         UiKit.ShowModal(
             this,
             "Import from Cinderbox",
-            "Copies files safely into /ValleyDuo/desktop/ without touching Cinderbox",
-            (body, _) =>
+            "Copies safely into /ValleyDuo/desktop/ without touching Cinderbox",
+            (body, dlg) =>
             {
+                body.AddView(UiKit.BodyText(this, theme, "Quick One-Tap Imports:", 12f, muted: true));
+                var quickRow = UiKit.GridRow(this, bottomMarginDp: 8);
+                ((LinearLayout.LayoutParams)quickRow.LayoutParameters!).TopMargin = UiKit.Dp(this, 6);
+
+                if (AppPaths.HasCinderboxMods)
+                {
+                    var mBtn = UiKit.PrimaryButton(this, theme, "Mods Only", () =>
+                    {
+                        dlg.Dismiss();
+                        RunCinderboxImportDirect(false, false, true, "Importing Cinderbox Mods");
+                    }, icon: UiIconKind.Mods);
+                    var mLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                    mLp.RightMargin = UiKit.Dp(this, 8);
+                    mBtn.LayoutParameters = mLp;
+                    quickRow.AddView(mBtn);
+                }
+
+                if (AppPaths.HasCinderboxSaves)
+                {
+                    var sBtn = UiKit.PrimaryButton(this, theme, "Saves Only", () =>
+                    {
+                        dlg.Dismiss();
+                        RunCinderboxImportDirect(false, true, false, "Importing Cinderbox Saves");
+                    }, icon: UiIconKind.Saves);
+                    var sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                    sBtn.LayoutParameters = sLp;
+                    quickRow.AddView(sBtn);
+                }
+
+                if (quickRow.ChildCount > 0)
+                {
+                    body.AddView(quickRow);
+                    body.AddView(UiKit.Divider(this, theme));
+                }
+
+                body.AddView(UiKit.BodyText(this, theme, "Or pick custom items to import:", 12f, muted: true));
                 body.AddView(UiKit.ToggleRow(this, theme, "PC Stardew Valley GameFiles", "Copies Stardew Valley.dll and Content/.", impGame, v => impGame = v));
                 body.AddView(UiKit.Divider(this, theme));
-                body.AddView(UiKit.ToggleRow(this, theme, "Save Files", "Existing Valley Duo saves are never overwritten.", impSaves, v => impSaves = v));
+                body.AddView(UiKit.ToggleRow(this, theme, "Save Files Only", "Existing Valley Duo saves are never overwritten.", impSaves, v => impSaves = v));
                 body.AddView(UiKit.Divider(this, theme));
-                body.AddView(UiKit.ToggleRow(this, theme, "Installed Mods", "Skips legacy Stardual so Valley Duo stays clean.", impMods, v => impMods = v));
+                body.AddView(UiKit.ToggleRow(this, theme, "Installed Mods Only", "Skips legacy Stardual so bundled Valley Duo stays clean.", impMods, v => impMods = v));
             },
             new[]
             {
                 new ModalAction("Cancel", () => { }),
-                new ModalAction("Import Selected", async () =>
+                new ModalAction("Import Selected", () =>
                 {
-                    var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Importing from Cinderbox", "Copying selected files into /ValleyDuo/desktop/...");
-                    try
+                    if (!impGame && !impSaves && !impMods)
                     {
-                        var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
-                        await SetupService.ImportFromCinderboxAsync(impGame, impSaves, impMods, prog);
-                        dlg.Dismiss();
-                        ShowToast("Import from Cinderbox complete!");
-                        RefreshCurrentTab(preserveState: true);
+                        ShowToast("Select at least one item to import.");
+                        return;
                     }
-                    catch (Exception ex)
-                    {
-                        dlg.Dismiss();
-                        UiKit.ShowMessageModal(this, "Import Failed", ex.Message);
-                    }
+                    RunCinderboxImportDirect(impGame, impSaves, impMods, "Importing from Cinderbox");
                 }, Primary: true)
             });
+    }
+
+    public void PromptImportCinderboxModsOnly()
+    {
+        UiKit.ShowConfirmModal(
+            this,
+            "Import Mods from Cinderbox?",
+            "Copies ONLY your installed mods from /StardewValley/desktop/Mods/ into Valley Duo (skips legacy Stardual and keeps existing mods safe).",
+            "Import Mods Only",
+            () => RunCinderboxImportDirect(false, false, true, "Importing Cinderbox Mods"));
+    }
+
+    public void PromptImportCinderboxSavesOnly()
+    {
+        UiKit.ShowConfirmModal(
+            this,
+            "Import Saves from Cinderbox?",
+            "Copies ONLY your save folders from /StardewValley/desktop/Saves/ into Valley Duo (existing Valley Duo saves are never overwritten).",
+            "Import Saves Only",
+            () => RunCinderboxImportDirect(false, true, false, "Importing Cinderbox Saves"));
+    }
+
+    public async void RunCinderboxImportDirect(bool includeGameFiles, bool includeSaves, bool includeMods, string title)
+    {
+        var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, title, "Copying selected files into /ValleyDuo/desktop/...");
+        try
+        {
+            var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
+            await SetupService.ImportFromCinderboxAsync(includeGameFiles, includeSaves, includeMods, prog);
+            dlg.Dismiss();
+            ShowToast("Import from Cinderbox complete!");
+            RefreshCurrentTab(preserveState: true);
+        }
+        catch (Exception ex)
+        {
+            dlg.Dismiss();
+            UiKit.ShowMessageModal(this, "Import Failed", ex.Message);
+        }
     }
 
     // ==================== Overhauled Custom Steam Sign-In Modal (QR Code + Password) ====================

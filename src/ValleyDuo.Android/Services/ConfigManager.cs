@@ -37,7 +37,8 @@ public sealed class LauncherConfig
     public string NexusApiKey { get; set; } = "";
 
     // Controls & Input (matching & improving on Cinderbox)
-    public string ControlStyle { get; set; } = "TapToMove"; // TapToMove, VirtualJoypad, ControllerOnly, Hybrid
+    public bool ControlStyleChosen { get; set; } = false;
+    public string ControlStyle { get; set; } = "ControllerOnly"; // ControllerOnly, TapToMove, VirtualJoypad, Hybrid
     public bool ShowVirtualJoypad { get; set; } = false;
     public bool AutoHideJoypadWithController { get; set; } = true;
     public float JoystickSensitivity { get; set; } = 1.0f;

@@ -174,9 +174,9 @@ public static class SettingsView
                 else activity.OpenSteamSignInDialog();
             }, icon: UiIconKind.Gamepad, focusKey: "set:steam_main"));
 
-        if (AppPaths.HasCinderboxGameFiles)
+        if (AppPaths.HasAnyCinderboxData)
         {
-            var imp = UiKit.SecondaryButton(activity, theme, "Import Cinderbox", () => activity.PromptImportFromCinderbox(), icon: UiIconKind.Folder, focusKey: "set:imp_cb");
+            var imp = UiKit.SecondaryButton(activity, theme, "Import from Cinderbox", () => activity.PromptImportFromCinderbox(), icon: UiIconKind.Folder, focusKey: "set:imp_cb");
             var ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             ilp.LeftMargin = UiKit.Dp(activity, 8);
             imp.LayoutParameters = ilp;
@@ -243,6 +243,7 @@ public static class SettingsView
                 {
                     cfg.ControlStyle = id;
                     cfg.ShowVirtualJoypad = id is "VirtualJoypad" or "Hybrid";
+                    cfg.ControlStyleChosen = true;
                     ConfigManager.Save();
                     activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk);
                 }, focusKey: fk);

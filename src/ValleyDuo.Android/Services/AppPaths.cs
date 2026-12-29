@@ -103,6 +103,15 @@ public static class AppPaths
         File.Exists(Path.Combine(CinderboxGameFiles, "Stardew Valley.dll")) &&
         Directory.Exists(Path.Combine(CinderboxGameFiles, "Content"));
 
+    public static bool HasCinderboxSaves =>
+        Directory.Exists(CinderboxSaves) && Directory.GetDirectories(CinderboxSaves).Length > 0;
+
+    public static bool HasCinderboxMods =>
+        Directory.Exists(CinderboxMods) && Directory.GetDirectories(CinderboxMods).Length > 0;
+
+    public static bool HasAnyCinderboxData =>
+        HasCinderboxGameFiles || HasCinderboxSaves || HasCinderboxMods;
+
     public static bool HasValidGameFiles =>
         File.Exists(Path.Combine(GameFiles, "Stardew Valley.dll")) &&
         File.Exists(Path.Combine(GameFiles, "StardewValley.GameData.dll")) &&

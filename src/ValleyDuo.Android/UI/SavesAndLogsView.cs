@@ -177,9 +177,9 @@ public static class SavesAndLogsView
         restoreBtn.LayoutParameters = rLp;
         toolRow.AddView(restoreBtn);
 
-        if (System.IO.Directory.Exists(AppPaths.CinderboxSaves))
+        if (AppPaths.HasCinderboxSaves)
         {
-            var cbImport = UiKit.SecondaryButton(activity, theme, "Import Cinderbox Saves", () => activity.PromptImportFromCinderbox());
+            var cbImport = UiKit.SecondaryButton(activity, theme, "Import Cinderbox Saves", () => activity.PromptImportCinderboxSavesOnly(), icon: UiIconKind.Folder, focusKey: "sav:import_cb");
             var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             cLp.LeftMargin = UiKit.Dp(activity, 8);
             cbImport.LayoutParameters = cLp;
