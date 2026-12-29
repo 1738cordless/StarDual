@@ -1,35 +1,76 @@
 # Valley Duo
 
-A native **.NET 10 Android** launcher for **Desktop Stardew Valley (1.6.15)** with full **SMAPI 4** PC mod compatibility, integrated **Steam Game Downloader & Steam Cloud Save Sync**, **Nexus Mods Browser & Archive Installer**, **Essential Controls & Touch Fixes Pack**, and our bundled **Valley Duo Dual-Screen Companion** mod.
+Play the PC version of **Stardew Valley** on Android, with SMAPI mods, Steam Cloud saves and a proper second screen for dual-screen handhelds.
 
-> **Disclaimer**: Unofficial community project. Stardew Valley is developed and published by ConcernedApe. A legitimate copy of PC Stardew Valley is required. No copyrighted game assets are included in this repository.
+**[Download the latest version](https://github.com/1738cordless/ValleyDuo/releases/latest)**
 
-## Key Features
+> This is a personal project I made for my own handheld. It's on GitHub mainly so the app can update itself. It's unofficial, you need your own copy of Stardew Valley for PC, and no game files are included here. Stardew Valley is made by ConcernedApe.
 
-- **Zero-Conflict Package & Directory**: Uses package ID `com.cordless.valleyduo` and external storage folder `/storage/emulated/0/ValleyDuo/` — installs cleanly alongside Cinderbox (`com.game.cinderbox`) and Play Store Stardew Valley, with optional **one-tap import** of GameFiles & Saves from Cinderbox.
-- **Bundled Valley Duo Dual-Screen Companion (`Mods/ValleyDuo`)**: Automatically moves Clock, Gold, Energy, Health, Buffs, Toolbar, Almanac, Bag, Map, Farm, People, Journal, Crafting, Skills, Chests, Shops, and Title Screen onto Display 2 on dual-screen handhelds (Retroid Pocket Duo, AYN Thor, external displays), with a built-in Dual-Screen Hub in the launcher to edit `config.json` visually. Stays gracefully dormant on single-screen phones/handhelds.
-- **Full SMAPI 4.5.2.5 + Cinderbox Pack Compatibility**:
-  - Runs PC mods via SMAPI for Cinderbox (reporting Linux platform + Cecil BCL facades + patched MonoGame, OpenAL Soft, SkiaSharp, and Mono runtime).
-  - Full compatibility bridge for the **Essential Controls & Touch Fixes Pack**: `CinderTap`, `LetMeRemap`, `UIInfoSuite2Redux`, `SoManyElements`, `SoManyToolbars`, `SoManyButtons`, and all 11 `Cinderbox Essentials` mods (`HorseHitbox`, `FishingBar`, `ElevatorScale`, `ZoomRange`, `BetterShippingMenu`, `BetterShopMenu`, `CarpenterTouch`, `CaveLevels`, `DayTimeMoneyBox`, `Tooltips`, `BetterKeyboard`).
-  - Unified touch-to-mouse, same-slot guarded hold-to-split & bait attach/detach, pinch-to-zoom, customizable Virtual Joypad (auto-hides when a physical controller connects), and Back-button-closes-menu fix.
-- **Built-in Steam Downloader & Steam Cloud Save Sync**: Sign in once with Steam (2FA / Steam Guard / Mobile Approval) to download PC Stardew Valley files (AppID `413150`) AND sync your saves bi-directionally with Steam Cloud (with timestamp conflict detection and automatic pre-sync backups).
-- **Mod Browser & Manager**: Browse Nexus Mods (Curated Essentials, Trending, Recently Updated, New, Search by Name/ID), install `.zip`/`.7z`/`.rar` archives with smart config preservation, toggle mods on/off, detect missing dependencies, and view instant mod updates from SMAPI logs.
-- **Bulletproof In-App Updater**: Checks `https://github.com/1738cordless/ValleyDuo/releases` on launch and on demand, verifies SHA-256 integrity and `com.cordless.valleyduo` package ID before installing via Android `FileProvider` — zero package conflicts.
-- **Isolated `:game` Process**: Cleanly frees all MonoGame GL contexts, OpenAL audio streams, and SMAPI statics on exit, dropping straight back into the launcher without stuck music or force-closing.
+## What it does
 
-## Directory Layout on Android
+- **Runs the PC game.** Stardew Valley 1.6.15, with SMAPI 4 for mods.
+- **Gets your game from Steam.** Sign in with the Steam account that owns it, or import a folder you already have.
+- **Finds and installs mods.** Browse Nexus Mods in the app, see which other mods each one needs, and switch mods on or off.
+- **Looks after your saves.** Sync with Steam Cloud and restore backups. You're warned before a save is replaced.
+- **Uses both screens.** Your clock, energy, bag, map, chests, shops and more move to the second screen.
+- **Works with touch or a controller.** Tap to move, use the on-screen joypad, or play with buttons. Vibration can be turned off.
+- **Explains errors.** The log page says what went wrong in plain words and what to try.
 
-```
-/storage/emulated/0/ValleyDuo/
-├── desktop/
-│   ├── GameFiles/          # PC Stardew Valley DLLs & Content/
-│   ├── Mods/               # SMAPI mods (includes bundled ValleyDuo/ & Essential Pack)
-│   └── Saves/              # Stardew Valley save folders
-├── smapi-internal/         # SMAPI 4.5.2.5 + Harmony + Cecil patch-deps
-└── valleyduo-internal/
-    ├── config.json         # Launcher settings
-    ├── logs/               # SMAPI-latest.txt
-    ├── stubs/              # Steamworks.NET, GalaxyCSharp, TextCopy stubs
-    ├── themes/             # Editable JSON UI themes
-    └── backups/            # ZIP save backups
-```
+## What you need
+
+- A 64-bit ARM device with Android 8.0 or newer
+- Stardew Valley for PC, version 1.6.15
+- A dual-screen handheld if you want the second-screen features. Everything else works on one screen.
+
+Valley Duo is mainly made for the Retroid Pocket Duo.
+
+## Getting started
+
+1. Download the `.apk` file from the [latest release](https://github.com/1738cordless/ValleyDuo/releases/latest) and open it on your device. Android may ask you to allow installs from your browser.
+2. Open Valley Duo, allow file access when it asks, and sign in with Steam, or import your game files. If you use Cinderbox, you can copy your game, saves and mods from it.
+3. Press **Play**.
+
+Updates show up inside the app. Installing one keeps your game, saves and mods.
+
+Valley Duo is still early, so back up any farm you care about.
+
+<details>
+<summary>Where your files are kept</summary>
+
+Everything is in `/storage/emulated/0/ValleyDuo/`:
+
+| Folder | What's in it |
+|---|---|
+| `desktop/GameFiles` | The game |
+| `desktop/Mods` | Your mods |
+| `desktop/Saves` | Your farms |
+| `valleyduo-internal/backups` | Save backups |
+| `valleyduo-internal/logs` | Logs, useful when reporting a problem |
+
+</details>
+
+## Found a problem?
+
+This is a personal project, so I can't promise support, but you can [open an issue](https://github.com/1738cordless/ValleyDuo/issues). Please don't take Valley Duo problems to Cinderbox or to mod authors.
+
+## Made with AI
+
+Heads up: this project was made using AI. I come up with the ideas and test it on my handheld, and AI writes most of the code. Just so you know what you're looking at.
+
+## Credits
+
+**[Cinderbox](https://github.com/Ekyso/Cinderbox) by Ekyso and the Cinderbox team** inspired Valley Duo and is the platform it's built on. Valley Duo uses Cinderbox's versions of SMAPI, MonoGame and the Android runtime, and its Essentials mod pack. Go check it out on [Nexus Mods](https://www.nexusmods.com/stardewvalley/mods/43278). Valley Duo is a separate project, and the Cinderbox team isn't involved in it.
+
+Thanks also to:
+
+- **ConcernedApe** for [Stardew Valley](https://www.stardewvalley.net/)
+- **Pathoschild** and contributors for [SMAPI](https://smapi.io/)
+- **Hung** for [Thor Dual Screen](https://github.com/hung-eggie-do-covergo/stardew-thor-dual-screen), which the second-screen mod is based on
+- **ObfuscatedVoid** for [Cinderbox Companion](https://github.com/ObfuscatedVoid/Cinderbox-Companion), another inspiration
+- **amn-96** for ideas from Stardual Valley and SVDualScreen
+
+Everything else is listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), and in the app under Settings > Credits & Licenses.
+
+## License
+
+The launcher is under the [MIT License](LICENSE). The second-screen mod in `src/ValleyDuo.Mod` is under [GPL-3.0](src/ValleyDuo.Mod/LICENSE). Parts made by other people keep their own licenses.

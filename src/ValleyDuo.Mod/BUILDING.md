@@ -1,16 +1,16 @@
-# Building Stardual
+# Building the second-screen mod
 
-Needs the .NET 10 SDK. Put these reference DLLs in a `refs` folder next to the `Stardual` source folder (they aren't
-included, as they belong to others):
+`scripts/build-release.ps1` builds this mod and packs it into the app, so you only need this to build it alone.
 
-- from your Cinderbox app: `Mono.Android`, `Mono.Android.Runtime`, `Java.Interop`, `MonoGame.Framework`
+Needs the .NET 10 SDK. Put these reference DLLs in `.refs/mod` at the top of the repository (they aren't included, as
+they belong to others):
+
+- from the Android app: `Mono.Android`, `Mono.Android.Runtime`, `Java.Interop`, `MonoGame.Framework`
 - from your game: `Stardew Valley`, `StardewValley.GameData`, `xTile`
 - from SMAPI: `StardewModdingAPI`, `SMAPI.Toolkit.CoreInterfaces`, `0Harmony`
 
-Then:
+Then, from this folder:
 
-    dotnet build Stardual.csproj -c Release -o out
+    dotnet build ValleyDuo.Mod.csproj -c Release -o out
 
-Copy `out/Stardual.dll` and `manifest.json` to `Mods/Stardual`.
-
-`Test/` is a desktop build that runs a script and saves the second screen as pictures. It is for development only.
+Copy `out/ValleyDuo.dll` and `manifest.json` to `Mods/ValleyDuo`.
