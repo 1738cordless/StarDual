@@ -92,13 +92,16 @@ public static class SetupService
         bool forceReinstall = false,
         CancellationToken ct = default)
     {
-        await Task.Run(() =>
-        {
-            Interlocked.Increment(ref _extracting);
-            try { ExtractCoreRuntime(context, progress, forceReinstall, ct); }
-            finally { Interlocked.Decrement(ref _extracting); }
-        }, ct);
+        await RunExtractionAsync(() => ExtractCoreRuntime(context, progress, forceReinstall, ct));
     }
+
+    /// <summary>Unpacks away from the screen's thread, and keeps the game from starting meanwhile.</summary>
+    private static Task RunExtractionAsync(Action extract) => Task.Run(() =>
+    {
+        Interlocked.Increment(ref _extracting);
+        try { extract(); }
+        finally { Interlocked.Decrement(ref _extracting); }
+    });
 
     private static int _extracting;
 
@@ -110,6 +113,7 @@ public static class SetupService
         AppPaths.EnsureDirectories();
         var assets = context.Assets!;
         bool runtimeCurrent = IsRuntimeCurrent(context);
+        ModManagerService.CleanUpInterruptedInstalls();
 
         // 1. Extract desktop stubs (Steamworks.NET, GalaxyCSharp, TextCopy)
         progress?.Report("Preparing desktop compatibility stubs...");
@@ -127,7 +131,7 @@ public static class SetupService
         bool hadSmapi = AppPaths.HasValidSmapi;
         var smapiOnDisk = GetSmapiVersionOnDisk();
         bool smapiOutdated = !runtimeCurrent && (smapiOnDisk == null || AppUpdaterService.CompareVersions(smapiOnDisk, BundledSmapiVersion) <= 0);
-        if (forceReinstall || !hadSmapi || smapiOutdated)
+        if (forceReinstall || !hadSmapi || smapiOutdated || IsUnfinished(Smapi))
         {
             progress?.Report($"Installing SMAPI {BundledSmapiVersion} runtime...");
             // A mod the player removed or switched off stays that way, unless this is a fresh install.
@@ -137,7 +141,7 @@ public static class SetupService
 
         // 4. Always ensure bundled Valley Duo dual-screen companion mod is installed & up to date on disk (preserving user config.json!)
         bool modNeedsUpdate = !IsBundledModUpToDateOnDisk();
-        if (forceReinstall || !AppPaths.HasBundledValleyDuoMod || modNeedsUpdate)
+        if (forceReinstall || !runtimeCurrent || !AppPaths.HasBundledValleyDuoMod || modNeedsUpdate)
         {
             progress?.Report($"Installing bundled Valley Duo companion mod v{BundledValleyDuoModVersion}...");
             InstallBundledValleyDuoMod(assets, preserveConfig: true);
@@ -145,7 +149,7 @@ public static class SetupService
         }
 
         // 5. Extract Essential Controls & Fixes Pack if missing
-        if (forceReinstall || !AppPaths.HasEssentialPack)
+        if (forceReinstall || !AppPaths.HasEssentialPack || IsUnfinished(Pack))
         {
             progress?.Report("Installing Essential Controls & Touch Fixes Pack...");
             InstallBundledEssentialPack(assets, ct);
@@ -158,16 +162,38 @@ public static class SetupService
         progress?.Report("Runtime ready.");
     }
 
+    private const string Smapi = "smapi";
+    private const string Pack = "essential-pack";
+
+    private static bool IsUnfinished(string what) => File.Exists(AppPaths.UnfinishedInstall(what));
+
+    /// <summary>Whether an earlier install of SMAPI or the Essential Pack was cut short and has to be done again.</summary>
+    public static bool HasUnfinishedInstall => IsUnfinished(Smapi) || IsUnfinished(Pack);
+
+    /// <summary>Runs an install and leaves a note behind if it doesn't get to the end.</summary>
+    private static void InstallWithNote(string what, Action install)
+    {
+        Directory.CreateDirectory(AppPaths.Internal);
+        File.WriteAllText(AppPaths.UnfinishedInstall(what), "This install was not finished. Valley Duo does it again at the next start.");
+        install();
+        File.Delete(AppPaths.UnfinishedInstall(what));
+    }
+
+    private static void WriteEntry(ZipArchiveEntry entry, string target)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        using var src = entry.Open();
+        using var dst = File.Create(target);
+        src.CopyTo(dst);
+    }
+
     public static void InstallBundledValleyDuoMod(AssetManager assets, bool preserveConfig = true)
     {
         AppPaths.EnsureDirectories();
         string? savedConfig = null;
         var cfgPath = Path.Combine(ModFolderPath.Resolve(AppPaths.Mods, "ValleyDuo"), "config.json");
-        if (preserveConfig && File.Exists(cfgPath))
-        {
-            try { savedConfig = File.ReadAllText(cfgPath); } catch { }
-        }
-        else if (preserveConfig)
+        bool keepConfig = preserveConfig && File.Exists(cfgPath);
+        if (preserveConfig && !keepConfig)
         {
             // Migrate config from any old Stardual folder automatically
             var oldStardualCfg = Path.Combine(AppPaths.Mods, "Stardual", "config.json");
@@ -183,15 +209,14 @@ public static class SetupService
         ms.Position = 0;
 
         using var zip = new ZipArchive(ms, ZipArchiveMode.Read);
-        foreach (var entry in zip.Entries)
+        // The manifest goes last. It holds the version, so an install that was cut short still counts as the old one.
+        foreach (var entry in zip.Entries.OrderBy(e => e.Name.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)))
         {
             var normalized = entry.FullName.Replace('\\', '/').TrimStart('/');
             if (string.IsNullOrEmpty(normalized) || normalized.EndsWith('/')) continue;
+            if (keepConfig && entry.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase)) continue;
             var target = ModFolderPath.Resolve(AppPaths.Mods, normalized);
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var src = entry.Open();
-            using var dst = File.Create(target);
-            src.CopyTo(dst);
+            WriteEntry(entry, target);
         }
 
         if (savedConfig != null)
@@ -225,8 +250,11 @@ public static class SetupService
                 throw new InvalidDataException("Essential Controls Pack SHA-256 verification failed.");
         }
 
-        await using var fs = File.OpenRead(tmpZip);
-        ExtractEssentialPackStream(fs, ct);
+        await RunExtractionAsync(() =>
+        {
+            using var fs = File.OpenRead(tmpZip);
+            ExtractEssentialPackStream(fs, CancellationToken.None);
+        });
 
         ConfigManager.Current.InstalledPackVersion = packUpdate.LatestVersion;
         ConfigManager.Save();
@@ -248,8 +276,11 @@ public static class SetupService
                 throw new InvalidDataException("SMAPI archive SHA-256 verification failed.");
         }
 
-        await using var fs = File.OpenRead(tmpZip);
-        ExtractSmapiStream(fs, onlyExistingMods: true, ct);
+        await RunExtractionAsync(() =>
+        {
+            using var fs = File.OpenRead(tmpZip);
+            ExtractSmapiStream(fs, onlyExistingMods: true, CancellationToken.None);
+        });
 
         ConfigManager.Current.InstalledSmapiVersion = smapiUpdate.LatestVersion;
         ConfigManager.Save();
@@ -276,7 +307,7 @@ public static class SetupService
             if (includeGameFiles && Directory.Exists(AppPaths.CinderboxGameFiles))
             {
                 progress?.Report("Copying Stardew Valley GameFiles from Cinderbox...");
-                CopyDirectory(AppPaths.CinderboxGameFiles, AppPaths.GameFiles, overwrite: true, progress, ct);
+                CopyGameFiles(AppPaths.CinderboxGameFiles, progress, ct);
             }
             if (includeSaves && Directory.Exists(AppPaths.CinderboxSaves))
             {
@@ -300,12 +331,12 @@ public static class SetupService
                     var mods = ModInstaller.GetMods(dir);
                     if (!mods.Any(m => installed.Contains(m.UniqueId)))
                     {
-                        CopyDirectory(dir, dest, overwrite: false, progress, ct);
+                        CopyModFolder(dir, dest, progress, ct);
                         continue;
                     }
                     // A folder of several mods, some of them already here: take only the others.
                     foreach (var mod in mods.Where(m => !installed.Contains(m.UniqueId)))
-                        CopyDirectory(mod.Path, Path.Combine(AppPaths.Mods, Path.GetRelativePath(AppPaths.CinderboxMods, mod.Path)), overwrite: false, progress, ct);
+                        CopyModFolder(mod.Path, Path.Combine(AppPaths.Mods, Path.GetRelativePath(AppPaths.CinderboxMods, mod.Path)), progress, ct);
                 }
             }
             progress?.Report("Import from Cinderbox complete!");
@@ -325,7 +356,7 @@ public static class SetupService
         await Task.Run(() =>
         {
             AppPaths.EnsureDirectories();
-            CopyDirectory(sourceDir, AppPaths.GameFiles, overwrite: true, progress, ct);
+            CopyGameFiles(sourceDir, progress, ct);
         }, ct);
     }
 
@@ -339,6 +370,9 @@ public static class SetupService
     }
 
     private static void ExtractSmapiStream(Stream zipStream, bool onlyExistingMods, CancellationToken ct)
+        => InstallWithNote(Smapi, () => UnpackSmapi(zipStream, onlyExistingMods, ct));
+
+    private static void UnpackSmapi(Stream zipStream, bool onlyExistingMods, CancellationToken ct)
     {
         using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read);
         // Decided before anything is written, as writing the first file would make the folder exist.
@@ -372,14 +406,14 @@ public static class SetupService
                 target = Path.Combine(AppPaths.SmapiInternal, normalized.Replace('/', Path.DirectorySeparatorChar));
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var src = entry.Open();
-            using var dst = File.Create(target);
-            src.CopyTo(dst);
+            WriteEntry(entry, target);
         }
     }
 
     private static void ExtractEssentialPackStream(Stream zipStream, CancellationToken ct)
+        => InstallWithNote(Pack, () => UnpackEssentialPack(zipStream, ct));
+
+    private static void UnpackEssentialPack(Stream zipStream, CancellationToken ct)
     {
         using var zip = new ZipArchive(zipStream, ZipArchiveMode.Read);
         foreach (var entry in zip.Entries)
@@ -397,10 +431,7 @@ public static class SetupService
             if (entry.Name.Equals("config.json", StringComparison.OrdinalIgnoreCase) && File.Exists(target))
                 continue;
 
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var src = entry.Open();
-            using var dst = File.Create(target);
-            src.CopyTo(dst);
+            WriteEntry(entry, target);
         }
     }
 
@@ -426,6 +457,30 @@ public static class SetupService
                 src.CopyTo(dst);
             }
         }
+    }
+
+    private static void CopyGameFiles(string sourceDir, IProgress<string>? progress, CancellationToken ct)
+    {
+        if (Path.GetFullPath(sourceDir).TrimEnd('/') == Path.GetFullPath(AppPaths.GameFiles).TrimEnd('/'))
+            throw new IOException("That folder is Valley Duo's own game folder. Choose the folder you copied from your PC.");
+        File.WriteAllText(AppPaths.GameFilesUnfinished, "Copying the game files was not finished.");
+        CopyDirectory(sourceDir, AppPaths.GameFiles, overwrite: true, progress, ct);
+        File.Delete(AppPaths.GameFilesUnfinished);
+    }
+
+    /// <summary>Copies a mod somewhere else first and then moves it into place, so a copy that is cut short isn't kept as a broken mod.</summary>
+    private static void CopyModFolder(string sourceDir, string destDir, IProgress<string>? progress, CancellationToken ct)
+    {
+        if (Directory.Exists(destDir)) return;
+        var work = ModManagerService.NewWorkFolder();
+        try
+        {
+            var copy = Path.Combine(work, "import");
+            CopyDirectory(sourceDir, copy, overwrite: false, progress, ct);
+            Directory.CreateDirectory(Path.GetDirectoryName(destDir)!);
+            Directory.Move(copy, destDir);
+        }
+        finally { ModManagerService.CloseWorkFolder(work); }
     }
 
     private static void CopyDirectory(string sourceDir, string destDir, bool overwrite, IProgress<string>? progress, CancellationToken ct)

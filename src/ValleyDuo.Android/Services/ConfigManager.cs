@@ -153,7 +153,11 @@ public static class ConfigManager
                 }
             }
         }
-        catch { }
+        catch
+        {
+            // The next save writes default settings over the file, so keep what couldn't be read.
+            try { File.Copy(AppPaths.LauncherConfigFile, AppPaths.LauncherConfigFile + ".unreadable", overwrite: true); } catch { }
+        }
 
         _cached = new LauncherConfig();
         return _cached;
@@ -192,8 +196,14 @@ public static class ConfigManager
             AppPaths.EnsureDirectories();
             var toSave = config ?? Current;
             _cached = toSave;
-            var tmp = AppPaths.LauncherConfigFile + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(toSave, JsonOpts));
+            // The launcher and the game are separate processes, and both save here.
+            var tmp = $"{AppPaths.LauncherConfigFile}.{Environment.ProcessId}.tmp";
+            using (var fs = File.Create(tmp))
+            {
+                JsonSerializer.Serialize(fs, toSave, JsonOpts);
+                // Without this, a flat battery right after the rename can leave an empty settings file.
+                fs.Flush(flushToDisk: true);
+            }
             File.Move(tmp, AppPaths.LauncherConfigFile, overwrite: true);
             _fileStamp = File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile);
         }

@@ -59,6 +59,7 @@ public static class AppUpdaterService
     public const string PackRepoName = "cinderbox-essentials";
 
     private static readonly HttpClient Http = CreateHttpClient();
+    private static readonly TimeSpan StallLimit = TimeSpan.FromSeconds(45);
 
     private static HttpClient CreateHttpClient()
     {
@@ -476,9 +477,18 @@ public static class AppUpdaterService
         var sw = System.Diagnostics.Stopwatch.StartNew();
         long lastReportMs = 0;
 
-        int read;
-        while ((read = await src.ReadAsync(buffer, ct)) > 0)
+        // HttpClient's own time limit ends once the headers arrive, so a connection that goes quiet would wait forever.
+        using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        while (true)
         {
+            int read;
+            quiet.CancelAfter(StallLimit);
+            try { read = await src.ReadAsync(buffer, quiet.Token); }
+            catch (Exception) when (quiet.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                throw new IOException("The download stopped receiving data. Check your internet connection and try again.");
+            }
+            if (read == 0) break;
             await dst.WriteAsync(buffer.AsMemory(0, read), ct);
             downloaded += read;
 
@@ -506,20 +516,26 @@ public static class AppUpdaterService
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
+    /// <summary>Throws when GitHub can't be asked, so a failed check is never shown as "up to date".</summary>
     private static async Task<JsonElement?> FetchReleasesAsync(string owner, string repo, CancellationToken ct)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
             var url = $"https://api.github.com/repos/{owner}/{repo}/releases?per_page=10";
-            using var resp = await Http.GetAsync(url, ct);
-            if (!resp.IsSuccessStatusCode) return null;
-            var json = await resp.Content.ReadAsStringAsync(ct);
+            using var resp = await Http.GetAsync(url, timeout.Token);
+            if (resp.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.TooManyRequests)
+                throw new IOException("GitHub is limiting how often it can be asked. Try again in an hour.");
+            if (!resp.IsSuccessStatusCode)
+                throw new IOException($"GitHub answered with error {(int)resp.StatusCode}. Try again later.");
+            var json = await resp.Content.ReadAsStringAsync(timeout.Token);
             using var doc = JsonDocument.Parse(json);
             return doc.RootElement.Clone();
         }
-        catch
+        catch (Exception ex) when (ex is HttpRequestException || ex is System.OperationCanceledException && !ct.IsCancellationRequested)
         {
-            return null;
+            throw new IOException("GitHub could not be reached. Check your internet connection.", ex);
         }
     }
 

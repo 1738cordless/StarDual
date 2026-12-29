@@ -63,22 +63,27 @@ public static class ValleyDuoHubView
 
         btnRow.AddView(UiKit.PrimaryButton(activity, theme, modEnabled ? "Disable Companion" : "Enable Companion", () =>
         {
-            if (!modInstalled)
+            try
             {
-                SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
+                if (!modInstalled)
+                {
+                    SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
+                }
+                else
+                {
+                    var mods = ModManagerService.ScanInstalledMods();
+                    var vd = mods.Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase));
+                    if (vd != null) ModManagerService.ToggleModEnabled(vd);
+                }
             }
-            else
-            {
-                var mods = ModManagerService.ScanInstalledMods();
-                var vd = mods.Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase));
-                if (vd != null) ModManagerService.ToggleModEnabled(vd);
-            }
+            catch (Exception ex) { activity.ShowToast($"That didn't work: {ex.Message}"); }
             activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:toggle_mod");
         }, focusKey: "duo:toggle_mod"));
 
         var repairBtn = UiKit.SecondaryButton(activity, theme, "Repair Bundled Mod", () =>
         {
-            SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
+            try { SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true); }
+            catch (Exception ex) { activity.ShowToast($"The repair didn't work: {ex.Message}"); return; }
             ConfigManager.Current.InstalledValleyDuoModVersion = SetupService.BundledValleyDuoModVersion;
             ConfigManager.Save();
             activity.ShowToast($"Bundled Valley Duo v{SetupService.BundledValleyDuoModVersion} restored (settings preserved).");

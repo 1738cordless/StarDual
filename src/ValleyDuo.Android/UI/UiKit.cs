@@ -1028,6 +1028,7 @@ public static class UiKit
         public override bool DispatchKeyEvent(KeyEvent e)
         {
             if (_closing) return true;
+            if (IsHeldPress(e)) return true;
             if (e.Action == KeyEventActions.Down)
             {
                 if (e.KeyCode is Keycode.ButtonB or Keycode.Back)
@@ -1084,15 +1085,25 @@ public static class UiKit
         }
     }
 
+    /// <summary>
+    /// True for the repeats Android sends while A or B is held down. They must not count as new presses: the button would
+    /// also press whatever opens next, such as the "Remove" in a pop-up that asks whether to remove a mod.
+    /// </summary>
+    public static bool IsHeldPress(KeyEvent e) =>
+        e.Action == KeyEventActions.Down && e.RepeatCount > 0
+        && e.KeyCode is Keycode.ButtonA or Keycode.DpadCenter or Keycode.ButtonB;
+
     private sealed class OneShotAutoFocusListener : Java.Lang.Object, ViewTreeObserver.IOnGlobalLayoutListener
     {
         private readonly View _card;
         private readonly View _body;
         private readonly View? _footer;
         private readonly ScrollView _scroll;
+        private readonly bool _startOnFirst;
 
-        public OneShotAutoFocusListener(View card, View body, View? footer, ScrollView scroll)
+        public OneShotAutoFocusListener(View card, View body, View? footer, ScrollView scroll, bool startOnFirst)
         {
+            _startOnFirst = startOnFirst;
             _card = card;
             _body = body;
             _footer = footer;
@@ -1116,7 +1127,7 @@ public static class UiKit
                 var footCands = new List<View>();
                 CollectFocusCandidates(_footer, footCands);
                 if (footCands.Count > 0)
-                    FocusAndScrollIntoView(footCands[^1], null);
+                    FocusAndScrollIntoView(_startOnFirst ? footCands[0] : footCands[^1], null);
             }
         }
     }
@@ -1261,6 +1272,8 @@ public static class UiKit
         dlg.BindNavigation(card, scroll);
         dlg.BindMotion(backdrop, card);
         dlg.SetContentView(backdrop);
+        // A long task can end after its screen is gone. Android closes the app if a pop-up opens there.
+        if (activity.IsFinishing || activity.IsDestroyed) return dlg;
         UiMotion.OpenPopup(backdrop, card);
         dlg.Show();
 
@@ -1279,7 +1292,8 @@ public static class UiKit
         }
 
         // Wait for actual layout measurement before focusing the first interactive item!
-        card.ViewTreeObserver?.AddOnGlobalLayoutListener(new OneShotAutoFocusListener(card, body, footer, scroll));
+        card.ViewTreeObserver?.AddOnGlobalLayoutListener(new OneShotAutoFocusListener(card, body, footer, scroll,
+            startOnFirst: actions is { Length: > 1 } && actions[^1].Danger));
 
         return dlg;
     }

@@ -127,7 +127,17 @@ public static class AppPaths
     public static bool HasAnyCinderboxData =>
         HasCinderboxGameFiles || HasCinderboxSaves || HasCinderboxMods;
 
+    /// <summary>
+    /// There while game files are being replaced, so a download or import that was cut short isn't taken for a complete game.
+    /// It is inside GameFiles, so replacing that folder by hand clears it.
+    /// </summary>
+    public static string GameFilesUnfinished => Path.Combine(GameFiles, "valleyduo-unfinished.txt");
+
+    /// <summary>There while a set of files is being installed. If it is still there at the next start, the set is installed again.</summary>
+    public static string UnfinishedInstall(string what) => Path.Combine(Internal, $"unfinished-{what}.txt");
+
     public static bool HasValidGameFiles =>
+        !File.Exists(GameFilesUnfinished) &&
         File.Exists(Path.Combine(GameFiles, "Stardew Valley.dll")) &&
         File.Exists(Path.Combine(GameFiles, "StardewValley.GameData.dll")) &&
         File.Exists(Path.Combine(GameFiles, "xTile.dll")) &&
