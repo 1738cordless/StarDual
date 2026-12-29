@@ -148,6 +148,15 @@ public static class HostPatches
                     postfix: new HarmonyMethod(typeof(HostPatches), nameof(Postfix_DrawHud)));
             }
 
+            // 5b. The picture belongs to the game's thread
+            try
+            {
+                var createSurface = AccessTools.Method(typeof(MonoGameAndroidGameView), "CreateGLSurface")
+                    ?? throw new MissingMethodException("MonoGameAndroidGameView.CreateGLSurface");
+                _harmony.Patch(createSurface, prefix: new HarmonyMethod(typeof(HostPatches), nameof(Prefix_CreateGLSurface)));
+            }
+            catch (Exception ex) { HostLog.Once("CreateGLSurface", ex); }
+
             // 6. Vibration that follows the game
             Haptics.Install(_harmony, sdvAsm);
 
@@ -185,15 +194,10 @@ public static class HostPatches
 
                 if (game.Window is AndroidGameWindow androidWindow)
                 {
+                    // Android reports this on its main thread. The game has its own, so it picks this up on its next tick.
+                    var onResize = game1Type.GetMethod("OnClientSizeChanged", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
                     AndroidGameWindow.WindowSizeChangedCallback = (w, h) =>
-                    {
-                        try
-                        {
-                            var onResize = game1Type.GetMethod("OnClientSizeChanged", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                            onResize?.Invoke(game, new object?[] { androidWindow, EventArgs.Empty });
-                        }
-                        catch { }
-                    };
+                        _pendingResize = () => onResize?.Invoke(game, new object?[] { androidWindow, EventArgs.Empty });
                 }
             }
 
@@ -218,6 +222,12 @@ public static class HostPatches
         __result = path;
         return false;
     }
+
+    /// <summary>
+    /// While starting, SMAPI looks from Android's main thread whether the game has something to draw on, and makes it if
+    /// not. The game's own thread may be remaking it at that very moment, and then the two would take it from each other.
+    /// </summary>
+    private static bool Prefix_CreateGLSurface() => Android.OS.Looper.MyLooper() != Android.OS.Looper.MainLooper;
 
     private static bool Prefix_GetSavesFolder(ref string __result)
     {
@@ -287,9 +297,14 @@ public static class HostPatches
         finally { if (inMenu) _popUiMode!(); }
     }
 
+    private static Action? _pendingResize;
+
     /// <param name="____currentGamepadState">InputState's own field, by Harmony's naming: three underscores and its name.</param>
     private static void Postfix_UpdateStates(ref GamePadState ____currentGamepadState)
     {
+        try { System.Threading.Interlocked.Exchange(ref _pendingResize, null)?.Invoke(); }
+        catch (Exception ex) { HostLog.Once("Resize", ex); }
+
         try
         {
             if (_game1Field?.GetValue(null) is { } game && _isMainInstanceProp?.GetValue(game) is false) return;
