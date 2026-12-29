@@ -133,8 +133,10 @@ public static class HostPatches
                 if (Game.Activity is AndroidGameActivity aga)
                 {
                     var gameProp = typeof(AndroidGameActivity).GetProperty("Game", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                    if (gameProp?.GetValue(aga) == null)
-                        gameProp?.SetValue(aga, game);
+                    var getter = gameProp?.GetGetMethod(nonPublic: true);
+                    var setter = gameProp?.GetSetMethod(nonPublic: true);
+                    if (getter?.Invoke(aga, null) == null)
+                        setter?.Invoke(aga, new object[] { game });
                 }
 
                 if (game.Window is AndroidGameWindow androidWindow)

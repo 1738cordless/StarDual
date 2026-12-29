@@ -316,8 +316,19 @@ public class GameActivity : AndroidGameActivity
                 if (!AppPaths.HasValidGameFiles)
                     throw new FileNotFoundException($"Desktop Stardew Valley files were not found in {AppPaths.GameFiles}.");
 
-                // Register MonoGame Game.Activity (required by ValleyDuo.Mod AndroidScreen & MonoGame!)
-                typeof(Game).GetProperty("Activity", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, this);
+                // Ensure MonoGame Game.Activity is bound (AndroidGameActivity.OnCreate already sets it,
+                // and its setter is internal, so only invoke the non-public setter if still null).
+                if (Game.Activity == null)
+                {
+                    typeof(Game)
+                        .GetProperty("Activity", BindingFlags.Public | BindingFlags.Static)
+                        ?.GetSetMethod(nonPublic: true)
+                        ?.Invoke(null, new object[] { this });
+                }
+
+                // Set working directory & desktop data env BEFORE SMAPI/game touches any paths
+                Directory.SetCurrentDirectory(AppPaths.GameFiles);
+                System.Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", AppPaths.DesktopRoot);
 
                 if (useSmapi && AppPaths.HasValidSmapi)
                 {
@@ -330,30 +341,110 @@ public class GameActivity : AndroidGameActivity
             }
             catch (Exception ex)
             {
-                Android.Util.Log.Error("ValleyDuo.GameActivity", $"Game launch failed: {ex}");
+                var rootEx = UnwrapException(ex);
+                var fullReport = BuildCrashSummary(ex, rootEx);
+                Android.Util.Log.Error("ValleyDuo.GameActivity", $"Game launch failed:\n{fullReport}");
                 try
                 {
                     Directory.CreateDirectory(AppPaths.Logs);
-                    File.WriteAllText(Path.Combine(AppPaths.Logs, "last-crash.txt"), $"{DateTime.Now:O}\n{ex}");
+                    File.WriteAllText(Path.Combine(AppPaths.Logs, "last-crash.txt"), $"{DateTime.Now:O}\n{fullReport}");
                 }
                 catch { }
 
                 RunOnUiThread(() =>
                 {
+                    var theme = ThemeService.Active;
                     UiKit.ShowModal(
                         this,
                         "Launch Error",
-                        "Could not start Stardew Valley",
+                        $"{rootEx.GetType().Name}",
                         (body, _) =>
                         {
-                            var tv = UiKit.BodyText(this, ThemeService.Active, ex.Message, 13.5f);
-                            body.AddView(tv);
+                            var msgTv = UiKit.BodyText(this, theme, rootEx.Message, 13.5f);
+                            msgTv.SetTextColor(theme.Parse(theme.TextPrimary));
+                            body.AddView(msgTv);
+
+                            var details = FormatCompactDiagnostics(ex, rootEx);
+                            if (!string.IsNullOrWhiteSpace(details))
+                            {
+                                var detTv = new TextView(this)
+                                {
+                                    Text = details,
+                                    TextSize = 11f
+                                };
+                                detTv.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+                                detTv.SetTextColor(theme.Parse(theme.TextMuted));
+                                detTv.SetPadding(0, UiKit.Dp(this, 10), 0, 0);
+                                body.AddView(detTv);
+                            }
                         },
-                        new[] { new ModalAction("Return to Launcher", FinishAndKillGameProcess, Primary: true) },
-                        cancelable: false);
+                        new[]
+                        {
+                            new ModalAction("Copy Crash Log", () =>
+                            {
+                                try
+                                {
+                                    var cm = GetSystemService(ClipboardService) as ClipboardManager;
+                                    if (cm != null) cm.PrimaryClip = ClipData.NewPlainText("Valley Duo Crash", fullReport);
+                                    Toast.MakeText(this, "Crash log copied to clipboard!", ToastLength.Short)?.Show();
+                                }
+                                catch { }
+                            }, DismissOnClick: false),
+                            new ModalAction("Return to Launcher", FinishAndKillGameProcess, Primary: true)
+                        },
+                        cancelable: false,
+                        maxWidthDp: 540);
                 });
             }
         });
+    }
+
+    private static Exception UnwrapException(Exception ex)
+    {
+        var cur = ex;
+        while (cur is TargetInvocationException or TypeInitializationException or AggregateException && cur.InnerException != null)
+            cur = cur.InnerException;
+        return cur;
+    }
+
+    private static string BuildCrashSummary(Exception outer, Exception root)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"Root Error: {root.GetType().FullName}: {root.Message}");
+        sb.AppendLine($"GameFiles: {AppPaths.GameFiles} (exists={Directory.Exists(AppPaths.GameFiles)})");
+        sb.AppendLine($"SmapiInternal: {AppPaths.SmapiInternal} (exists={Directory.Exists(AppPaths.SmapiInternal)})");
+        sb.AppendLine();
+        sb.AppendLine("--- Root Exception ---");
+        sb.AppendLine(root.ToString());
+        if (!ReferenceEquals(outer, root))
+        {
+            sb.AppendLine();
+            sb.AppendLine("--- Outer Exception ---");
+            sb.AppendLine(outer.ToString());
+        }
+        return sb.ToString();
+    }
+
+    private static string FormatCompactDiagnostics(Exception outer, Exception root)
+    {
+        var sb = new System.Text.StringBuilder();
+        var cur = outer;
+        int depth = 0;
+        while (cur != null && depth < 5)
+        {
+            if (!ReferenceEquals(cur, root))
+                sb.AppendLine($"[{cur.GetType().Name}] {cur.Message}");
+            cur = cur.InnerException;
+            depth++;
+        }
+        if (!string.IsNullOrWhiteSpace(root.StackTrace))
+        {
+            var lines = root.StackTrace.Split('\n');
+            int take = Math.Min(lines.Length, 8);
+            for (int i = 0; i < take; i++)
+                sb.AppendLine(lines[i].TrimEnd());
+        }
+        return sb.ToString().Trim();
     }
 
     private async Task LaunchWithSmapiAsync()
@@ -379,11 +470,16 @@ public class GameActivity : AndroidGameActivity
         }
 
         // 3. Wire SmapiAndroidLauncher host callbacks
+        // SMAPI 4.5.2.5 exposes OnAfterHarmonyBridgeInitialized; SMAPI 4.5.2.6+ renamed it to OnBeforeSmapiStart.
+        // Hook whichever property exists so HostPatches.ApplyBeforeSmapiStart ALWAYS runs at the exact right stage!
         var launcherType = smapiAsm.GetType("StardewModdingAPI.Framework.SmapiAndroidLauncher")
             ?? throw new MissingMemberException("SmapiAndroidLauncher type not found in StardewModdingAPI.dll.");
 
-        launcherType.GetProperty("OnBeforeSmapiStart", BindingFlags.Public | BindingFlags.Static)
-            ?.SetValue(null, new Action(HostPatches.ApplyBeforeSmapiStart));
+        var beforeStartHook = new Action(HostPatches.ApplyBeforeSmapiStart);
+        var propAfterHarmony = launcherType.GetProperty("OnAfterHarmonyBridgeInitialized", BindingFlags.Public | BindingFlags.Static);
+        var propBeforeStart = launcherType.GetProperty("OnBeforeSmapiStart", BindingFlags.Public | BindingFlags.Static);
+        if (propAfterHarmony != null) propAfterHarmony.SetValue(null, beforeStartHook);
+        if (propBeforeStart != null) propBeforeStart.SetValue(null, beforeStartHook);
 
         launcherType.GetProperty("OnAfterModsInitialized", BindingFlags.Public | BindingFlags.Static)
             ?.SetValue(null, new Action(() =>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
@@ -10,13 +11,20 @@ namespace ValleyDuo.GameHost;
 
 /// <summary>
 /// Dynamic assembly resolver for the :game process.
-/// Loads Desktop Stardew Valley DLLs from /storage/emulated/0/ValleyDuo/desktop/GameFiles/,
+/// Safely resolves Desktop Stardew Valley DLLs from /storage/emulated/0/ValleyDuo/desktop/GameFiles/,
 /// SMAPI internals from /storage/emulated/0/ValleyDuo/smapi-internal/,
-/// and our verified stub assemblies (Steamworks.NET, GalaxyCSharp, TextCopy) from valleyduo-internal/stubs/.
+/// and our verified stub assemblies (Steamworks.NET, GalaxyCSharp, TextCopy) from valleyduo-internal/stubs/,
+/// while STRICTLY pinning Android/APK assemblies (MonoGame, 0Harmony, SkiaSharp, Newtonsoft.Json, NVorbis, DeepCloner,
+/// System.Data.HashFunction.*) and NEVER loading Windows/Desktop BCL DLLs out of GameFiles/.
 /// </summary>
 public static class AssemblyResolverHost
 {
     private static readonly ConcurrentDictionary<string, Assembly?> LoadedByName = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> AllowedSmapiSystemAssemblies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "System.Net.Http.Formatting"
+    };
+
     private static bool _installed;
 
     public static void Install(Context context)
@@ -28,12 +36,25 @@ public static class AssemblyResolverHost
         Environment.SetEnvironmentVariable("CINDERBOX", "1");
         Environment.SetEnvironmentVariable("VALLEYDUO", "1");
 
-        // Pre-index already loaded APK assemblies (MonoGame.Framework, SkiaSharp, 0Harmony, etc.)
+        // Explicitly pin ALL APK-bundled Android assemblies BEFORE resolving anything from disk!
+        // This prevents SMAPI or imported Cinderbox/PC GameFiles from shadowing or double-loading
+        // desktop Windows DLLs (e.g. desktop MonoGame, desktop SkiaSharp, duplicate 0Harmony/Newtonsoft.Json).
+        PinApkAssembly("MonoGame.Framework", typeof(Microsoft.Xna.Framework.Game).Assembly);
+        PinApkAssembly("0Harmony", typeof(HarmonyLib.Harmony).Assembly);
+        PinApkAssembly("SkiaSharp", typeof(SkiaSharp.SKBitmap).Assembly);
+        PinApkAssembly("Newtonsoft.Json", typeof(Newtonsoft.Json.JsonConvert).Assembly);
+        PinApkAssembly("NVorbis", typeof(NVorbis.VorbisReader).Assembly);
+        PinApkAssembly("DeepCloner", typeof(Force.DeepCloner.DeepClonerExtensions).Assembly);
+        PinApkAssembly("System.Data.HashFunction.xxHash", typeof(System.Data.HashFunction.xxHash.xxHashFactory).Assembly);
+        PinApkAssembly("System.Data.HashFunction.Interfaces", typeof(System.Data.HashFunction.IHashFunction).Assembly);
+        try { PinApkAssembly("System.Data.HashFunction.Core", Assembly.Load("System.Data.HashFunction.Core")); } catch { }
+
+        // Pre-index already loaded APK/BCL assemblies
         foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
         {
             var n = asm.GetName().Name;
             if (!string.IsNullOrEmpty(n))
-                LoadedByName[n] = asm;
+                LoadedByName.TryAdd(n, asm);
         }
 
         AppDomain.CurrentDomain.AssemblyResolve += (_, args) => Resolve(new AssemblyName(args.Name));
@@ -43,47 +64,86 @@ public static class AssemblyResolverHost
         WireClipboardStub(context);
     }
 
+    private static void PinApkAssembly(string name, Assembly assembly)
+    {
+        LoadedByName[name] = assembly;
+    }
+
+    private static bool IsProtectedSystemOrFrameworkName(string name)
+    {
+        return name.Equals("mscorlib", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("netstandard", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Mono.Android", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Java.Interop", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("AndroidX.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Xamarin.", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static Assembly? Resolve(AssemblyName asmName)
     {
         var name = asmName.Name;
         if (string.IsNullOrWhiteSpace(name)) return null;
 
-        // Always keep our patched Android MonoGame.Framework from the APK — NEVER load desktop MonoGame from GameFiles!
-        if (name.Equals("MonoGame.Framework", StringComparison.OrdinalIgnoreCase))
-            return typeof(Microsoft.Xna.Framework.Game).Assembly;
-
+        // 1. Check pinned APK & cached assemblies first
         if (LoadedByName.TryGetValue(name, out var cached) && cached != null)
             return cached;
 
-        // Search order: Stubs -> SMAPI internals -> Desktop GameFiles
-        string[] searchDirs =
+        // 2. Dynamically check AppDomain in case .NET Android loaded the BCL/APK assembly after Install()
+        foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
         {
-            AppPaths.Stubs,
-            AppPaths.SmapiInternal,
-            AppPaths.GameFiles
-        };
-
-        foreach (var dir in searchDirs)
-        {
-            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
-
-            var candidate = Path.Combine(dir, name + ".dll");
-            if (File.Exists(candidate))
+            if (string.Equals(asm.GetName().Name, name, StringComparison.OrdinalIgnoreCase))
             {
-                try
-                {
-                    var loaded = AssemblyLoadContext.Default.LoadFromAssemblyPath(candidate);
-                    LoadedByName[name] = loaded;
-                    return loaded;
-                }
-                catch (Exception ex)
-                {
-                    Android.Util.Log.Warn("ValleyDuo.Loader", $"Failed loading {candidate}: {ex.Message}");
-                }
+                LoadedByName[name] = asm;
+                return asm;
             }
         }
 
+        bool isProtectedSystem = IsProtectedSystemOrFrameworkName(name);
+
+        // 3. Search Stubs -> SMAPI internals -> Desktop GameFiles (strictly guarded!)
+        if (!isProtectedSystem)
+        {
+            var fromStubs = TryLoadFromDir(AppPaths.Stubs, name);
+            if (fromStubs != null) return fromStubs;
+        }
+
+        if (!isProtectedSystem || AllowedSmapiSystemAssemblies.Contains(name))
+        {
+            var fromSmapi = TryLoadFromDir(AppPaths.SmapiInternal, name);
+            if (fromSmapi != null) return fromSmapi;
+        }
+
+        // NEVER load System.*, Microsoft.*, mscorlib, netstandard, or already-pinned APK libraries from Desktop GameFiles!
+        if (!isProtectedSystem)
+        {
+            var fromGame = TryLoadFromDir(AppPaths.GameFiles, name);
+            if (fromGame != null) return fromGame;
+        }
+
         return null;
+    }
+
+    private static Assembly? TryLoadFromDir(string dir, string name)
+    {
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+
+        var candidate = Path.Combine(dir, name + ".dll");
+        if (!File.Exists(candidate)) return null;
+
+        try
+        {
+            var loaded = AssemblyLoadContext.Default.LoadFromAssemblyPath(candidate);
+            LoadedByName[name] = loaded;
+            Android.Util.Log.Info("ValleyDuo.Loader", $"Resolved {name} -> {candidate}");
+            return loaded;
+        }
+        catch (Exception ex)
+        {
+            Android.Util.Log.Warn("ValleyDuo.Loader", $"Failed loading {candidate}: {ex.Message}");
+            return null;
+        }
     }
 
     private static void WireClipboardStub(Context context)

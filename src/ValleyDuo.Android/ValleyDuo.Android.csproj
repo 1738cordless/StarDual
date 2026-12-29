@@ -11,8 +11,8 @@
     <!-- Unique non-conflicting package identity -->
     <ApplicationId>com.cordless.valleyduo</ApplicationId>
     <ApplicationTitle>Valley Duo</ApplicationTitle>
-    <ApplicationVersion>4</ApplicationVersion>
-    <ApplicationDisplayVersion>0.4</ApplicationDisplayVersion>
+    <ApplicationVersion>5</ApplicationVersion>
+    <ApplicationDisplayVersion>0.5</ApplicationDisplayVersion>
 
     <!-- ARM64 target matching patched Mono runtime + OpenAL Soft -->
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>

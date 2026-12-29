@@ -378,6 +378,48 @@ public static class SavesAndLogsView
         bar.AddView(shareBtn);
         root.AddView(bar);
 
+        // Surface last-crash.txt right inside the Logs tab if a launch crash occurred
+        var crashFile = System.IO.Path.Combine(AppPaths.Logs, "last-crash.txt");
+        if (System.IO.File.Exists(crashFile))
+        {
+            string crashText = "";
+            try { crashText = System.IO.File.ReadAllText(crashFile); } catch { }
+            if (!string.IsNullOrWhiteSpace(crashText))
+            {
+                var crashCard = UiKit.Card(activity, theme, 14, elevated: true);
+                var cHead = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+                cHead.SetGravity(GravityFlags.CenterVertical);
+                var cTitle = UiKit.TitleText(activity, theme, "Last Launch Crash Report", 14.5f);
+                cTitle.SetTextColor(theme.Parse(theme.Danger));
+                cTitle.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
+                cHead.AddView(cTitle);
+                cHead.AddView(UiKit.SecondaryButton(activity, theme, "Copy", () =>
+                {
+                    activity.CopyToClipboard("Valley Duo Crash Log", crashText);
+                    activity.ShowToast("Crash report copied!");
+                }));
+                var clrBtn = UiKit.SecondaryButton(activity, theme, "Clear", () =>
+                {
+                    try { System.IO.File.Delete(crashFile); } catch { }
+                    activity.RefreshCurrentTab();
+                });
+                var clrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+                clrLp.LeftMargin = UiKit.Dp(activity, 6);
+                clrBtn.LayoutParameters = clrLp;
+                cHead.AddView(clrBtn);
+                crashCard.AddView(cHead);
+
+                var preview = crashText.Length > 1800 ? crashText.Substring(0, 1800) + "..." : crashText;
+                var cBody = new TextView(activity) { Text = preview, TextSize = 11f };
+                cBody.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+                cBody.SetTextColor(theme.Parse(theme.TextSecondary));
+                cBody.SetPadding(0, UiKit.Dp(activity, 8), 0, 0);
+                crashCard.AddView(cBody);
+                root.AddView(crashCard);
+                UiKit.AnimateRiseUp(crashCard, 0);
+            }
+        }
+
         // Filter chips
         var chipRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);

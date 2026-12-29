@@ -111,7 +111,9 @@ public static class AppPaths
 
     public static bool HasValidSmapi =>
         File.Exists(Path.Combine(SmapiInternal, "StardewModdingAPI.dll")) &&
-        File.Exists(Path.Combine(SmapiInternal, "0Harmony.dll"));
+        File.Exists(Path.Combine(SmapiInternal, "0Harmony.dll")) &&
+        File.Exists(Path.Combine(SmapiInternal, "MonoMod.Core.dll")) &&
+        File.Exists(Path.Combine(SmapiInternal, "config.json"));
 
     public static bool HasBundledValleyDuoMod =>
         File.Exists(Path.Combine(BundledModDir, "ValleyDuo.dll")) ||
