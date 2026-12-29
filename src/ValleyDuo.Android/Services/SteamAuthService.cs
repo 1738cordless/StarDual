@@ -7,7 +7,7 @@ using SteamKit2.Authentication;
 
 namespace ValleyDuo.Services;
 
-public sealed record SteamAuthResult(string AccountName, string RefreshToken, string GuardData);
+public sealed record SteamAuthResult(string AccountName);
 
 /// <summary>
 /// Standalone Steam authentication service powered by ResilientSteamSession (live CM discovery + WebSocket/TCP fallback).
@@ -16,18 +16,14 @@ public sealed record SteamAuthResult(string AccountName, string RefreshToken, st
 /// </summary>
 public static class SteamAuthService
 {
-    public static bool IsSignedIn =>
-        !string.IsNullOrWhiteSpace(ConfigManager.Current.SteamAccountName) &&
-        !string.IsNullOrWhiteSpace(ConfigManager.Current.SteamRefreshToken);
+    public static bool IsSignedIn => SteamSessionStore.Current != null;
 
-    public static string SignedInAccount => ConfigManager.Current.SteamAccountName;
+    public static string SignedInAccount => SteamSessionStore.Current?.AccountName ?? "";
 
     public static void SignOut()
     {
-        ConfigManager.Current.SteamAccountName = "";
-        ConfigManager.Current.SteamRefreshToken = "";
-        ConfigManager.Current.SteamGuardData = "";
-        ConfigManager.Save();
+        SteamSessionStore.Clear();
+        SaveAccountName("");
     }
 
     /// <summary>Renders a crisp, high-contrast scannable QR code Bitmap for the Steam s.team/q/... URL.</summary>
@@ -107,7 +103,7 @@ public static class SteamAuthService
         using var conn = await ResilientSteamSession.ConnectAsync(onStatus, ct);
 
         onStatus("Verifying Steam credentials...");
-        string existingGuard = ConfigManager.Current.SteamGuardData;
+        string existingGuard = SteamSessionStore.Current?.GuardData ?? "";
         var session = await conn.Client.Authentication.BeginAuthSessionViaCredentialsAsync(new AuthSessionDetails
         {
             Username = username.Trim(),
@@ -122,7 +118,7 @@ public static class SteamAuthService
         var guard = !string.IsNullOrWhiteSpace(result.NewGuardData) ? result.NewGuardData : existingGuard;
         SaveSession(result.AccountName, result.RefreshToken, guard);
         onStatus($"Signed in as {result.AccountName}!");
-        return new SteamAuthResult(result.AccountName, result.RefreshToken, guard);
+        return new SteamAuthResult(result.AccountName);
     }
 
     public static async Task<SteamAuthResult> SignInWithQrAsync(
@@ -151,15 +147,29 @@ public static class SteamAuthService
         var result = await session.PollingWaitForResultAsync(ct);
         SaveSession(result.AccountName, result.RefreshToken, result.NewGuardData ?? "");
         onStatus($"Signed in as {result.AccountName}!");
-        return new SteamAuthResult(result.AccountName, result.RefreshToken, result.NewGuardData ?? "");
+        return new SteamAuthResult(result.AccountName);
     }
 
     private static void SaveSession(string accountName, string refreshToken, string guardData)
     {
+        SteamSessionStore.Save(new SteamSession
+        {
+            AccountName = accountName,
+            RefreshToken = refreshToken,
+            GuardData = string.IsNullOrWhiteSpace(guardData) ? SteamSessionStore.Current?.GuardData ?? "" : guardData
+        });
+        SaveAccountName(accountName);
+    }
+
+    /// <summary>
+    /// Keeps only the account name in config.json, to prefill the sign-in box. Also drops any plain-text
+    /// sign-in from an older version that hasn't been moved yet, since it is now out of date.
+    /// </summary>
+    private static void SaveAccountName(string accountName)
+    {
         ConfigManager.Current.SteamAccountName = accountName;
-        ConfigManager.Current.SteamRefreshToken = refreshToken;
-        if (!string.IsNullOrWhiteSpace(guardData))
-            ConfigManager.Current.SteamGuardData = guardData;
+        ConfigManager.Current.LegacySteamRefreshToken = null;
+        ConfigManager.Current.LegacySteamGuardData = null;
         ConfigManager.Save();
     }
 }

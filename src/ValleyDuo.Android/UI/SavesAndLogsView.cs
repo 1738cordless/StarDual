@@ -55,7 +55,7 @@ public static class SavesAndLogsView
         cloudCard.AddView(UiKit.TitleText(activity, theme, "Steam Cloud Save Sync", 16f));
         cloudCard.AddView(UiKit.BodyText(activity, theme,
             SteamCloudSyncService.HasSavedSteamSession
-                ? $"Signed in as {ConfigManager.Current.SteamAccountName}. Pull PC saves from Steam Cloud or push Android progress back with automatic pre-sync backups."
+                ? $"Signed in as {SteamAuthService.SignedInAccount}. Pull PC saves from Steam Cloud or push Android progress back with automatic pre-sync backups."
                 : "Sign in with your Steam account to sync Stardew Valley saves between PC, Steam Deck, and Valley Duo.",
             12.5f));
 

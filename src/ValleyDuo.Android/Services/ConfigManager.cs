@@ -67,8 +67,16 @@ public sealed class LauncherConfig
 
     // Steam download preferences
     public string SteamAccountName { get; set; } = "";
-    public string SteamRefreshToken { get; set; } = "";
-    public string SteamGuardData { get; set; } = "";
+
+    // Versions up to 0.19 kept these here in plain text. They are only read so ConfigManager can move them
+    // to SteamSessionStore, and are left out of the file once null. Don't use them for anything else.
+    [JsonPropertyName("SteamRefreshToken")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacySteamRefreshToken { get; set; }
+
+    [JsonPropertyName("SteamGuardData")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacySteamGuardData { get; set; }
 }
 
 /// <summary>
@@ -120,6 +128,7 @@ public static class ConfigManager
                 if (cfg != null)
                 {
                     _cached = cfg;
+                    MoveSteamSessionToPrivateStorage(cfg);
                     return cfg;
                 }
             }
@@ -128,6 +137,32 @@ public static class ConfigManager
 
         _cached = new LauncherConfig();
         return _cached;
+    }
+
+    /// <summary>
+    /// Moves a plain-text sign-in from config.json into <see cref="SteamSessionStore"/>. The plain copy is
+    /// removed only once the encrypted one is safely saved; otherwise it stays and the next launch tries again.
+    /// </summary>
+    private static void MoveSteamSessionToPrivateStorage(LauncherConfig cfg)
+    {
+        bool hadPlainText = !string.IsNullOrEmpty(cfg.LegacySteamRefreshToken) || !string.IsNullOrEmpty(cfg.LegacySteamGuardData);
+        bool isSignIn = !string.IsNullOrWhiteSpace(cfg.SteamAccountName) && !string.IsNullOrWhiteSpace(cfg.LegacySteamRefreshToken);
+
+        // An encrypted sign-in that already exists is newer than anything left in config.json.
+        if (isSignIn && SteamSessionStore.Current == null)
+        {
+            bool saved = SteamSessionStore.Save(new SteamSession
+            {
+                AccountName = cfg.SteamAccountName,
+                RefreshToken = cfg.LegacySteamRefreshToken!,
+                GuardData = cfg.LegacySteamGuardData ?? ""
+            });
+            if (!saved) return;
+        }
+
+        cfg.LegacySteamRefreshToken = null;
+        cfg.LegacySteamGuardData = null;
+        if (hadPlainText) Save(cfg);
     }
 
     public static void Save(LauncherConfig? config = null)

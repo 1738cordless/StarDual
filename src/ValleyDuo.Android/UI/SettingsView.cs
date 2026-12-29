@@ -161,7 +161,7 @@ public static class SettingsView
         steamCard.AddView(UiKit.BodyText(activity, theme,
             $"Directory: {AppPaths.Root}\n" +
             $"GameFiles: {(AppPaths.HasValidGameFiles ? "Verified ready" : "Missing — download via Steam or import")}\n" +
-            $"Steam Account: {(string.IsNullOrWhiteSpace(cfg.SteamAccountName) ? "Not signed in" : cfg.SteamAccountName)}",
+            $"Steam Account: {(SteamAuthService.IsSignedIn ? SteamAuthService.SignedInAccount : "Not signed in")}",
             12.5f));
 
         var stBtns = UiKit.GridRow(activity, bottomMarginDp: 2);
