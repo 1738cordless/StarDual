@@ -584,13 +584,6 @@ public class MainActivity : AppCompatActivity
         title.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         bar.AddView(title);
 
-        var hint = UiKit.Pill(
-            this,
-            "B  BACK",
-            theme.Parse(theme.SurfaceElevated),
-            theme.Parse(theme.TextMuted));
-        bar.AddView(hint);
-
         return bar;
     }
 
@@ -675,7 +668,7 @@ public class MainActivity : AppCompatActivity
             UiKit.SuppressEntranceAnimations = prevSuppress;
         }
 
-        _activeScrollView = screen as ScrollView;
+        _activeScrollView = screen as ScrollView ?? (screen as HomeView.Page)?.Scroll;
         // Inject sub-page header INSIDE the top of the ScrollView so it scrolls naturally in place
         // (never stays pinned/stuck behind cards when scrolling down!)
         if (_currentTab != 0 && _activeScrollView?.GetChildAt(0) is LinearLayout scrollContent)
@@ -950,7 +943,7 @@ public class MainActivity : AppCompatActivity
                         var tile = new LinearLayout(this) { Orientation = Orientation.Vertical };
                         int tp = UiKit.Dp(this, 8);
                         tile.SetPadding(tp, tp, tp, tp);
-                        UiKit.AttachInteractiveLift(tile, theme, radiusDp: 12f, elevatedSurface: true);
+                        UiKit.AttachInteractiveLift(tile, theme, elevatedSurface: true);
                         var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                         if (c == 0) tLp.RightMargin = UiKit.Dp(this, 10);
                         tile.LayoutParameters = tLp;
@@ -1066,7 +1059,7 @@ public class MainActivity : AppCompatActivity
                         pDlg.Dismiss();
                         UiKit.ShowMessageModal(this, "Auto-Scrape Failed", ex.Message);
                     }
-                }, icon: UiIconKind.Sparkle);
+                }, icon: UiIconKind.Star);
                 var aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
                 aLp.LeftMargin = UiKit.Dp(this, 8);
                 autoBtn.LayoutParameters = aLp;
@@ -1094,12 +1087,12 @@ public class MainActivity : AppCompatActivity
                     if (heroTabBtn == null || logoTabBtn == null) return;
                     bool isHero = activeKind == "heroes";
                     heroTabBtn.Background = isHero
-                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                     heroTabBtn.SetTextColor(isHero ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
                     logoTabBtn.Background = !isHero
-                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                     logoTabBtn.SetTextColor(!isHero ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
                 }
 
@@ -1422,13 +1415,13 @@ public class MainActivity : AppCompatActivity
                     if (qrTabBtn != null && passTabBtn != null)
                     {
                         qrTabBtn.Background = qr
-                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                         qrTabBtn.SetTextColor(qr ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
 
                         passTabBtn.Background = !qr
-                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, 10))
-                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, 10), theme.Parse(theme.Border), 2);
+                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
+                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
                         passTabBtn.SetTextColor(!qr ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
                     }
 
@@ -1609,7 +1602,7 @@ public class MainActivity : AppCompatActivity
                 b.Name == "public" ? "public (Recommended)" : b.Name,
                 b.Name == "public" ? $"Latest Desktop 1.6.15  •  Build {b.BuildId}" : $"Build {b.BuildId}",
                 () => StartSteamDepotDownload(b.Name, forceRedownload),
-                Highlight: b.Name == "public"));
+                Current: b.Name == "public"));
 
             UiKit.ShowActionMenu(this, "Select Stardew Valley Branch", "Choose the PC depot branch to download", opts);
         }

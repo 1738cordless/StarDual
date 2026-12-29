@@ -264,13 +264,13 @@ public sealed class ModsView : FrameLayout
 
         if (_browsing)
         {
-            Add(Chip(SortName(_query.Sort), false, PickSort, "mods:sort", ModIconKind.Sort));
+            Add(Chip(SortName(_query.Sort), false, PickSort, "mods:sort", UiIconKind.Sort));
             if (string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
-                Add(Chip("Connect Nexus", false, PromptNexusKey, "mods:nexus_key", ModIconKind.Account));
+                Add(Chip("Connect Nexus", false, PromptNexusKey, "mods:nexus_key", UiIconKind.Account));
         }
         else
         {
-            Add(Chip("Add mods", false, PickAddMods, "mods:add", ModIconKind.Download));
+            Add(Chip("Add mods", false, PickAddMods, "mods:add", UiIconKind.Download));
         }
         BuildChips();
     }
@@ -310,25 +310,23 @@ public sealed class ModsView : FrameLayout
         if (focusedKey != null && UiKit.FindViewByFocusKey(_chipRow, focusedKey) is { } again) UiKit.FocusAndScrollIntoView(again, null);
     }
 
-    private TextView Chip(string text, bool selected, Action onClick, string key, ModIconKind? icon = null)
+    private TextView Chip(string text, bool selected, Action onClick, string key, UiIconKind? icon = null)
     {
         int Dp(float v) => UiKit.Dp(_activity, v);
         var primary = _theme.Parse(_theme.Primary);
-        var fill = selected ? primary : _theme.Parse(_theme.SurfaceElevated);
+        var fill = selected ? primary : UiKit.ButtonFill(_theme);
         var ink = _theme.Parse(selected ? _theme.PrimaryText : _theme.TextPrimary);
         var chip = new TextView(_activity) { Text = text, TextSize = 12.5f, Gravity = GravityFlags.Center, Focusable = true, Clickable = true };
         chip.SetSingleLine(true);
         chip.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         chip.SetTextColor(ink);
         chip.SetPadding(Dp(14), 0, Dp(14), 0);
-        chip.Background = UiKit.FocusableStateBox(
-            fill, selected ? fill : UiKit.BlendColors(fill, primary, 0.1f),
-            selected ? Color.Transparent : _theme.Parse(_theme.Border),
-            selected ? (_theme.IsDark ? Color.White : Color.Black) : primary,
-            Dp(19), Math.Max(1, Dp(0.85f)), Dp(2.2f), Color.Transparent);
+        chip.Background = selected
+            ? UiKit.SolidStateBox(_activity, fill, _theme.IsDark ? Color.White : Color.Black)
+            : UiKit.FocusableStateBox(fill, UiKit.FocusedFill(_theme), Color.Transparent, primary, Dp(UiKit.Corner), 0, Dp(2f), Color.Transparent);
         if (icon != null)
         {
-            chip.SetCompoundDrawables(new ModIcon(_activity, icon.Value, ink, 13), null, null, null);
+            chip.SetCompoundDrawables(UiIcons.Create(_activity, icon.Value, ink, 13), null, null, null);
             chip.CompoundDrawablePadding = Dp(7);
         }
         UiKit.DisableSystemFocusWash(chip);
@@ -363,7 +361,7 @@ public sealed class ModsView : FrameLayout
     private void PickSort()
     {
         var options = Enum.GetValues<CatalogSort>()
-            .Select(s => new ActionMenuOption(SortName(s), SortDetail(s), () => { ChangeQuery(_query with { Sort = s }); BuildHeader(); }, Highlight: s == _query.Sort))
+            .Select(s => new ActionMenuOption(SortName(s), SortDetail(s), () => { ChangeQuery(_query with { Sort = s }); BuildHeader(); }, Current: s == _query.Sort))
             .ToList();
         options.Add(new ActionMenuOption(
             _query.IncludeOlder ? "Hide older mods" : "Show older mods too",
@@ -400,7 +398,7 @@ public sealed class ModsView : FrameLayout
         {
             new("Install from a file", "Pick .zip, .7z or .rar files you downloaded", _activity.PickLocalModArchive, Highlight: true, Icon: UiIconKind.Folder),
             new("Browse mods", "Find mods on Nexus Mods", () => SwitchTo(true), Icon: UiIconKind.Search),
-            new("Essential Pack", "Install or repair the controls and touch fixes", _activity.RunInstallEssentialPack, Icon: UiIconKind.Sparkle)
+            new("Essential Pack", "Install or repair the controls and touch fixes", _activity.RunInstallEssentialPack, Icon: UiIconKind.Star)
         };
         if (AppPaths.HasCinderboxMods)
             options.Add(new("Import from Cinderbox", "Copy the mods you already use there", _activity.PromptImportCinderboxModsOnly, Icon: UiIconKind.Folder));
