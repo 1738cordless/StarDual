@@ -24,7 +24,7 @@ namespace ValleyDuo.GameHost;
 /// </summary>
 internal static class TouchBridge
 {
-    private enum Kind : byte { Down, Move, Up, Cancel, Scroll }
+    private enum Kind : byte { Down, Move, Up, Cancel, PinchStart, Pinch }
     private readonly record struct Sample(Kind Kind, float X, float Y, long At);
 
     private enum Stage : byte { Idle, Hover, Mouse, Mod }
@@ -34,6 +34,7 @@ internal static class TouchBridge
     /// <summary>Taps made while the game was frozen (loading, saving) are dropped instead of all landing at once.</summary>
     private const int StaleAfterMs = 750;
     private const int SplitAfterMs = 380;
+    private const float PinchScrollStep = 25f;
 
     private static readonly ConcurrentQueue<Sample> Queue = new();
 
@@ -42,6 +43,8 @@ internal static class TouchBridge
     private static long _downAt;
     private static int _heldTicks;
     private static bool _splitAllowed, _splitting, _ignoring;
+    private static float _pinchFrom = 1f, _pinchScrollAt;
+    private static float? _pinchZoom;
 
     // ---------- set up by the host ----------
 
@@ -51,6 +54,9 @@ internal static class TouchBridge
     internal static Func<(int Width, int Height)>? GameSize;
     /// <summary>Makes the real mouse's wheel match, so letting go of the virtual one doesn't scroll back.</summary>
     internal static Action<int>? SetRealScrollWheel;
+    /// <summary>The game's zoom, 1 being normal, or null while a menu is open that can't be zoomed.</summary>
+    internal static Func<float?>? GetZoom;
+    internal static Action<float>? SetZoom;
     /// <summary>How far a finger may wander and still count as holding still.</summary>
     internal static float HoldSlop = 40f;
 
@@ -64,7 +70,9 @@ internal static class TouchBridge
     internal static void Move(float x, float y) => Queue.Enqueue(new(Kind.Move, x, y, Environment.TickCount64));
     internal static void Up(float x, float y) => Queue.Enqueue(new(Kind.Up, x, y, Environment.TickCount64));
     internal static void Cancel() => Queue.Enqueue(new(Kind.Cancel, 0f, 0f, Environment.TickCount64));
-    internal static void Scroll(int delta) => Queue.Enqueue(new(Kind.Scroll, delta, 0f, Environment.TickCount64));
+    /// <param name="distance">Between the two fingers, in pixels.</param>
+    internal static void PinchStart(float distance) => Queue.Enqueue(new(Kind.PinchStart, distance, 0f, Environment.TickCount64));
+    internal static void Pinch(float distance) => Queue.Enqueue(new(Kind.Pinch, distance, 0f, Environment.TickCount64));
 
     // ---------- game thread ----------
 
@@ -92,11 +100,7 @@ internal static class TouchBridge
                 Hover(s);
                 break;
             }
-            if (s.Kind == Kind.Scroll)
-            {
-                Activate();
-                VirtualMouse.ScrollWheelValue += (int)s.X;
-            }
+            if (s.Kind is Kind.PinchStart or Kind.Pinch) PinchTo(s.X, s.Kind == Kind.PinchStart);
             else if (_ignoring || _stage == Stage.Idle)
             {
                 if (s.Kind != Kind.Move) _ignoring = false;
@@ -113,6 +117,33 @@ internal static class TouchBridge
         if (_stage is Stage.Mouse or Stage.Mod && !pressed) Hold();
         else if (_stage == Stage.Idle && !released) LetControllerTakeOver();
     }
+
+    /// <summary>Zooms the game's own picture. In menus, which have none, a pinch scrolls instead. Never the wheel while
+    /// playing: there it switches to another tool.</summary>
+    private static void PinchTo(float distance, bool start)
+    {
+        if (start)
+        {
+            _pinchFrom = MathF.Max(1f, distance);
+            _pinchScrollAt = distance;
+            _pinchZoom = GetZoom?.Invoke();
+        }
+        else if (_pinchZoom is float from)
+        {
+            // The menu may have opened or closed since the pinch began. Then it does nothing more.
+            if (GetZoom?.Invoke() is float now && ZoomAfterPinch(from, distance / _pinchFrom) is var zoom && MathF.Abs(zoom - now) > 0.01f)
+                SetZoom?.Invoke(zoom);
+        }
+        else if (GetZoom?.Invoke() == null && MathF.Abs(distance - _pinchScrollAt) > PinchScrollStep)
+        {
+            Activate();
+            VirtualMouse.ScrollWheelValue += distance > _pinchScrollAt ? 120 : -120;
+            _pinchScrollAt = distance;
+        }
+    }
+
+    /// <summary>In steps of 5% between 75% and 200%, the same as the game's own zoom buttons.</summary>
+    internal static float ZoomAfterPinch(float from, float ratio) => Math.Clamp(MathF.Round(from * ratio * 20f) / 20f, 0.75f, 2f);
 
     private static void Hover(Sample s)
     {
