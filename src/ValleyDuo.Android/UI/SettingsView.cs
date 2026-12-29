@@ -290,6 +290,17 @@ public static class SettingsView
         root.AddView(perfCard);
         UiKit.AnimateRiseUp(perfCard, animIdx++);
 
+        // 7. Credits
+        root.AddView(UiKit.SectionHeader(activity, theme, "About"));
+        var aboutCard = UiKit.Card(activity, theme, 16);
+        aboutCard.AddView(UiKit.BodyText(activity, theme, "Valley Duo builds on Cinderbox by Ekyso, SMAPI, MonoGame and other open projects.", 12.5f));
+        var aboutRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)aboutRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 10);
+        aboutRow.AddView(UiKit.SecondaryButton(activity, theme, "Credits & Licenses", () => LicensesView.Show(activity), focusKey: "set:licenses"));
+        aboutCard.AddView(aboutRow);
+        root.AddView(aboutCard);
+        UiKit.AnimateRiseUp(aboutCard, animIdx++);
+
         return scroll;
     }
 

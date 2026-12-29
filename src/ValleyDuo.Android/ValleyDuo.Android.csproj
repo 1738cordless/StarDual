@@ -74,6 +74,7 @@
 
   <ItemGroup>
     <!-- Native ARM64 libraries (OpenAL Soft patched, rebuilt SkiaSharp, zstd, LWJGL LZ4) -->
+    <AndroidAsset Include="..\..\THIRD-PARTY-NOTICES.txt" Link="Assets\licenses\THIRD-PARTY-NOTICES.txt" LogicalName="licenses\THIRD-PARTY-NOTICES.txt" />
     <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\libopenal.so" Abi="arm64-v8a" />
     <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\libzstd.so" Abi="arm64-v8a" />
     <AndroidNativeLibrary Include="..\..\libs\native\arm64-v8a\liblwjgl_lz4.so" Abi="arm64-v8a" />

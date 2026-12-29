@@ -90,7 +90,7 @@ try {
 } finally { $zip.Dispose() }
 $deps = @($names | Where-Object { $_ -like "assets/smapi-internal/patch-deps/*.dll" }).Count
 if ($deps -lt 28) { Stop-Release "The APK has only $deps of 28 mod helper files." }
-foreach ($need in @("assets/bundled-mods/ValleyDuo.zip", "assets/smapi-internal.zip", "assets/cinderbox-pack.zip", "lib/arm64-v8a/libassembly-store.so", "lib/arm64-v8a/libmonosgen-2.0.so", "lib/arm64-v8a/libopenal.so")) {
+foreach ($need in @("assets/bundled-mods/ValleyDuo.zip", "assets/smapi-internal.zip", "assets/cinderbox-pack.zip", "assets/licenses/THIRD-PARTY-NOTICES.txt", "assets/licenses/LGPL-3.0.txt", "lib/arm64-v8a/libassembly-store.so", "lib/arm64-v8a/libmonosgen-2.0.so", "lib/arm64-v8a/libopenal.so")) {
     if ($names -notcontains $need) { Stop-Release "The APK is missing $need." }
 }
 Write-Host "  OK  the dual-screen mod, SMAPI and all $deps helper files are inside"
