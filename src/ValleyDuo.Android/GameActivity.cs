@@ -159,6 +159,7 @@ public class GameActivity : AndroidGameActivity
     {
         // The finger's "up" goes to whatever covers the game now, so don't wait for it.
         _joypadOverlay?.ForgetPointer();
+        Haptics.Stop();
         base.OnPause();
     }
 

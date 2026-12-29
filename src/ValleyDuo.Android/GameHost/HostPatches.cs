@@ -140,6 +140,9 @@ public static class HostPatches
                     postfix: new HarmonyMethod(typeof(HostPatches), nameof(Postfix_DrawHud)));
             }
 
+            // 6. Vibration that follows the game
+            Haptics.Install(_harmony, sdvAsm);
+
             Android.Util.Log.Info("ValleyDuo.HostPatches", "Pre-SMAPI host patches applied successfully.");
         }
         catch (Exception ex)
