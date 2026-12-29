@@ -127,17 +127,28 @@ public static class HostPatches
             if (game1Type == null) return;
 
             var runnerProp = game1Type.GetProperty("game1", BindingFlags.Public | BindingFlags.Static);
-            if (runnerProp?.GetValue(null) is Game game && game.Window is AndroidGameWindow androidWindow)
+            if (runnerProp?.GetValue(null) is Game game)
             {
-                AndroidGameWindow.WindowSizeChangedCallback = (w, h) =>
+                // Bind internal AndroidGameActivity.Game so OnResume automatically restores fullscreen & focuses GameView
+                if (Game.Activity is AndroidGameActivity aga)
                 {
-                    try
+                    var gameProp = typeof(AndroidGameActivity).GetProperty("Game", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                    if (gameProp?.GetValue(aga) == null)
+                        gameProp?.SetValue(aga, game);
+                }
+
+                if (game.Window is AndroidGameWindow androidWindow)
+                {
+                    AndroidGameWindow.WindowSizeChangedCallback = (w, h) =>
                     {
-                        var onResize = game1Type.GetMethod("OnClientSizeChanged", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                        onResize?.Invoke(game, new object?[] { androidWindow, EventArgs.Empty });
-                    }
-                    catch { }
-                };
+                        try
+                        {
+                            var onResize = game1Type.GetMethod("OnClientSizeChanged", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                            onResize?.Invoke(game, new object?[] { androidWindow, EventArgs.Empty });
+                        }
+                        catch { }
+                    };
+                }
             }
 
             Android.Util.Log.Info("ValleyDuo.HostPatches", "Post-mods host patches applied.");

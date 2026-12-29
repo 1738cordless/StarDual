@@ -141,14 +141,20 @@ public class GameActivity : AndroidGameActivity
             oldParent.RemoveView(view);
         container.AddView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        _joypadOverlay = new VirtualJoypadOverlayView(this);
+        _joypadOverlay = new VirtualJoypadOverlayView(this)
+        {
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
         container.AddView(_joypadOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         // Done Adjusting button (only visible when dragging controls)
         _doneAdjustBtn = new Button(this)
         {
             Text = "Done Adjusting Controls",
-            Visibility = ViewStates.Gone
+            Visibility = ViewStates.Gone,
+            Focusable = false,
+            FocusableInTouchMode = false
         };
         var doneBg = new GradientDrawable();
         doneBg.SetColor(Android.Graphics.Color.ParseColor("#DF9841"));
@@ -163,6 +169,7 @@ public class GameActivity : AndroidGameActivity
                 _joypadOverlay.Invalidate();
             }
             _doneAdjustBtn.Visibility = ViewStates.Gone;
+            view.RequestFocus();
         };
         var doneLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.CenterHorizontal)
         {
@@ -177,7 +184,9 @@ public class GameActivity : AndroidGameActivity
             TextSize = 11f,
             Gravity = GravityFlags.Center,
             Alpha = 0.35f,
-            Clickable = true
+            Clickable = true,
+            Focusable = false,
+            FocusableInTouchMode = false
         };
         quickPill.SetTextColor(Android.Graphics.Color.ParseColor("#F5EAD8"));
         var pillBg = new GradientDrawable();
@@ -200,6 +209,11 @@ public class GameActivity : AndroidGameActivity
 
         _rootOverlayHost = container;
         base.SetContentView(container);
+
+        // Ensure MonoGameAndroidGameView keeps hardware gamepad / Retroid Pocket Duo button focus!
+        view.Focusable = true;
+        view.FocusableInTouchMode = true;
+        view.RequestFocus();
         ApplyImmersiveSystemUi();
     }
 
