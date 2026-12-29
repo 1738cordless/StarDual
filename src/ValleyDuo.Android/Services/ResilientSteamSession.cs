@@ -248,7 +248,8 @@ public sealed class ResilientSteamSession : IDisposable
 
     public static async Task<ResilientSteamSession> ConnectAndLogOnAsync(Action<string>? onStatus = null, CancellationToken ct = default)
     {
-        if (!SteamAuthService.IsSignedIn)
+        var saved = SteamSessionStore.Current;
+        if (saved == null)
             throw new InvalidOperationException("Please sign in with Steam first.");
 
         var session = await ConnectAsync(onStatus, ct);
@@ -257,11 +258,11 @@ public sealed class ResilientSteamSession : IDisposable
             var loggedOnTcs = new TaskCompletionSource<SteamUser.LoggedOnCallback>(TaskCreationOptions.RunContinuationsAsynchronously);
             session.Callbacks.Subscribe<SteamUser.LoggedOnCallback>(cb => loggedOnTcs.TrySetResult(cb));
 
-            onStatus?.Invoke($"Signing in as {ConfigManager.Current.SteamAccountName}...");
+            onStatus?.Invoke($"Signing in as {saved.AccountName}...");
             session.User.LogOn(new SteamUser.LogOnDetails
             {
-                Username = ConfigManager.Current.SteamAccountName,
-                AccessToken = ConfigManager.Current.SteamRefreshToken,
+                Username = saved.AccountName,
+                AccessToken = saved.RefreshToken,
                 ShouldRememberPassword = true
             });
 

@@ -140,8 +140,8 @@ public static class UiKit
             ?.Alpha(1f)
             .TranslationY(0f)
             .SetStartDelay(delay)
-            .SetDuration(210)
-            .SetInterpolator(new DecelerateInterpolator(1.8f))
+            .SetDuration(260)
+            .SetInterpolator(new PathInterpolator(0.2f, 0.9f, 0.25f, 1f))
             .Start();
     }
 
@@ -169,7 +169,7 @@ public static class UiKit
         view.Background = FocusableStateBox(normalFill, focusedFill, normalBorder, primary, r, bNormal, bFocus, ripple);
         view.Focusable = true;
         view.Clickable = true;
-        view.StateListAnimator = null;
+        UiMotion.AttachPress(view);
         DisableSystemFocusWash(view);
     }
 
@@ -220,11 +220,10 @@ public static class UiKit
     {
         var tv = new TextView(ctx)
         {
-            Text = text.ToUpperInvariant(),
-            TextSize = 11f,
-            LetterSpacing = 0.12f
+            Text = text,
+            TextSize = 14.5f
         };
-        tv.SetTextColor(theme.Parse(theme.TextMuted));
+        tv.SetTextColor(theme.Parse(theme.TextPrimary));
         tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         lp.TopMargin = Dp(ctx, topMarginDp);
@@ -266,15 +265,22 @@ public static class UiKit
 
     public static FrameLayout IconBadge(Context ctx, UiIconKind icon, Color accent, int boxDp = 38, int iconDp = 19)
     {
+        // A solid tile with the picture cut into it, like an app icon.
         var frame = new FrameLayout(ctx);
-        var bg = Color.Argb(32, accent.R, accent.G, accent.B);
-        var stroke = Color.Argb(68, accent.R, accent.G, accent.B);
-        frame.Background = RoundedBox(bg, Dp(ctx, 11), stroke, Math.Max(1, Dp(ctx, 1)));
+        var tile = new GradientDrawable(GradientDrawable.Orientation.TlBr, new int[]
+        {
+            BlendColors(accent, Color.White, 0.18f),
+            accent,
+            BlendColors(accent, Color.Black, 0.18f)
+        });
+        tile.SetCornerRadius(Dp(ctx, boxDp * 0.29f));
+        frame.Background = tile;
+        var ink = accent.GetBrightness() > 0.42f ? Color.ParseColor("#17140F") : Color.ParseColor("#FFFDF8");
         int sz = Dp(ctx, boxDp);
         frame.LayoutParameters = new LinearLayout.LayoutParams(sz, sz);
 
         var iv = new ImageView(ctx);
-        iv.SetImageDrawable(UiIcons.Create(ctx, icon, accent, iconDp));
+        iv.SetImageDrawable(UiIcons.Create(ctx, icon, ink, iconDp));
         frame.AddView(iv, new FrameLayout.LayoutParams(Dp(ctx, iconDp), Dp(ctx, iconDp), GravityFlags.Center));
         return frame;
     }
@@ -296,9 +302,9 @@ public static class UiKit
             Text = text,
             TextSize = 13.5f,
             Focusable = true,
-            Gravity = GravityFlags.Center,
-            StateListAnimator = null
+            Gravity = GravityFlags.Center
         };
+        UiMotion.AttachPress(btn);
         DisableSystemFocusWash(btn);
         btn.SetAllCaps(false);
         btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
@@ -342,9 +348,9 @@ public static class UiKit
             Text = text,
             TextSize = 13f,
             Focusable = true,
-            Gravity = GravityFlags.Center,
-            StateListAnimator = null
+            Gravity = GravityFlags.Center
         };
+        UiMotion.AttachPress(btn);
         DisableSystemFocusWash(btn);
         btn.SetAllCaps(false);
         btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
@@ -389,6 +395,7 @@ public static class UiKit
             Clickable = true,
             DescendantFocusability = DescendantFocusability.BlockDescendants
         };
+        UiMotion.AttachPress(pill);
         DisableSystemFocusWash(pill);
         pill.SetGravity(GravityFlags.Center);
         pill.SetPadding(Dp(ctx, 12), Dp(ctx, 7), Dp(ctx, string.IsNullOrEmpty(label) ? 12 : 14), Dp(ctx, 7));
@@ -892,7 +899,11 @@ public static class UiKit
 
         target.RequestFocus();
 
-        if (scrollView != null)
+        if (scrollView != null && UiMotion.WantsTop(target))
+        {
+            scrollView.Post(() => scrollView.SmoothScrollTo(0, 0));
+        }
+        else if (scrollView != null)
         {
             target.Post(() =>
             {
@@ -941,6 +952,14 @@ public static class UiKit
             DisableSystemFocusWash(this);
         }
 
+        // The card around this view lets its children draw outside it, so without this a long list
+        // slides over the title and the buttons.
+        protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
+        {
+            base.OnSizeChanged(w, h, oldw, oldh);
+            ClipBounds = new Rect(0, 0, w, h);
+        }
+
         protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
         {
             if (MaxHeightPx > 0)
@@ -964,6 +983,9 @@ public static class UiKit
         private View? _navRoot;
         private ScrollView? _navScroll;
         private readonly StickNavigator _stickNav;
+        private View? _backdrop;
+        private View? _card;
+        private bool _closing;
 
         public ConsoleModalDialog(Activity activity, bool cancelable)
             : base(activity, Resource.Style.ValleyDuoModalTheme)
@@ -978,8 +1000,34 @@ public static class UiKit
             _navScroll = navScroll;
         }
 
+        public void BindMotion(View backdrop, View card)
+        {
+            _backdrop = backdrop;
+            _card = card;
+        }
+
+        /// <summary>Fades out before closing. While it does, it swallows input so nothing gets pressed twice.</summary>
+        public override void Dismiss()
+        {
+            if (Android.OS.Looper.MyLooper() != Android.OS.Looper.MainLooper || !IsShowing || OwnerActivity is { IsFinishing: true })
+            {
+                base.Dismiss();
+                return;
+            }
+            if (_closing) return;
+            _closing = true;
+            UiMotion.ClosePopup(_backdrop, _card, () =>
+            {
+                // The screen behind it can be gone by now.
+                try { base.Dismiss(); } catch (Java.Lang.IllegalArgumentException) { }
+            });
+        }
+
+        public override bool DispatchTouchEvent(MotionEvent ev) => _closing || base.DispatchTouchEvent(ev);
+
         public override bool DispatchKeyEvent(KeyEvent e)
         {
+            if (_closing) return true;
             if (e.Action == KeyEventActions.Down)
             {
                 if (e.KeyCode is Keycode.ButtonB or Keycode.Back)
@@ -993,7 +1041,7 @@ public static class UiKit
                     var cur = CurrentFocus;
                     if (cur != null && cur is not EditText && cur.Clickable)
                     {
-                        cur.PerformClick();
+                        UiMotion.ClickWithPress(cur);
                         return true;
                     }
                     // If nothing focused yet, focus first item so user is never stuck!
@@ -1029,6 +1077,7 @@ public static class UiKit
 
         public override bool DispatchGenericMotionEvent(MotionEvent ev)
         {
+            if (_closing) return true;
             if (_stickNav.Process(ev, dir => { if (!NudgeSlider(CurrentFocus, dir)) MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll); }))
                 return true;
             return base.DispatchGenericMotionEvent(ev);
@@ -1152,7 +1201,9 @@ public static class UiKit
 
         int screenW = activity.Resources?.DisplayMetrics?.WidthPixels ?? 1080;
         int screenH = activity.Resources?.DisplayMetrics?.HeightPixels ?? 1080;
-        int maxBodyH = (int)(screenH * 0.62f);
+        // On a short screen the title and buttons need their room first, or the buttons get cut off.
+        int around = Dp(activity, actions is { Length: > 0 } ? 206 : 146);
+        int maxBodyH = Math.Max(Dp(activity, 96), Math.Min((int)(screenH * 0.62f), screenH - around));
 
         var scroll = new MaxHeightScrollView(activity, maxBodyH) { FillViewport = false };
         scroll.SetClipChildren(true);
@@ -1208,7 +1259,9 @@ public static class UiKit
         backdrop.AddView(card, cardLp);
 
         dlg.BindNavigation(card, scroll);
+        dlg.BindMotion(backdrop, card);
         dlg.SetContentView(backdrop);
+        UiMotion.OpenPopup(backdrop, card);
         dlg.Show();
 
         if (dlg.Window != null)

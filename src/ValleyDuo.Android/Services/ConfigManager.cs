@@ -36,7 +36,7 @@ public sealed class LauncherConfig
     // Mod downloads
     public string NexusApiKey { get; set; } = "";
 
-    // Controls & Input (matching & improving on Cinderbox)
+    // Controls & Input
     public bool ControlStyleChosen { get; set; } = false;
     public string ControlStyle { get; set; } = "ControllerOnly"; // ControllerOnly, TapToMove, VirtualJoypad, Hybrid
     public bool ShowVirtualJoypad { get; set; } = false;
@@ -47,6 +47,7 @@ public sealed class LauncherConfig
     public bool EnablePinchZoom { get; set; } = true;
     public bool BackButtonClosesMenu { get; set; } = true;
     public bool HapticFeedback { get; set; } = true;
+    public float HapticStrength { get; set; } = 1.0f;
     public bool? ShowPlacementGrid { get; set; } = null; // null: off with a controller, on for touch
     public bool EnableFullscreenCutout { get; set; } = true;
 
@@ -59,16 +60,22 @@ public sealed class LauncherConfig
     // Performance & SMAPI options
     public bool LaunchWithSmapi { get; set; } = true;
     public bool UseRawFileCache { get; set; } = true;
-    public bool OptimizedAnimalProcessing { get; set; } = true;
-    public bool OptimizedDelayedActions { get; set; } = true;
     public bool EnableEventProfiling { get; set; } = false;
     public int EventProfilingThresholdMs { get; set; } = 4;
     public bool PerformanceLogging { get; set; } = false;
 
     // Steam download preferences
     public string SteamAccountName { get; set; } = "";
-    public string SteamRefreshToken { get; set; } = "";
-    public string SteamGuardData { get; set; } = "";
+
+    // Versions up to 0.19 kept these here in plain text. They are only read so ConfigManager can move them
+    // to SteamSessionStore, and are left out of the file once null. Don't use them for anything else.
+    [JsonPropertyName("SteamRefreshToken")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacySteamRefreshToken { get; set; }
+
+    [JsonPropertyName("SteamGuardData")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacySteamGuardData { get; set; }
 }
 
 /// <summary>
@@ -106,7 +113,27 @@ public static class ConfigManager
 
     private static LauncherConfig? _cached;
 
+    /// <summary>When the settings file was last read or written by this process.</summary>
+    private static DateTime _fileStamp;
+
     public static LauncherConfig Current => _cached ??= Load();
+
+    /// <summary>
+    /// The game runs in its own process and saves settings too (moved touch buttons, control style). Without reading
+    /// them back, the launcher's next save would undo them. Returns true if the settings were read again.
+    /// </summary>
+    public static bool ReloadIfChangedByGame()
+    {
+        try
+        {
+            if (_cached == null || !File.Exists(AppPaths.LauncherConfigFile)
+                || File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile) == _fileStamp)
+                return false;
+            Load();
+            return true;
+        }
+        catch { return false; }
+    }
 
     public static LauncherConfig Load()
     {
@@ -115,11 +142,13 @@ public static class ConfigManager
             AppPaths.EnsureDirectories();
             if (File.Exists(AppPaths.LauncherConfigFile))
             {
+                _fileStamp = File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile);
                 var json = File.ReadAllText(AppPaths.LauncherConfigFile);
                 var cfg = JsonSerializer.Deserialize<LauncherConfig>(json, JsonOpts);
                 if (cfg != null)
                 {
                     _cached = cfg;
+                    MoveSteamSessionToPrivateStorage(cfg);
                     return cfg;
                 }
             }
@@ -128,6 +157,32 @@ public static class ConfigManager
 
         _cached = new LauncherConfig();
         return _cached;
+    }
+
+    /// <summary>
+    /// Moves a plain-text sign-in from config.json into <see cref="SteamSessionStore"/>. The plain copy is
+    /// removed only once the encrypted one is safely saved; otherwise it stays and the next launch tries again.
+    /// </summary>
+    private static void MoveSteamSessionToPrivateStorage(LauncherConfig cfg)
+    {
+        bool hadPlainText = !string.IsNullOrEmpty(cfg.LegacySteamRefreshToken) || !string.IsNullOrEmpty(cfg.LegacySteamGuardData);
+        bool isSignIn = !string.IsNullOrWhiteSpace(cfg.SteamAccountName) && !string.IsNullOrWhiteSpace(cfg.LegacySteamRefreshToken);
+
+        // An encrypted sign-in that already exists is newer than anything left in config.json.
+        if (isSignIn && SteamSessionStore.Current == null)
+        {
+            bool saved = SteamSessionStore.Save(new SteamSession
+            {
+                AccountName = cfg.SteamAccountName,
+                RefreshToken = cfg.LegacySteamRefreshToken!,
+                GuardData = cfg.LegacySteamGuardData ?? ""
+            });
+            if (!saved) return;
+        }
+
+        cfg.LegacySteamRefreshToken = null;
+        cfg.LegacySteamGuardData = null;
+        if (hadPlainText) Save(cfg);
     }
 
     public static void Save(LauncherConfig? config = null)
@@ -140,6 +195,7 @@ public static class ConfigManager
             var tmp = AppPaths.LauncherConfigFile + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(toSave, JsonOpts));
             File.Move(tmp, AppPaths.LauncherConfigFile, overwrite: true);
+            _fileStamp = File.GetLastWriteTimeUtc(AppPaths.LauncherConfigFile);
         }
         catch { }
     }

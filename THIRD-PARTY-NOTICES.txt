@@ -1,53 +1,171 @@
 THIRD-PARTY NOTICES
 
-Valley Duo incorporates or interacts with components from the following projects:
+Valley Duo is a personal project built on other people's work. These are the
+parts inside the app, who made them and the license each one uses. The full
+license texts are in the app under Settings > Credits & Licenses, and in this
+repository under src/ValleyDuo.Android/Assets/licenses.
 
 ================================================================================
-MonoGame (and Ekyso's Cinderbox MonoGame fork)
-Copyright © 2009-2026 MonoGame Foundation, Inc
-License: Microsoft Public License (Ms-PL) / MIT
-https://github.com/MonoGame/MonoGame
-https://github.com/Ekyso/MonoGame
+Cinderbox
+By Ekyso
+License: MIT (the launcher code this repository started from)
+The app this project started from and takes its platform from.
+https://www.nexusmods.com/stardewvalley/mods/43278
 
 ================================================================================
-SMAPI & SMAPI for Cinderbox
-Copyright © Pathoschild & Ekyso
-License: LGPL v3
+Cinderbox Essentials pack
+By Ekyso and the authors named in each mod
+License: no open license was found. The mods belong to their authors.
+Includes UI Info Suite 2 Redux by Ekyso, based on work by Cdaragorn and Annosz.
+Its sound LevelUp.wav is by jobro, CC BY 3.0
+(https://creativecommons.org/licenses/by/3.0/).
+https://github.com/Ekyso/cinderbox-essentials
+
+================================================================================
+SMAPI and SMAPI for Cinderbox
+Copyright (c) Pathoschild (Jesse Plamondon-Willard) and Ekyso
+License: LGPL-3.0
 https://github.com/Pathoschild/SMAPI
 https://github.com/Ekyso/SMAPI-For-Cinderbox
 
 ================================================================================
-Harmony
-Copyright © 2017 Andreas Pardeike
-License: MIT
-https://github.com/pardeike/Harmony
+MonoGame, Cinderbox's patched build
+Copyright (c) 2009-2026 MonoGame Foundation, Inc
+License: Ms-PL (parts by the Mono.Xna Team are MIT)
+https://github.com/MonoGame/MonoGame
 
 ================================================================================
-.NET Runtime
-Copyright © .NET Foundation and Contributors
+.NET runtime, including Cinderbox's patched libmonosgen and System.Private.CoreLib
+Copyright (c) .NET Foundation and Contributors
 License: MIT
 https://github.com/dotnet/runtime
 
 ================================================================================
-OpenAL Soft (Ekyso fork)
-License: LGPL v2+
-https://github.com/Ekyso/openal-soft
+OpenAL Soft, Ekyso's fork
+License: LGPL-2.0 or later
+Source: https://github.com/Ekyso/openal-soft (commit 8dbdc3a5)
 
 ================================================================================
-SkiaSharp / zstd / LZ4 / SteamKit2 / SharpCompress / NVorbis / DeepCloner / Newtonsoft.Json
-Licenses: MIT / BSD-3-Clause / LGPL
+SteamKit2 3.4.0
+Copyright (c) Ryan Stecker and the SteamRE Team
+License: LGPL-2.1
+Source: https://github.com/SteamRE/SteamKit
+
+================================================================================
+Harmony, copyright (c) 2017 Andreas Pardeike
+License: MIT
+https://github.com/pardeike/Harmony
+
+================================================================================
+MonoMod, copyright (c) 0x0ade and DaNike
+License: MIT
+https://github.com/MonoMod/MonoMod
+
+================================================================================
+SkiaSharp 2.88.9, copyright (c) Xamarin, Inc. and Microsoft Corporation
+License: MIT
 https://github.com/mono/SkiaSharp
-https://github.com/SteamRE/SteamKit
+
+================================================================================
+Zstandard (zstd) 1.5.7, copyright (c) Meta Platforms, Inc. and affiliates
+License: BSD-3-Clause
+https://github.com/facebook/zstd
+
+================================================================================
+LZ4 1.10.0, copyright (c) Yann Collet
+License: BSD-2-Clause
+https://github.com/lz4/lz4
+
+================================================================================
+SharpCompress, copyright (c) Adam Hathcock
+License: MIT
 https://github.com/adamhathcock/sharpcompress
 
 ================================================================================
-Valley Duo Dual-Screen Companion Mod (based on Thor Dual Screen by Hung)
+ZstdSharp, copyright (c) Oleg Stepanischev
+License: MIT
+https://github.com/oleg-st/ZstdSharp
+
+================================================================================
+NVorbis, copyright (c) Andrew Ward
+License: MIT
+https://github.com/NVorbis/NVorbis
+
+================================================================================
+DeepCloner, copyright (c) force
+License: MIT
+https://github.com/force-net/DeepCloner
+
+================================================================================
+Newtonsoft.Json, copyright (c) James Newton-King
+License: MIT
+https://github.com/JamesNK/Newtonsoft.Json
+
+================================================================================
+QRCoder, copyright (c) Raffael Herrmann and Shane Krueger
+License: MIT
+https://github.com/codebude/QRCoder
+
+================================================================================
+protobuf-net
+License: Apache-2.0
+https://github.com/protobuf-net/protobuf-net
+
+================================================================================
+AndroidX and Material Components for .NET, copyright (c) Microsoft Corporation and Google
+License: MIT and Apache-2.0
+https://github.com/dotnet/android-libraries
+
+================================================================================
+Html Agility Pack (used by SMAPI)
+License: MIT
+https://github.com/zzzprojects/html-agility-pack
+
+================================================================================
+Markdig, copyright (c) Alexandre Mutel (used by SMAPI)
+License: BSD-2-Clause
+https://github.com/xoofx/markdig
+
+================================================================================
+Mono.Cecil, copyright (c) Jb Evain and Novell, Inc. (used by SMAPI)
+License: MIT
+https://github.com/jbevain/cecil
+
+================================================================================
+Iced, copyright (c) iced project and contributors (used by MonoMod)
+License: MIT
+https://github.com/icedland/iced
+
+================================================================================
+Pintail, copyright (c) Michal Dolas (used by SMAPI)
+License: MIT
+https://github.com/Nanoray-pl/Pintail
+
+================================================================================
+TMXTile, copyright (c) Platonymous (used by SMAPI)
+License: MIT
+https://github.com/Platonymous/TMXTile
+
+================================================================================
+FluentHttpClient, copyright (c) Pathoschild (used by SMAPI)
+License: MIT
+https://github.com/Pathoschild/FluentHttpClient
+
+================================================================================
+System.Net.Http.Formatting, copyright (c) .NET Foundation (used by SMAPI)
+License: Apache-2.0
+https://github.com/aspnet/AspNetWebStack
+
+================================================================================
+Valley Duo dual-screen companion mod, based on Thor Dual Screen by Hung
 License: GPL-3.0
+Source: src/ValleyDuo.Mod in https://github.com/1738cordless/ValleyDuo
 https://github.com/hung-eggie-do-covergo/stardew-thor-dual-screen
 
 ================================================================================
-Cinderbox Essentials Pack & Cinderbox Companion Inspiration
-Cinderbox & Cinderbox Essentials by Ekyso (https://github.com/Ekyso/cinderbox-essentials)
-Cinderbox Companion by ObfuscatedVoid (https://github.com/ObfuscatedVoid/Cinderbox-Companion)
-Stardew Valley by ConcernedApe (https://www.stardewvalley.net/)
-================================================================================
+Also thanks to
+Cinderbox Companion by ObfuscatedVoid
+(https://github.com/ObfuscatedVoid/Cinderbox-Companion)
+Stardew Valley by ConcernedApe (https://www.stardewvalley.net/). The game itself
+is not included. You need your own copy.
+

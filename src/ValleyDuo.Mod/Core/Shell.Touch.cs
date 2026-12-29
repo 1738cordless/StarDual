@@ -35,6 +35,8 @@ public sealed partial class Shell
         // The touch that wakes a dark screen does nothing else.
         if (wasDark && t.Kind == TouchKind.Down) waking = true;
         if (waking) { if (t.Kind is TouchKind.Up or TouchKind.Cancel) waking = false; Redraw(); return; }
+        // Nothing can be aimed at in the dark, and taps made while the game was saving arrive all at once afterwards.
+        if (veil > 0.4f) { ForgetTouch(); return; }
         int x = (int)(t.X * W), y = (int)(t.Y * H);
         try { Touch(t.Kind, x, y); }
         catch (Exception ex) { ForgetTouch(); Failed(current, ex); }

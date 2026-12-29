@@ -20,6 +20,19 @@ static class Big
         SpriteText.drawString(b, label, r.Center.X - SpriteText.getWidthOfString(label) / 2, r.Center.Y - 22, 999999, -1, 999999, enabled ? 1f : 0.5f);
     }
 
+    /// <summary>A small, still Skip button in the corner where the game has its own.</summary>
+    public static Rectangle Skip(SpriteBatch b, Rectangle screen)
+    {
+        const string text = "Skip";
+        int words = (int)Ui.Size(text).X, w = words + 124, h = 84;
+        var r = new Rectangle(screen.Right - w - 28, screen.Bottom - h - 28, w, h);
+        Ui.Shade(b, r);
+        Ui.Card(b, r);
+        Ui.Text(b, text, r.X + 32, r.Y + (h - Ui.Size(text).Y) / 2 + 3);
+        Ui.Cursor(b, Ui.ArrowRight, r.X + 32 + words + 14, r.Y + 20);
+        return r;
+    }
+
     /// <summary>"Loading" with one, two, three dots. The word stays put; only the dots come and go.</summary>
     public static void Waiting(SpriteBatch b, string word, int cx, int cy)
     {
@@ -48,40 +61,40 @@ public sealed class SavingView : View
     public override int Interval => 12;
     public override void Draw(SpriteBatch b, Rectangle r)
     {
-        S.NightSky(b);
-        Big.Waiting(b, "Saving", r.Center.X, r.Center.Y - 40);
+        // Black, like the top screen: this picture stands still until the save is written.
+        Ui.Fill(b, r, Color.Black);
+        Ui.Title(b, "Saving...", r.Center.X, r.Center.Y - 22, SpriteText.color_White);
     }
 }
 
-/// <summary>Cutscenes: the valley, the game's logo, and its own Skip sign when the scene can be skipped.</summary>
+/// <summary>Cutscenes: the valley, the game's logo, and a Skip button when the scene can be skipped. What happens on the
+/// farm overnight keeps the night sky.</summary>
 public sealed class CutsceneView : View
 {
     Texture2D logo;
     public override bool Full => true;
     static bool CanSkip => Game1.eventUp && Game1.CurrentEvent is Event { skippable: true, skipped: false };
-    public override int Interval => CanSkip ? 2 : 0;
-    public override void Key(ref HashCode h) => h.Add(CanSkip);
+    static bool Overnight => Game1.farmEvent != null;
+    public override int Interval => Overnight ? 2 : 0;
+    public override void Key(ref HashCode h) { h.Add(CanSkip); h.Add(Overnight); }
 
     public override void Draw(SpriteBatch b, Rectangle r)
     {
+        if (Overnight) { S.NightSky(b); return; }
         S.DrawBackdrop(b);
         logo ??= Game1.content.Load<Texture2D>("Minigames\\TitleButtons");
         var src = new Rectangle(0, 0, 398, 187);
         float k = r.Width >= 1200 && r.Height >= 760 ? 3f : 2f;
         b.Draw(logo, new Vector2((r.Width - src.Width * k) / 2, r.Height * 0.08f), src, Color.White, 0f, Vector2.Zero, k, SpriteEffects.None, 0f);
         if (!CanSkip) return;
-        int bob = (int)Math.Round(Math.Sin(Game1.ticks / 12.0) * 6);
-        var sign = new Rectangle(r.Center.X - 132, (int)(r.Height * 0.08f + src.Height * k) + 50, 264, 180);
-        Ui.Cursor(b, new Rectangle(205, 406, 22, 15), sign.X, sign.Y + bob, 12);
-        sign.Inflate(40, 20);
-        S.Hot(sign, () =>
+        S.Hot(Big.Skip(b, r), () =>
         {
             // The same steps as clicking Skip on the top screen.
             if (!CanSkip) return;
             Game1.CurrentEvent.skipped = true;
             Game1.CurrentEvent.skipEvent();
             Game1.freezeControls = false;
-        }, glow: false);
+        });
     }
 }
 
@@ -100,8 +113,9 @@ public sealed class ShippedView : View
     {
         var menu = Menu;
         if (menu == null) return;
-        S.NightSky(b);
-        if (Get<SaveGameMenu>("saveGameMenu") != null) { Big.Waiting(b, "Saving", r.Center.X, r.Center.Y - 40); return; }
+        // Fades in with the top screen, and its clouds are where the top screen's are.
+        S.NightSky(b, Math.Clamp(1f - Get<int>("introTimer") / 3500f, 0f, 1f), Get<float>("weatherX"));
+        if (!Get<bool>("outro")) S.NightLife(b, menu);
         string date = Get<bool>("newDayPlaque") ? Utility.getDateString() : Utility.getYesterdaysDate();
         int cx = r.Center.X, y = r.Height / 2 - 250;
         if (!Get<bool>("outro"))

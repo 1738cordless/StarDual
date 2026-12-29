@@ -131,6 +131,14 @@ public static class HostPatches
             else
                 Android.Util.Log.Error("ValleyDuo.HostPatches", "InputState.UpdateStates not found: the top screen won't respond to touch.");
 
+            // 4c. Trigger presses MonoGame would lose. Apart from the rest, so a problem here can't stop the patches below.
+            try
+            {
+                if (updateStates != null)
+                    _harmony.Patch(updateStates, postfix: new HarmonyMethod(typeof(HostPatches), nameof(Postfix_UpdateStates)));
+            }
+            catch (Exception ex) { HostLog.Once("TriggerBridge", ex); }
+
             // 5. Patch Game1.drawHUD for PostScreenMenusHook & VirtualJoypad.DrawControls (SoManyButtons HD skins)
             var drawMethod = game1Type?.GetMethod("drawHUD", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
             if (drawMethod != null)
@@ -139,6 +147,9 @@ public static class HostPatches
                     drawMethod,
                     postfix: new HarmonyMethod(typeof(HostPatches), nameof(Postfix_DrawHud)));
             }
+
+            // 6. Vibration that follows the game
+            Haptics.Install(_harmony, sdvAsm);
 
             Android.Util.Log.Info("ValleyDuo.HostPatches", "Pre-SMAPI host patches applied successfully.");
         }
@@ -274,6 +285,17 @@ public static class HostPatches
         }
         catch (Exception ex) { HostLog.Once("TouchBridge", ex); }
         finally { if (inMenu) _popUiMode!(); }
+    }
+
+    /// <param name="____currentGamepadState">InputState's own field, by Harmony's naming: three underscores and its name.</param>
+    private static void Postfix_UpdateStates(ref GamePadState ____currentGamepadState)
+    {
+        try
+        {
+            if (_game1Field?.GetValue(null) is { } game && _isMainInstanceProp?.GetValue(game) is false) return;
+            TriggerBridge.Apply(ref ____currentGamepadState);
+        }
+        catch (Exception ex) { HostLog.Once("TriggerBridge", ex); }
     }
 
     private static bool Prefix_UpdateControlInput()

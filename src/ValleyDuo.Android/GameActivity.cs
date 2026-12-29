@@ -53,6 +53,9 @@ public class GameActivity : AndroidGameActivity
     private TextView? _loadingMessage;
     private TextView? _loadingCounts;
     private ProgressBar? _loadingSpinner;
+    private int _problemsSeen;
+    private int _readingProblems;
+    private volatile bool _loadingHasProblems;
 
     private bool _launched;
     private bool _isLoadingVisible = true;
@@ -159,6 +162,8 @@ public class GameActivity : AndroidGameActivity
     {
         // The finger's "up" goes to whatever covers the game now, so don't wait for it.
         _joypadOverlay?.ForgetPointer();
+        Haptics.Stop();
+        TriggerBridge.Reset();
         base.OnPause();
     }
 
@@ -171,6 +176,7 @@ public class GameActivity : AndroidGameActivity
             UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
             _gameView?.RequestFocus();
         }
+        else TriggerBridge.Reset();
     }
 
     /// <summary>
@@ -369,14 +375,12 @@ public class GameActivity : AndroidGameActivity
             }
             if (_loadingCounts != null)
             {
-                if (errors > 0 || warnings > 0)
+                // SMAPI counts every line it logs, so one skipped mod reads as five or more errors.
+                // Its count only tells us when to read the log again; the log gives the real number.
+                if (errors + warnings > _problemsSeen)
                 {
-                    _loadingCounts.Text = $"{errors} error(s)  •  {warnings} warning(s)";
-                    _loadingCounts.Visibility = ViewStates.Visible;
-                }
-                else
-                {
-                    _loadingCounts.Visibility = ViewStates.Gone;
+                    _problemsSeen = errors + warnings;
+                    RefreshLoadingProblems();
                 }
             }
 
@@ -388,9 +392,10 @@ public class GameActivity : AndroidGameActivity
                 {
                     // Wait 350ms for MonoGame's GL thread to paint its first clean frame underneath,
                     // then smoothly cross-fade out so there is ZERO startup flash!
+                    // Stay a little longer when there is something to read at the bottom left.
                     overlay.Animate()
                         ?.Alpha(0f)
-                        .SetStartDelay(350)
+                        .SetStartDelay(_loadingHasProblems ? 2600 : 350)
                         .SetDuration(280)
                         .WithEndAction(new Java.Lang.Runnable(() =>
                         {
@@ -401,6 +406,40 @@ public class GameActivity : AndroidGameActivity
             }
         });
         return Task.CompletedTask;
+    }
+
+    private void RefreshLoadingProblems()
+    {
+        if (Interlocked.Exchange(ref _readingProblems, 1) == 1) return;
+        Task.Run(async () =>
+        {
+            int handled;
+            do
+            {
+                handled = Volatile.Read(ref _problemsSeen);
+                await Task.Delay(200); // SMAPI writes its log from a queue, so let the newest lines land first
+                ShowLoadingProblems(LogService.ReadLatestLog(1));
+            } while (handled != Volatile.Read(ref _problemsSeen));
+            Volatile.Write(ref _readingProblems, 0);
+        });
+    }
+
+    private void ShowLoadingProblems(SmapiLogSummary log)
+    {
+        var text = LogExplainer.CountText(log.ErrorCount, log.WarningCount);
+        if (text.Length == 0) return;
+        _loadingHasProblems = true;
+
+        RunOnUiThread(() =>
+        {
+            if (_loadingCounts == null) return;
+            _loadingCounts.Text = $"{text}  •  See Logs for what this means";
+            _loadingCounts.SetTextColor(Android.Graphics.Color.ParseColor(log.ErrorCount > 0 ? "#FFB4A9" : "#FFD591"));
+            if (_loadingCounts.Visibility == ViewStates.Visible) return;
+            _loadingCounts.Alpha = 0f;
+            _loadingCounts.Visibility = ViewStates.Visible;
+            _loadingCounts.Animate()?.Alpha(1f).SetDuration(220).Start();
+        });
     }
 
     private void StartGameAsync(bool useSmapi)
@@ -416,6 +455,13 @@ public class GameActivity : AndroidGameActivity
 
                 if (!AppPaths.HasValidGameFiles)
                     throw new FileNotFoundException($"Desktop Stardew Valley files were not found in {AppPaths.GameFiles}.");
+
+                // SMAPI needs 1.6.14 or later. Steam's older branches and old copies would fail later with an unclear error.
+                Version? gameVersion;
+                try { gameVersion = AssemblyName.GetAssemblyName(Path.Combine(AppPaths.GameFiles, "Stardew Valley.dll")).Version; }
+                catch (BadImageFormatException) { throw new InvalidDataException("Stardew Valley.dll is damaged."); }
+                if (useSmapi && gameVersion != null && gameVersion < new Version(1, 6, 14))
+                    throw new NotSupportedException($"Your game files are Stardew Valley {gameVersion.ToString(3)}, but mods need 1.6.14 or later. Download the game again from the \"public\" branch in Valley Duo's Steam settings, or copy newer game files from your PC.");
 
                 // Ensure MonoGame Game.Activity is bound (AndroidGameActivity.OnCreate already sets it,
                 // and its setter is internal, so only invoke the non-public setter if still null).
@@ -455,17 +501,18 @@ public class GameActivity : AndroidGameActivity
                 RunOnUiThread(() =>
                 {
                     var theme = ThemeService.Active;
+                    var problem = LogExplainer.ExplainCrash(fullReport);
                     UiKit.ShowModal(
                         this,
-                        "Launch Error",
-                        $"{rootEx.GetType().Name}",
+                        problem.Title,
+                        null,
                         (body, _) =>
                         {
-                            var msgTv = UiKit.BodyText(this, theme, rootEx.Message, 13.5f);
+                            var msgTv = UiKit.BodyText(this, theme, $"{problem.Meaning}\n\n{problem.Fix}", 13.5f);
                             msgTv.SetTextColor(theme.Parse(theme.TextPrimary));
                             body.AddView(msgTv);
 
-                            var details = FormatCompactDiagnostics(ex, rootEx);
+                            var details = $"{rootEx.GetType().Name}: {rootEx.Message}\n{FormatCompactDiagnostics(ex, rootEx)}";
                             if (!string.IsNullOrWhiteSpace(details))
                             {
                                 var detTv = new TextView(this)
@@ -586,6 +633,10 @@ public class GameActivity : AndroidGameActivity
             ?.SetValue(null, new Action(() =>
             {
                 HostPatches.ApplyAfterModsInitialized();
+                // Read the log here, before the fade starts, so its length can allow for any problems found.
+                // This is SMAPI's loading thread, so the wait doesn't hold up the screen.
+                Thread.Sleep(150);
+                ShowLoadingProblems(LogService.ReadLatestLog(1));
                 _ = UpdateLoadingOverlayAsync("Ready!", 1.0f, 0, 0);
             }));
 
@@ -693,6 +744,8 @@ public class GameActivity : AndroidGameActivity
 
     public override bool DispatchKeyEvent(KeyEvent? e)
     {
+        if (e != null) TriggerBridge.OnKey(e);
+
         if (e != null && e.KeyCode == Keycode.Back && ConfigManager.Current.BackButtonClosesMenu)
         {
             // Cinderbox 0.8.1 fix: Back button / predictive back gesture sends Escape to SDV instead of closing the app!
@@ -719,6 +772,12 @@ public class GameActivity : AndroidGameActivity
         }
 
         return base.DispatchKeyEvent(e);
+    }
+
+    public override bool DispatchGenericMotionEvent(MotionEvent? e)
+    {
+        if (e != null) TriggerBridge.OnMotion(e);
+        return base.DispatchGenericMotionEvent(e);
     }
 
     public override bool OnGenericMotionEvent(MotionEvent? e)

@@ -60,20 +60,6 @@ public sealed partial class Shell
         b.Draw(hills, new Vector2(0, hillY), new Rectangle(0, top, 639, 148), hill, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
     }
 
-    /// <summary>The night behind the game's end-of-day screens: stars, dark hills and a light still on at home.</summary>
-    public void NightSky(SpriteBatch b)
-    {
-        var c = Game1.mouseCursors;
-        b.Draw(c, new Rectangle(0, 0, W, H), new Rectangle(639, 858, 1, 184), Color.White);
-        for (int x = 0; x < W; x += 638 * 2) b.Draw(c, new Vector2(x, 0), new Rectangle(0, 1453, 638, 195), Color.White * 0.8f, 0f, Vector2.Zero, 2f, SpriteEffects.None, 0f);
-        bool winter = Game1.season == Season.Winter;
-        var far = (winter ? new Color(60, 80, 130) : new Color(30, 62, 50)) * 0.55f;
-        var near = winter ? new Color(50, 70, 120) : new Color(30, 62, 50);
-        b.Draw(c, new Vector2(0, H - 192), new Rectangle(0, 737, 639, 48), far, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-        b.Draw(c, new Vector2(0, H - 128), new Rectangle(0, 737, 639, 32), near, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-        b.Draw(c, new Vector2(160, H - 104), new Rectangle(653, 880, 10, 10), Color.White, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-    }
-
     // ---------- clock, gold, bars ----------
 
     MoneyDial dial;
@@ -93,6 +79,11 @@ public sealed partial class Shell
         int x = W - SideW + 8, w = SideW - 16;
         DrawClock(b, new Vector2(x, Gap));
         int y = Gap + 172 + 68 + 8;
+        if (current is MapView map)
+        {
+            map.DrawZoom(b, new Rectangle(x, y, w, 72));
+            y += 80;
+        }
         DrawBars(b, new Rectangle(x, y, w, 216));
         y += 224;
         int bottom = bar.Y - 6;

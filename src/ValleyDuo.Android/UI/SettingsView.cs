@@ -4,6 +4,7 @@ using System.Linq;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
+using ValleyDuo.GameHost;
 using ValleyDuo.Services;
 
 namespace ValleyDuo.UI;
@@ -161,7 +162,7 @@ public static class SettingsView
         steamCard.AddView(UiKit.BodyText(activity, theme,
             $"Directory: {AppPaths.Root}\n" +
             $"GameFiles: {(AppPaths.HasValidGameFiles ? "Verified ready" : "Missing — download via Steam or import")}\n" +
-            $"Steam Account: {(string.IsNullOrWhiteSpace(cfg.SteamAccountName) ? "Not signed in" : cfg.SteamAccountName)}",
+            $"Steam Account: {(SteamAuthService.IsSignedIn ? SteamAuthService.SignedInAccount : "Not signed in")}",
             12.5f));
 
         var stBtns = UiKit.GridRow(activity, bottomMarginDp: 2);
@@ -262,6 +263,10 @@ public static class SettingsView
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joypad Opacity", 0.2f, 1.0f, cfg.JoypadOpacity, v => $"{(int)(v * 100)}%", v => { cfg.JoypadOpacity = v; ConfigManager.Save(); }, focusKey: "set:sl_opac"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Vibration", "Feel chops, hits, bites and menu clicks while you play. Applies the next time you start the game.", cfg.HapticFeedback, v => { cfg.HapticFeedback = v; ConfigManager.Save(); if (v) Haptics.Preview(cfg.HapticStrength); }, focusKey: "set:tog_haptic"));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Vibration Strength", 0.4f, 1.6f, cfg.HapticStrength, v => $"{(int)MathF.Round(v * 100)}%", v => { cfg.HapticStrength = v; ConfigManager.Save(); Haptics.Preview(v); }, focusKey: "set:sl_haptic"));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Placement Grid", "Marks every tile where the seed, chest or other item you're holding can go. Applies the next time you start the game.", CinderTapSettings.GridOn(cfg), v => { cfg.ShowPlacementGrid = v; ConfigManager.Save(); }, focusKey: "set:tog_grid"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Hold-to-Split & Attach/Detach Bait", "Long-press an inventory slot to split stacks or attach bait/tackle (same-slot guarded).", cfg.EnableHoldToSplit, v => { cfg.EnableHoldToSplit = v; ConfigManager.Save(); }, focusKey: "set:tog_split"));
@@ -279,15 +284,22 @@ public static class SettingsView
         var perfCard = UiKit.Card(activity, theme, 16);
         perfCard.AddView(UiKit.ToggleRow(activity, theme, "Raw File Cache", "Persist decoded PNG/JSON assets across invalidations for dramatically faster load times.", cfg.UseRawFileCache, v => { cfg.UseRawFileCache = v; ConfigManager.Save(); }, focusKey: "set:tog_raw"));
         perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Animal Processing", "Reduces farm tick spikes on large ranches.", cfg.OptimizedAnimalProcessing, v => { cfg.OptimizedAnimalProcessing = v; ConfigManager.Save(); }, focusKey: "set:tog_anim"));
-        perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Delayed Actions", "Smooths out multi-mod tick scheduling.", cfg.OptimizedDelayedActions, v => { cfg.OptimizedDelayedActions = v; ConfigManager.Save(); }, focusKey: "set:tog_delay"));
-        perfCard.AddView(UiKit.Divider(activity, theme));
         perfCard.AddView(UiKit.ToggleRow(activity, theme, "SMAPI Event Profiling", "Log mod event handlers exceeding 4ms to SMAPI-latest.txt (diagnostics).", cfg.EnableEventProfiling, v => { cfg.EnableEventProfiling = v; ConfigManager.Save(); }, focusKey: "set:tog_prof"));
         perfCard.AddView(UiKit.Divider(activity, theme));
         perfCard.AddView(UiKit.ToggleRow(activity, theme, "Performance Metrics Logging", "Record frame time & memory snapshots every 60s.", cfg.PerformanceLogging, v => { cfg.PerformanceLogging = v; ConfigManager.Save(); }, focusKey: "set:tog_perf"));
         root.AddView(perfCard);
         UiKit.AnimateRiseUp(perfCard, animIdx++);
+
+        // 7. Credits
+        root.AddView(UiKit.SectionHeader(activity, theme, "About"));
+        var aboutCard = UiKit.Card(activity, theme, 16);
+        aboutCard.AddView(UiKit.BodyText(activity, theme, "Valley Duo builds on Cinderbox by Ekyso, SMAPI, MonoGame and other open projects.", 12.5f));
+        var aboutRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)aboutRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 10);
+        aboutRow.AddView(UiKit.SecondaryButton(activity, theme, "Credits & Licenses", () => LicensesView.Show(activity), focusKey: "set:licenses"));
+        aboutCard.AddView(aboutRow);
+        root.AddView(aboutCard);
+        UiKit.AnimateRiseUp(aboutCard, animIdx++);
 
         return scroll;
     }

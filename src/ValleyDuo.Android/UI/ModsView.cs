@@ -2,747 +2,749 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Android.Content;
 using Android.Graphics;
 using Android.Views;
+using Android.Views.Animations;
 using Android.Widget;
+using AndroidX.RecyclerView.Widget;
 using ValleyDuo.Services;
+using ValleyDuo.Services.Mods;
 using Orientation = Android.Widget.Orientation;
 
 namespace ValleyDuo.UI;
 
 /// <summary>
-/// Refined Multi-Column Mods Page (v0.6):
-/// - Unclipped GridRow layout so focus borders & rise-up tiles NEVER crop or clip
-/// - Clean FocusKeys + preserveState so toggling mods or filters NEVER teleports cursor/scroll
-/// - Smooth D-pad/joystick grid stepping + L1/R1 switching between Installed & Browse
+/// The mods page: installed mods, and every Stardew Valley mod on Nexus that should run here.
+/// The page stays alive while it is open. Cards are recycled, disk and network work runs in the
+/// background, and only what changed is redrawn.
 /// </summary>
-public static class ModsView
+public sealed class ModsView : FrameLayout
 {
-    private static bool _showingBrowse;
-    private static string _searchQuery = "";
-    private static string _filterMode = "all";
-    private static string _browseFeed = "curated";
-    private static List<NexusModSummary> _cachedFeed = ModManagerService.CuratedPopularMods.ToList();
+    // Kept between visits so the page opens where it was left.
+    private static bool _browsing;
+    private static string _installedSearch = "";
+    private static string _filter = "all";
+    private static CatalogQuery _query = new();
+    private static readonly List<NexusModSummary> Feed = new();
+    private static readonly Dictionary<int, NexusModSummary> NexusInfo = new();
+    private static readonly HashSet<int> NotOnNexus = new();
+    private static int _feedOffset;
+    private static bool _feedEnded;
 
-    public static void ToggleSubTab(MainActivity activity)
+    private readonly MainActivity _activity;
+    private readonly ValleyTheme _theme;
+    private readonly LinearLayout _topRow;
+    private readonly HorizontalScrollView _chipScroll;
+    private readonly LinearLayout _chipRow;
+    private readonly RecyclerView _grid;
+    private readonly RoomyGridLayoutManager _layout;
+    private readonly CardAdapter _adapter;
+    private readonly TextView _message;
+    private readonly Android.OS.Handler _ui = new(Android.OS.Looper.MainLooper!);
+
+    private List<InstalledModInfo> _installed = new();
+    private bool _scanned;
+    private bool _moved;
+    private bool _loadingPage;
+    private bool _pageFailed;
+    private int _feedRequest;
+    private long _retryAt;
+    private int _typing;
+    private int _lastFocused;
+    private ModPreview? _preview;
+
+    public ValleyTheme Theme => _theme;
+    internal MainActivity Activity => _activity;
+    internal int CoverWidth => Math.Max(240, _grid.Width / Math.Max(1, _layout.SpanCount));
+
+    public ModsView(MainActivity activity, ValleyTheme theme) : base(activity)
     {
-        _showingBrowse = !_showingBrowse;
-        activity.RefreshCurrentTab(preserveState: false);
+        _activity = activity;
+        _theme = theme;
+        int Dp(float v) => UiKit.Dp(activity, v);
+        SetBackgroundColor(theme.Parse(theme.Background));
+
+        var column = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        AddView(column, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        _topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        _topRow.SetGravity(GravityFlags.CenterVertical);
+        _topRow.SetPadding(Dp(20), Dp(12), Dp(20), Dp(8));
+        column.AddView(_topRow);
+
+        _chipScroll = new HorizontalScrollView(activity) { HorizontalScrollBarEnabled = false, Focusable = false };
+        _chipScroll.SetClipToPadding(false);
+        _chipScroll.SetPadding(Dp(20), 0, Dp(20), Dp(10));
+        _chipRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        _chipScroll.AddView(_chipRow);
+        column.AddView(_chipScroll);
+
+        var list = new FrameLayout(activity);
+        column.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
+
+        _grid = new RecyclerView(activity) { VerticalScrollBarEnabled = false, Focusable = false, HasFixedSize = true };
+        UiKit.DisableSystemFocusWash(_grid);
+        _grid.SetClipToPadding(false);
+        _grid.SetPadding(Dp(14), Dp(4), Dp(14), Dp(28));
+        // The default animator cross-fades old and new cards over each other, which looks like ghosting.
+        _grid.SetItemAnimator(null);
+        _layout = new RoomyGridLayoutManager(activity, 3);
+        _grid.SetLayoutManager(_layout);
+        _adapter = new CardAdapter(this);
+        _grid.SetAdapter(_adapter);
+        _grid.AddOnScrollListener(new NearEndListener(this));
+        list.AddView(_grid, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        _message = UiKit.BodyText(activity, theme, "", 13.5f, muted: true);
+        _message.Gravity = GravityFlags.Center;
+        _message.SetPadding(Dp(40), 0, Dp(40), Dp(40));
+        _message.Visibility = ViewStates.Gone;
+        _message.Click += (_, _) => { if (_pageFailed) LoadNextPage(); };
+        UiKit.DisableSystemFocusWash(_message);
+        list.AddView(_message, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+
+        BuildHeader();
+        ShowEntries(keepPlace: false);
+        Reload();
     }
 
-    public static View Build(MainActivity activity, ValleyTheme theme)
+    // ==================== Called by MainActivity ====================
+
+    /// <summary>Reads the installed mods again and updates the page in place.</summary>
+    public async void Reload()
     {
-        var scroll = UiKit.ScrollContainer(activity, theme, out var root);
-        bool isLandscape = activity.Resources?.Configuration?.Orientation == Android.Content.Res.Orientation.Landscape;
-        int columns = isLandscape ? 3 : 2;
-
-        // Top Segmented Switcher
-        var segRow = UiKit.GridRow(activity, bottomMarginDp: 12);
-        var instBtn = !_showingBrowse
-            ? UiKit.PrimaryButton(activity, theme, "Installed", () => { _showingBrowse = false; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "mods:tab_installed"); }, icon: UiIconKind.Mods, focusKey: "mods:tab_installed")
-            : UiKit.SecondaryButton(activity, theme, "Installed", () => { _showingBrowse = false; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "mods:tab_installed"); }, icon: UiIconKind.Mods, focusKey: "mods:tab_installed");
-        instBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-
-        var browseBtn = _showingBrowse
-            ? UiKit.PrimaryButton(activity, theme, "Browse & Download", () => { _showingBrowse = true; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "mods:tab_browse"); }, icon: UiIconKind.Search, focusKey: "mods:tab_browse")
-            : UiKit.SecondaryButton(activity, theme, "Browse & Download", () => { _showingBrowse = true; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "mods:tab_browse"); }, icon: UiIconKind.Search, focusKey: "mods:tab_browse");
-        var bLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        bLp.LeftMargin = UiKit.Dp(activity, 10);
-        browseBtn.LayoutParameters = bLp;
-
-        segRow.AddView(instBtn);
-        segRow.AddView(browseBtn);
-        root.AddView(segRow);
-
-        if (!_showingBrowse)
-            BuildInstalledGrid(activity, theme, root, columns);
-        else
-            BuildBrowseGrid(activity, theme, root, columns);
-
-        return scroll;
-    }
-
-    private static void BuildInstalledGrid(MainActivity activity, ValleyTheme theme, LinearLayout root, int columns)
-    {
-        var allMods = ModManagerService.ScanInstalledMods();
-
-        // Action Bar
-        var actionRow = UiKit.GridRow(activity, bottomMarginDp: 10);
-        var addBtn = UiKit.PrimaryButton(activity, theme, "Install Archive", () => activity.PickLocalModArchive(), icon: UiIconKind.Plus, focusKey: "mods:install_zip");
-        addBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        actionRow.AddView(addBtn);
-
-        var packBtn = UiKit.SecondaryButton(activity, theme, "Essential Pack", () => activity.RunInstallEssentialPack(), icon: UiIconKind.Sparkle, focusKey: "mods:pack");
-        var pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        pLp.LeftMargin = UiKit.Dp(activity, 8);
-        packBtn.LayoutParameters = pLp;
-        actionRow.AddView(packBtn);
-
-        if (AppPaths.HasCinderboxMods)
-        {
-            var cbModsBtn = UiKit.SecondaryButton(activity, theme, "Import Cinderbox Mods", () => activity.PromptImportCinderboxModsOnly(), icon: UiIconKind.Folder, focusKey: "mods:import_cb");
-            var cbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-            cbLp.LeftMargin = UiKit.Dp(activity, 8);
-            cbModsBtn.LayoutParameters = cbLp;
-            actionRow.AddView(cbModsBtn);
-        }
-        root.AddView(actionRow);
-
-        // Search input (aligned flush with cards & buttons)
-        var search = UiKit.InputBox(activity, theme, "Search installed mods...", _searchQuery);
-        UiKit.SetFocusKey(search, "mods:search");
-        var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        sLp.BottomMargin = UiKit.Dp(activity, 10);
-        search.LayoutParameters = sLp;
-        search.EditorAction += (_, _) =>
-        {
-            _searchQuery = search.Text ?? "";
-            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "mods:search");
-        };
-        root.AddView(search);
-
-        // Focus-aware Filter Chips
-        var chipRow = UiKit.GridRow(activity, bottomMarginDp: 12);
-        int activeCount = allMods.Count(m => m.IsEnabled);
-        int disabledCount = allMods.Count(m => !m.IsEnabled);
-        int updateCount = allMods.Count(m => !string.IsNullOrEmpty(m.AvailableUpdateVersion));
-
-        foreach (var (id, label) in new[]
-        {
-            ("all", $"All ({allMods.Count})"),
-            ("active", $"Active ({activeCount})"),
-            ("disabled", $"Off ({disabledCount})"),
-            ("updates", $"Updates ({updateCount})")
-        })
-        {
-            bool sel = _filterMode == id;
-            var chipKey = $"mods:filter_{id}";
-            var chip = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => { _filterMode = id; _searchQuery = search.Text ?? ""; activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: chipKey); }, focusKey: chipKey)
-                : UiKit.SecondaryButton(activity, theme, label, () => { _filterMode = id; _searchQuery = search.Text ?? ""; activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: chipKey); }, focusKey: chipKey);
-            chip.TextSize = 11.5f;
-            chip.SetMinimumHeight(UiKit.Dp(activity, 34));
-            chip.SetPadding(UiKit.Dp(activity, 12), UiKit.Dp(activity, 6), UiKit.Dp(activity, 12), UiKit.Dp(activity, 6));
-            var plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-            plp.RightMargin = UiKit.Dp(activity, 8);
-            chip.LayoutParameters = plp;
-            chipRow.AddView(chip);
-        }
-        root.AddView(chipRow);
-
-        var filtered = allMods.Where(m =>
-        {
-            if (_filterMode == "active" && !m.IsEnabled) return false;
-            if (_filterMode == "disabled" && m.IsEnabled) return false;
-            if (_filterMode == "updates" && string.IsNullOrEmpty(m.AvailableUpdateVersion)) return false;
-            if (!string.IsNullOrWhiteSpace(_searchQuery))
-            {
-                var q = _searchQuery.Trim();
-                return m.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || m.Author.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || m.UniqueId.Contains(q, StringComparison.OrdinalIgnoreCase);
-            }
-            return true;
-        }).ToList();
-
-        if (filtered.Count == 0)
-        {
-            var empty = UiKit.Card(activity, theme, 20);
-            empty.AddView(UiKit.TitleText(activity, theme, "No matching mods", 15f));
-            empty.AddView(UiKit.BodyText(activity, theme, "Install a local .zip/.7z/.rar archive or switch to Browse & Download.", 13f));
-            root.AddView(empty);
-            return;
-        }
-
-        // Clean Multi-Column Grid (12dp balanced vertical & horizontal spacing, zero ghosting!)
-        int tileIdx = 0;
-        for (int i = 0; i < filtered.Count; i += columns)
-        {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 12);
-            for (int c = 0; c < columns; c++)
-            {
-                int idx = i + c;
-                if (idx < filtered.Count)
-                {
-                    var mod = filtered[idx];
-                    var tile = BuildInstalledModTile(activity, theme, mod);
-                    var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f);
-                    if (c < columns - 1) tLp.RightMargin = UiKit.Dp(activity, 12);
-                    tile.LayoutParameters = tLp;
-                    row.AddView(tile);
-                    UiKit.AnimateRiseUp(tile, tileIdx++, stepDelayMs: 24, travelDp: 20f);
-                }
-                else
-                {
-                    var spacer = new View(activity);
-                    var sLp2 = new LinearLayout.LayoutParams(0, 1, 1f);
-                    if (c < columns - 1) sLp2.RightMargin = UiKit.Dp(activity, 12);
-                    spacer.LayoutParameters = sLp2;
-                    row.AddView(spacer);
-                }
-            }
-            root.AddView(row);
-        }
-    }
-
-    private static LinearLayout BuildInstalledModTile(MainActivity activity, ValleyTheme theme, InstalledModInfo mod)
-    {
-        bool isBundled = mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase);
-        bool hasUpdate = !string.IsNullOrEmpty(mod.AvailableUpdateVersion);
-        bool hasMissing = mod.MissingDependencies.Count > 0;
-        var focusKey = $"mod:{mod.UniqueId}";
-
-        var tile = new LinearLayout(activity)
-        {
-            Orientation = Orientation.Vertical,
-            DescendantFocusability = DescendantFocusability.BlockDescendants
-        };
-        int p = UiKit.Dp(activity, 14);
-        tile.SetPadding(p, p, p, p);
-        UiKit.AttachInteractiveLift(tile, theme, radiusDp: 15f, elevatedSurface: isBundled, highlightedBorder: isBundled);
-        UiKit.SetFocusKey(tile, focusKey);
-
-        // Top Status Strip
-        var topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        topRow.SetGravity(GravityFlags.CenterVertical);
-
-        var accentDot = new View(activity);
-        var dotColor = hasUpdate ? theme.Parse(theme.Primary)
-            : hasMissing ? theme.Parse(theme.Warning)
-            : mod.IsEnabled ? theme.Parse(theme.Success)
-            : theme.Parse(theme.TextMuted);
-        accentDot.Background = UiKit.RoundedBox(dotColor, UiKit.Dp(activity, 4));
-        var dLp = new LinearLayout.LayoutParams(UiKit.Dp(activity, 8), UiKit.Dp(activity, 8));
-        dLp.RightMargin = UiKit.Dp(activity, 6);
-        accentDot.LayoutParameters = dLp;
-        topRow.AddView(accentDot);
-
-        string badgeText = isBundled ? "BUNDLED" : hasUpdate ? $"UPD {mod.AvailableUpdateVersion}" : hasMissing ? "DEP" : mod.IsEnabled ? "ON" : "OFF";
-        var statusLbl = new TextView(activity) { Text = badgeText, TextSize = 9.5f, LetterSpacing = 0.06f };
-        statusLbl.SetSingleLine(true);
-        statusLbl.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        statusLbl.SetTextColor(dotColor);
-        statusLbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        topRow.AddView(statusLbl);
-
-        var verTv = UiKit.BodyText(activity, theme, $"v{mod.Version}", 10.5f, muted: true);
-        verTv.SetSingleLine(true);
-        topRow.AddView(verTv);
-        tile.AddView(topRow);
-
-        // Mod Title
-        var titleTv = UiKit.TitleText(activity, theme, mod.Name, 14.5f);
-        titleTv.SetMaxLines(2);
-        titleTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        titleTv.SetPadding(0, UiKit.Dp(activity, 8), 0, UiKit.Dp(activity, 2));
-        tile.AddView(titleTv);
-
-        // Author
-        var authTv = UiKit.BodyText(activity, theme, $"by {mod.Author}", 11f, muted: true);
-        authTv.SetSingleLine(true);
-        authTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        tile.AddView(authTv);
-
-        // Short Description
-        var descTv = UiKit.BodyText(activity, theme, string.IsNullOrWhiteSpace(mod.Description) ? mod.UniqueId : mod.Description, 11.5f);
-        descTv.SetMaxLines(2);
-        descTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        descTv.SetPadding(0, UiKit.Dp(activity, 6), 0, UiKit.Dp(activity, 10));
-        descTv.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
-        tile.AddView(descTv);
-
-        // Clean Footer: Quick Toggle Pill (tappable by touch, never steals D-pad focus!)
-        var footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        footer.SetGravity(GravityFlags.CenterVertical);
-
-        var togglePill = UiKit.Pill(
-            activity,
-            mod.IsEnabled ? "Enabled" : "Disabled",
-            mod.IsEnabled ? Color.Argb(36, 99, 201, 120) : Color.Argb(45, 130, 130, 130),
-            mod.IsEnabled ? theme.Parse(theme.Success) : theme.Parse(theme.TextMuted));
-        togglePill.Focusable = false;
-        togglePill.Click += (_, _) =>
-        {
-            ModManagerService.ToggleModEnabled(mod);
-            activity.ShowToast($"{mod.Name} {(mod.IsEnabled ? "enabled" : "disabled")}");
-            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: focusKey);
-        };
-        footer.AddView(togglePill);
-        tile.AddView(footer);
-
-        // Tap / A-button on the tile opens Mod Details modal
-        tile.Click += (_, _) => OpenInstalledModModal(activity, theme, mod, focusKey);
-        return tile;
-    }
-
-    private static void OpenInstalledModModal(MainActivity activity, ValleyTheme theme, InstalledModInfo mod, string returnFocusKey)
-    {
-        bool isBundled = mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase);
-        var actions = new List<ModalAction>();
-
-        actions.Add(new ModalAction(
-            mod.IsEnabled ? "Disable Mod" : "Enable Mod",
-            () =>
-            {
-                ModManagerService.ToggleModEnabled(mod);
-                activity.ShowToast($"{mod.Name} {(mod.IsEnabled ? "enabled" : "disabled")}");
-                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: returnFocusKey);
-            },
-            Primary: true));
-
-        if (mod.NexusModId.HasValue)
-        {
-            actions.Add(new ModalAction(
-                !string.IsNullOrEmpty(mod.AvailableUpdateVersion) ? "Update on Nexus" : "Nexus Files",
-                () => OpenNexusModSheet(activity, theme, new NexusModSummary
-                {
-                    ModId = mod.NexusModId.Value,
-                    Name = mod.Name,
-                    Author = mod.Author,
-                    Version = mod.Version,
-                    Summary = mod.Description
-                })));
-        }
-
-        if (!isBundled)
-        {
-            actions.Add(new ModalAction("Remove", () =>
-            {
-                UiKit.ShowConfirmModal(
-                    activity,
-                    $"Remove {mod.Name}?",
-                    $"Delete folder '{mod.FolderName}' from Mods/?",
-                    "Remove",
-                    () =>
-                    {
-                        ModManagerService.DeleteMod(mod);
-                        activity.ShowToast($"Removed {mod.Name}");
-                        activity.RefreshCurrentTab(preserveState: true);
-                    },
-                    danger: true);
-            }, Danger: true));
-        }
-
-        UiKit.ShowModal(
-            activity,
-            mod.Name,
-            $"v{mod.Version}  •  by {mod.Author}  •  {mod.UniqueId}",
-            (body, _) =>
-            {
-                if (!string.IsNullOrWhiteSpace(mod.Description))
-                {
-                    var d = UiKit.BodyText(activity, theme, mod.Description, 13.5f);
-                    d.SetLineSpacing(0f, 1.25f);
-                    body.AddView(d);
-                }
-                if (mod.MissingDependencies.Count > 0)
-                {
-                    var w = UiKit.BodyText(activity, theme, "\nMissing required dependencies:\n• " + string.Join("\n• ", mod.MissingDependencies), 12.5f);
-                    w.SetTextColor(theme.Parse(theme.Warning));
-                    body.AddView(w);
-                }
-                if (!string.IsNullOrEmpty(mod.AvailableUpdateVersion))
-                {
-                    var u = UiKit.BodyText(activity, theme, $"\nUpdate available: v{mod.AvailableUpdateVersion} (detected from SMAPI log)", 12.5f);
-                    u.SetTextColor(theme.Parse(theme.Primary));
-                    body.AddView(u);
-                }
-                var pathTv = UiKit.BodyText(activity, theme, $"\nFolder: {mod.FolderName}", 11.5f, muted: true);
-                body.AddView(pathTv);
-            },
-            actions.ToArray());
-    }
-
-    private static void BuildBrowseGrid(MainActivity activity, ValleyTheme theme, LinearLayout root, int columns)
-    {
-        var apiKey = ConfigManager.Current.NexusApiKey;
-
-        var keyCard = UiKit.Card(activity, theme, 14, elevated: true);
-        var keyRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        keyRow.SetClipChildren(false);
-        keyRow.SetClipToPadding(false);
-        keyRow.SetGravity(GravityFlags.CenterVertical);
-        var kCol = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-        kCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        kCol.AddView(UiKit.TitleText(activity, theme, string.IsNullOrWhiteSpace(apiKey) ? "Connect Nexus Mods API Key" : "Nexus Mods Connected", 14f));
-        kCol.AddView(UiKit.BodyText(activity, theme,
-            string.IsNullOrWhiteSpace(apiKey)
-                ? "Add your free Personal API Key for live Nexus feeds & in-app file lookup."
-                : "Live Nexus feeds & mod file lookup active.", 11.5f));
-        var kBtn = UiKit.SecondaryButton(activity, theme, string.IsNullOrWhiteSpace(apiKey) ? "Set Key" : "Manage",
-            () => PromptNexusApiKey(activity, theme), focusKey: "mods:nexus_key");
-        keyRow.AddView(kCol);
-        keyRow.AddView(kBtn);
-        keyCard.AddView(keyRow);
-        root.AddView(keyCard);
-
-        var searchRow = UiKit.GridRow(activity, bottomMarginDp: 10);
-        var searchInput = UiKit.InputBox(activity, theme, "Search catalog or paste Nexus Mod ID / URL...");
-        searchInput.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        var goBtn = UiKit.PrimaryButton(activity, theme, "Find", async () =>
-        {
-            var q = (searchInput.Text ?? "").Trim();
-            if (string.IsNullOrEmpty(q)) return;
-
-            var idMatch = Regex.Match(q, @"(?:mods/)?(\d+)");
-            if (idMatch.Success && int.TryParse(idMatch.Groups[1].Value, out int modId))
-            {
-                if (!string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
-                {
-                    activity.ShowToast($"Looking up Nexus Mod #{modId}...");
-                    var found = await ModManagerService.FetchNexusModByIdAsync(modId, ConfigManager.Current.NexusApiKey);
-                    if (found != null)
-                    {
-                        OpenNexusModSheet(activity, theme, found);
-                        return;
-                    }
-                }
-                OpenNexusModSheet(activity, theme, new NexusModSummary { ModId = modId, Name = $"Nexus Mod #{modId}" });
-                return;
-            }
-
-            _cachedFeed = ModManagerService.CuratedPopularMods
-                .Where(m => m.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
-                         || m.Summary.Contains(q, StringComparison.OrdinalIgnoreCase)
-                         || m.Author.Contains(q, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (_cachedFeed.Count == 0)
-                activity.OpenExternalUrl($"https://www.nexusmods.com/stardewvalley/search/?BH=0&gsearch={Uri.EscapeDataString(q)}&gsearchtype=mods");
-            else
-                activity.RefreshCurrentTab(preserveState: true);
-        }, icon: UiIconKind.Search, focusKey: "mods:find");
-        var gLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        gLp.LeftMargin = UiKit.Dp(activity, 8);
-        goBtn.LayoutParameters = gLp;
-        searchRow.AddView(searchInput);
-        searchRow.AddView(goBtn);
-        root.AddView(searchRow);
-
-        var feedRow = UiKit.GridRow(activity, bottomMarginDp: 12);
-        foreach (var (id, label) in new[]
-        {
-            ("curated", "Essentials"),
-            ("trending", "Trending"),
-            ("latest_updated", "Updated"),
-            ("latest_added", "New")
-        })
-        {
-            bool sel = _browseFeed == id;
-            var fk = $"mods:feed_{id}";
-            var chip = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => LoadFeed(activity, theme, id, label, fk), focusKey: fk)
-                : UiKit.SecondaryButton(activity, theme, label, () => LoadFeed(activity, theme, id, label, fk), focusKey: fk);
-            chip.TextSize = 11.5f;
-            chip.SetMinimumHeight(UiKit.Dp(activity, 34));
-            chip.SetPadding(UiKit.Dp(activity, 12), UiKit.Dp(activity, 6), UiKit.Dp(activity, 12), UiKit.Dp(activity, 6));
-            var plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-            plp.RightMargin = UiKit.Dp(activity, 8);
-            chip.LayoutParameters = plp;
-            feedRow.AddView(chip);
-        }
-        root.AddView(feedRow);
-
-        var installedNexusIds = new HashSet<int>(ModManagerService.ScanInstalledMods().Where(m => m.NexusModId.HasValue).Select(m => m.NexusModId!.Value));
-        int tileIdx = 0;
-        for (int i = 0; i < _cachedFeed.Count; i += columns)
-        {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 12);
-            for (int c = 0; c < columns; c++)
-            {
-                int idx = i + c;
-                if (idx < _cachedFeed.Count)
-                {
-                    var item = _cachedFeed[idx];
-                    bool installed = installedNexusIds.Contains(item.ModId);
-                    var tile = BuildBrowseModTile(activity, theme, item, installed);
-                    var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f);
-                    if (c < columns - 1) tLp.RightMargin = UiKit.Dp(activity, 12);
-                    tile.LayoutParameters = tLp;
-                    row.AddView(tile);
-                    UiKit.AnimateRiseUp(tile, tileIdx++, stepDelayMs: 24, travelDp: 20f);
-                }
-                else
-                {
-                    var spacer = new View(activity);
-                    var sLp2 = new LinearLayout.LayoutParams(0, 1, 1f);
-                    if (c < columns - 1) sLp2.RightMargin = UiKit.Dp(activity, 12);
-                    spacer.LayoutParameters = sLp2;
-                    row.AddView(spacer);
-                }
-            }
-            root.AddView(row);
-        }
-    }
-
-    private static async void LoadFeed(MainActivity activity, ValleyTheme theme, string id, string label, string focusKey)
-    {
-        _browseFeed = id;
-        if (id == "curated")
-        {
-            _cachedFeed = ModManagerService.CuratedPopularMods.ToList();
-            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: focusKey);
-            return;
-        }
-        if (string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
-        {
-            PromptNexusApiKey(activity, theme);
-            return;
-        }
         try
         {
-            activity.ShowToast($"Loading {label} from Nexus Mods...");
-            _cachedFeed = await ModManagerService.FetchNexusFeedAsync(id, ConfigManager.Current.NexusApiKey);
-            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: focusKey);
+            _installed = await Task.Run(ModManagerService.ScanInstalledMods);
+            bool first = !_scanned;
+            _scanned = true;
+            if (Handle == IntPtr.Zero) return;
+            BuildChips();
+            ShowEntries(keepPlace: true);
+            _preview?.InstalledModsChanged();
+            if (first && !_moved && _adapter.ItemCount > 0) FocusCard(0);
+            await FillInNexusInfoAsync();
         }
-        catch (Exception ex) { activity.ShowToast($"Nexus fetch failed: {ex.Message}"); }
+        catch (Exception ex) { Android.Util.Log.Warn("ValleyDuo.Mods", $"Couldn't list mods: {ex}"); }
     }
 
-    private static LinearLayout BuildBrowseModTile(MainActivity activity, ValleyTheme theme, NexusModSummary item, bool installed)
+    public void DownloadChanged() => _preview?.DownloadChanged();
+
+    /// <returns>Whether the page used the press, by closing the preview.</returns>
+    public bool HandleBack()
     {
-        var tile = new LinearLayout(activity)
-        {
-            Orientation = Orientation.Vertical,
-            DescendantFocusability = DescendantFocusability.BlockDescendants,
-            ClipToOutline = true
-        };
-        int borderInset = Math.Max(2, UiKit.Dp(activity, 1.5f));
-        tile.SetPadding(borderInset, borderInset, borderInset, borderInset);
-        UiKit.AttachInteractiveLift(tile, theme, radiusDp: 15f);
-        UiKit.SetFocusKey(tile, $"browse:{item.ModId}");
+        if (_preview == null) return false;
+        _preview.Back();
+        return true;
+    }
 
-        // 1. Cinematic 16:9 Cover Image Header (ClipToOutline on rounded top corners!)
-        int bannerH = UiKit.Dp(activity, 118);
-        var accentColor = GetCategoryAccent(theme, item.Category);
-        var topRadii = UiKit.Dp(activity, 13);
-        var grad = new Android.Graphics.Drawables.GradientDrawable(
-            Android.Graphics.Drawables.GradientDrawable.Orientation.TlBr,
-            new int[]
+    /// <summary>L1 and R1 switch lists, or turn the pictures while a preview is open.</summary>
+    public void HandleShoulder(bool right)
+    {
+        if (_preview != null) _preview.TurnPicture(right ? 1 : -1);
+        else SwitchTo(!_browsing);
+    }
+
+    public bool Move(FocusSearchDirection dir)
+    {
+        _moved = true;
+        if (_preview != null) return _preview.Move(dir);
+
+        var current = FindFocus();
+        var card = current == null ? null : _grid.FindContainingItemView(current);
+        if (card != null)
+        {
+            int pos = _grid.GetChildAdapterPosition(card), span = _layout.SpanCount, count = _adapter.ItemCount;
+            if (pos < 0) return true;
+            switch (dir)
             {
-                UiKit.BlendColors(theme.Parse(theme.SurfaceElevated), accentColor, 0.24f),
-                theme.Parse(theme.Surface)
-            });
-        grad.SetCornerRadii(new float[] { topRadii, topRadii, topRadii, topRadii, 0, 0, 0, 0 });
+                case FocusSearchDirection.Left when pos % span > 0: FocusCard(pos - 1); break;
+                case FocusSearchDirection.Right when pos % span < span - 1 && pos + 1 < count: FocusCard(pos + 1); break;
+                case FocusSearchDirection.Up when pos >= span: FocusCard(pos - span); break;
+                case FocusSearchDirection.Up: FocusNearest(_chipRow, card); break;
+                case FocusSearchDirection.Down when pos + span < count: FocusCard(pos + span); break;
+                case FocusSearchDirection.Down when pos / span < (count - 1) / span: FocusCard(count - 1); break;
+            }
+            return true;
+        }
 
-        var bannerFrame = new FrameLayout(activity)
+        var row = current?.Parent is LinearLayout parent && (ReferenceEquals(parent, _topRow) || ReferenceEquals(parent, _chipRow)) ? parent : null;
+        if (row == null)
         {
-            ClipToOutline = true,
-            Focusable = false,
-            Background = grad
+            if (current == null || !ReferenceEquals(current, _message)) { FocusCard(_lastFocused); return true; }
+            if (dir == FocusSearchDirection.Up) FocusNearest(_chipRow, current);
+            return true;
+        }
+        switch (dir)
+        {
+            case FocusSearchDirection.Left or FocusSearchDirection.Right:
+                var stops = Stops(row);
+                int next = stops.IndexOf(current!) + (dir == FocusSearchDirection.Right ? 1 : -1);
+                if (next >= 0 && next < stops.Count) FocusInHeader(stops[next]);
+                break;
+            case FocusSearchDirection.Down when row == _topRow: FocusNearest(_chipRow, current!); break;
+            case FocusSearchDirection.Down when _adapter.ItemCount > 0: FocusCard(_lastFocused); break;
+            case FocusSearchDirection.Down when _message.Visibility == ViewStates.Visible && _pageFailed: UiKit.FocusAndScrollIntoView(_message, null); break;
+            case FocusSearchDirection.Up when row == _chipRow: FocusNearest(_topRow, current!); break;
+        }
+        return true;
+    }
+
+    // ==================== Focus ====================
+
+    private static List<View> Stops(ViewGroup row)
+        => Enumerable.Range(0, row.ChildCount).Select(i => row.GetChildAt(i)!).Where(v => v.Focusable && v.Visibility == ViewStates.Visible).ToList();
+
+    private void FocusNearest(ViewGroup row, View from)
+    {
+        static int Centre(View v) { var at = new int[2]; v.GetLocationInWindow(at); return at[0] + v.Width / 2; }
+        int x = Centre(from);
+        var best = Stops(row).MinBy(v => Math.Abs(Centre(v) - x));
+        if (best != null) FocusInHeader(best);
+    }
+
+    private void FocusInHeader(View view)
+    {
+        UiKit.FocusAndScrollIntoView(view, null);
+        if (ReferenceEquals(view.Parent, _chipRow))
+            _chipScroll.SmoothScrollTo(view.Left - (_chipScroll.Width - view.Width) / 2, 0);
+    }
+
+    internal void FocusCard(int position)
+    {
+        if (_adapter.ItemCount == 0) { if (Stops(_topRow) is { Count: > 0 } top) FocusInHeader(top[Math.Min(1, top.Count - 1)]); return; }
+        position = Math.Clamp(position, 0, _adapter.ItemCount - 1);
+        _lastFocused = position;
+        if (_grid.FindViewHolderForAdapterPosition(position)?.ItemView is { } view) { FocusView(view); return; }
+        _layout.ScrollToPositionWithOffset(position, _grid.PaddingTop);
+        _grid.Post(() => { if (_grid.FindViewHolderForAdapterPosition(position)?.ItemView is { } v) FocusView(v); });
+
+        void FocusView(View card)
+        {
+            UiKit.FocusAndScrollIntoView(card, null);
+            // Aim for the final spot from wherever the list is now, so holding a direction glides instead of stepping.
+            int room = UiKit.Dp(_activity, 26);
+            int over = card.Bottom + room - (_grid.Height - (position + _layout.SpanCount >= _adapter.ItemCount ? _grid.PaddingBottom - room : 0));
+            int dy = card.Top - room < 0 ? card.Top - room : over > 0 ? over : 0;
+            if (dy != 0) _grid.SmoothScrollBy(0, dy, new DecelerateInterpolator(1.4f), 190);
+        }
+    }
+
+    // ==================== Header ====================
+
+    private void BuildHeader()
+    {
+        int Dp(float v) => UiKit.Dp(_activity, v);
+        _topRow.RemoveAllViews();
+
+        void Add(View v, int left = 8, bool stretch = false)
+        {
+            var lp = new LinearLayout.LayoutParams(stretch ? 0 : ViewGroup.LayoutParams.WrapContent, Dp(38), stretch ? 1f : 0f) { LeftMargin = Dp(left) };
+            _topRow.AddView(v, lp);
+        }
+
+        Add(UiKit.IconChipButton(_activity, _theme, UiIconKind.Back, "Home", _activity.NavigateBackToHome, focusKey: "nav:back"), 0);
+        Add(Chip("Installed", !_browsing, () => SwitchTo(false), "mods:tab_installed"), 14);
+        Add(Chip("Browse", _browsing, () => SwitchTo(true), "mods:tab_browse"));
+
+        var search = UiKit.InputBox(_activity, _theme, _browsing ? "Search all mods" : "Search installed mods", _browsing ? _query.Search : _installedSearch);
+        search.SetSingleLine(true);
+        search.ImeOptions = Android.Views.InputMethods.ImeAction.Search;
+        search.SetPadding(Dp(14), 0, Dp(14), 0);
+        UiKit.SetFocusKey(search, "mods:search");
+        search.AfterTextChanged += (_, _) =>
+        {
+            int now = ++_typing;
+            _ui.PostDelayed(() => { if (now == _typing && Handle != IntPtr.Zero) Search(search.Text ?? ""); }, _browsing ? 450 : 120);
         };
-        bannerFrame.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, bannerH);
+        Add(search, 14, stretch: true);
 
-        var coverImg = new ImageView(activity);
-        coverImg.SetScaleType(ImageView.ScaleType.CenterCrop);
-        var cachedBmp = ModManagerService.GetCachedModThumbnail(item.ModId);
-        if (cachedBmp != null)
+        if (_browsing)
         {
-            coverImg.SetImageBitmap(cachedBmp);
-            coverImg.Alpha = 1f;
+            Add(Chip(SortName(_query.Sort), false, PickSort, "mods:sort", ModIconKind.Sort));
+            if (string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
+                Add(Chip("Connect Nexus", false, PromptNexusKey, "mods:nexus_key", ModIconKind.Account));
         }
         else
         {
-            coverImg.Alpha = 0f;
-            int modIdCopy = item.ModId;
-            string picUrlCopy = item.PictureUrl;
-            _ = System.Threading.Tasks.Task.Run(async () =>
-            {
-                var bmp = await ModManagerService.LoadModThumbnailAsync(modIdCopy, picUrlCopy);
-                if (bmp != null && !bmp.IsRecycled)
-                {
-                    activity.RunOnUiThread(() =>
-                    {
-                        try
-                        {
-                            coverImg.SetImageBitmap(bmp);
-                            coverImg.Animate()?.Alpha(1f).SetDuration(220).Start();
-                        }
-                        catch { }
-                    });
-                }
-            });
+            Add(Chip("Add mods", false, PickAddMods, "mods:add", ModIconKind.Download));
         }
-        bannerFrame.AddView(coverImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-
-        // Subtle bottom gradient fade blending cover smoothly into the dark card body
-        var coverFade = new View(activity);
-        coverFade.Background = new Android.Graphics.Drawables.GradientDrawable(
-            Android.Graphics.Drawables.GradientDrawable.Orientation.TopBottom,
-            new int[]
-            {
-                Color.Argb(20, 0, 0, 0),
-                Color.Argb(55, 0, 0, 0),
-                Color.Argb(215, theme.Parse(theme.Surface).R, theme.Parse(theme.Surface).G, theme.Parse(theme.Surface).B)
-            });
-        bannerFrame.AddView(coverFade, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-
-        // Overlaid Category Pill (top-left) & Installed Pill (top-right)
-        string catText = string.IsNullOrWhiteSpace(item.Category) ? $"NEXUS #{item.ModId}" : item.Category.ToUpperInvariant();
-        var catPill = UiKit.Pill(activity, catText, Color.Argb(185, 10, 12, 18), accentColor);
-        var cpLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Start);
-        cpLp.SetMargins(UiKit.Dp(activity, 10), UiKit.Dp(activity, 9), 0, 0);
-        bannerFrame.AddView(catPill, cpLp);
-
-        if (installed)
-        {
-            var instPill = UiKit.Pill(activity, "INSTALLED", Color.Argb(215, 24, 52, 36), theme.Parse(theme.Success));
-            var ipLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.End);
-            ipLp.SetMargins(0, UiKit.Dp(activity, 9), UiKit.Dp(activity, 10), 0);
-            bannerFrame.AddView(instPill, ipLp);
-        }
-
-        tile.AddView(bannerFrame);
-
-        // 2. Clean Card Content Body (Title, Author + Stats, Readable 3-Line Description)
-        var body = new LinearLayout(activity) { Orientation = Orientation.Vertical, Focusable = false };
-        int bp = UiKit.Dp(activity, 12);
-        body.SetPadding(bp, UiKit.Dp(activity, 10), bp, bp);
-        body.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
-
-        var titleTv = UiKit.TitleText(activity, theme, item.Name, 14.5f);
-        titleTv.SetMaxLines(2);
-        titleTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        body.AddView(titleTv);
-
-        string meta = string.IsNullOrWhiteSpace(item.Author) ? $"Nexus #{item.ModId}" : $"by {item.Author}";
-        if (item.Endorsements > 0)
-            meta += $"  •  ★ {FormatCount(item.Endorsements)}";
-        else if (!string.IsNullOrWhiteSpace(item.Version))
-            meta += $"  •  v{item.Version}";
-
-        var authTv = UiKit.BodyText(activity, theme, meta, 11f, muted: true);
-        authTv.SetSingleLine(true);
-        authTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-        authTv.SetPadding(0, UiKit.Dp(activity, 3), 0, UiKit.Dp(activity, 6));
-        body.AddView(authTv);
-
-        if (!string.IsNullOrWhiteSpace(item.Summary))
-        {
-            var sum = UiKit.BodyText(activity, theme, item.Summary.Trim(), 11.5f);
-            sum.SetMaxLines(3);
-            sum.SetLineSpacing(0f, 1.18f);
-            sum.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
-            body.AddView(sum);
-        }
-
-        tile.AddView(body);
-        tile.Click += (_, _) => OpenNexusModSheet(activity, theme, item);
-        return tile;
+        BuildChips();
     }
 
-    private static Color GetCategoryAccent(ValleyTheme theme, string category)
+    private void BuildChips()
     {
-        if (string.IsNullOrWhiteSpace(category)) return theme.Parse(theme.Primary);
-        return category.ToLowerInvariant() switch
+        var focusedKey = FindFocus() is { } f && ReferenceEquals(f.Parent, _chipRow) ? UiKit.GetFocusKey(f) : null;
+        _chipRow.RemoveAllViews();
+
+        void Add(string text, bool selected, Action onClick, string key)
         {
-            "expansion" => theme.Parse(theme.Secondary),
-            "visuals" => Color.ParseColor("#C49BFF"),
-            "qol" => Color.ParseColor("#5CE1E6"),
-            "gameplay" => Color.ParseColor("#F6B07B"),
-            _ => theme.Parse(theme.Primary)
+            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(_activity, 32)) { RightMargin = UiKit.Dp(_activity, 8) };
+            _chipRow.AddView(Chip(text, selected, onClick, key), lp);
+        }
+
+        if (_browsing)
+        {
+            Add("All types", _query.Category.Length == 0, () => ChangeQuery(_query with { Category = "" }), "mods:cat:");
+            foreach (var category in NexusCatalog.Categories)
+                Add(category, _query.Category == category, () => ChangeQuery(_query with { Category = category }), "mods:cat:" + category);
+        }
+        else
+        {
+            foreach (var (id, label, count) in new[]
+            {
+                ("all", "All", _installed.Count),
+                ("on", "On", _installed.Count(m => m.IsEnabled)),
+                ("off", "Off", _installed.Count(m => !m.IsEnabled)),
+                ("updates", "Updates", _installed.Count(HasUpdate)),
+                ("problems", "Needs attention", _installed.Count(NeedsAttention))
+            })
+            {
+                if (count == 0 && id is "updates" or "problems" && _filter != id) continue;
+                Add($"{label}  {count}", _filter == id, () => { _filter = id; BuildChips(); ShowEntries(keepPlace: false); }, "mods:filter:" + id);
+            }
+        }
+        if (focusedKey != null && UiKit.FindViewByFocusKey(_chipRow, focusedKey) is { } again) UiKit.FocusAndScrollIntoView(again, null);
+    }
+
+    private TextView Chip(string text, bool selected, Action onClick, string key, ModIconKind? icon = null)
+    {
+        int Dp(float v) => UiKit.Dp(_activity, v);
+        var primary = _theme.Parse(_theme.Primary);
+        var fill = selected ? primary : _theme.Parse(_theme.SurfaceElevated);
+        var ink = _theme.Parse(selected ? _theme.PrimaryText : _theme.TextPrimary);
+        var chip = new TextView(_activity) { Text = text, TextSize = 12.5f, Gravity = GravityFlags.Center, Focusable = true, Clickable = true };
+        chip.SetSingleLine(true);
+        chip.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+        chip.SetTextColor(ink);
+        chip.SetPadding(Dp(14), 0, Dp(14), 0);
+        chip.Background = UiKit.FocusableStateBox(
+            fill, selected ? fill : UiKit.BlendColors(fill, primary, 0.1f),
+            selected ? Color.Transparent : _theme.Parse(_theme.Border),
+            selected ? (_theme.IsDark ? Color.White : Color.Black) : primary,
+            Dp(19), Math.Max(1, Dp(0.85f)), Dp(2.2f), Color.Transparent);
+        if (icon != null)
+        {
+            chip.SetCompoundDrawables(new ModIcon(_activity, icon.Value, ink, 13), null, null, null);
+            chip.CompoundDrawablePadding = Dp(7);
+        }
+        UiKit.DisableSystemFocusWash(chip);
+        UiKit.SetFocusKey(chip, key);
+        chip.Click += (_, _) => onClick();
+        return chip;
+    }
+
+    private void SwitchTo(bool browse)
+    {
+        if (_browsing == browse) return;
+        _browsing = browse;
+        _typing++;
+        BuildHeader();
+        _lastFocused = 0;
+        ShowEntries(keepPlace: false);
+        _chipScroll.ScrollTo(0, 0);
+        if (UiKit.FindViewByFocusKey(_topRow, browse ? "mods:tab_browse" : "mods:tab_installed") is { } tab) UiKit.FocusAndScrollIntoView(tab, null);
+        FadeInGrid();
+        _activity.RefreshLauncherSecondScreen();
+    }
+
+    /// <summary>The new list fades in over the plain background. The old one is already gone, so the two never overlap.</summary>
+    private void FadeInGrid()
+    {
+        _grid.Animate()?.Cancel();
+        _grid.Alpha = 0f;
+        _grid.TranslationY = UiKit.Dp(_activity, 10);
+        _grid.Animate()?.Alpha(1f).TranslationY(0f).SetDuration(200).SetInterpolator(new DecelerateInterpolator(1.8f)).WithLayer().Start();
+    }
+
+    private void PickSort()
+    {
+        var options = Enum.GetValues<CatalogSort>()
+            .Select(s => new ActionMenuOption(SortName(s), SortDetail(s), () => { ChangeQuery(_query with { Sort = s }); BuildHeader(); }, Highlight: s == _query.Sort))
+            .ToList();
+        options.Add(new ActionMenuOption(
+            _query.IncludeOlder ? "Hide older mods" : "Show older mods too",
+            _query.IncludeOlder
+                ? "Go back to mods updated since Stardew Valley 1.6"
+                : "Adds mods last updated before Stardew Valley 1.6. Many of them no longer work",
+            () => ChangeQuery(_query with { IncludeOlder = !_query.IncludeOlder })));
+        if (!string.IsNullOrWhiteSpace(ConfigManager.Current.NexusApiKey))
+            options.Add(new ActionMenuOption("Nexus account", "Change or remove your Nexus key", PromptNexusKey));
+        UiKit.ShowActionMenu(_activity, "Sort and show", "Choose how mods are ordered", options);
+    }
+
+    private static string SortName(CatalogSort sort) => sort switch
+    {
+        CatalogSort.Endorsements => "Most liked",
+        CatalogSort.Updated => "Recently updated",
+        CatalogSort.Newest => "Newest",
+        CatalogSort.Name => "Name",
+        _ => "Most downloaded"
+    };
+
+    private static string SortDetail(CatalogSort sort) => sort switch
+    {
+        CatalogSort.Endorsements => "By endorsements on Nexus Mods",
+        CatalogSort.Updated => "Mods with fresh updates first",
+        CatalogSort.Newest => "Mods that were just added",
+        CatalogSort.Name => "From A to Z",
+        _ => "The mods most players use"
+    };
+
+    private void PickAddMods()
+    {
+        var options = new List<ActionMenuOption>
+        {
+            new("Install from a file", "Pick .zip, .7z or .rar files you downloaded", _activity.PickLocalModArchive, Highlight: true, Icon: UiIconKind.Folder),
+            new("Browse mods", "Find mods on Nexus Mods", () => SwitchTo(true), Icon: UiIconKind.Search),
+            new("Essential Pack", "Install or repair the controls and touch fixes", _activity.RunInstallEssentialPack, Icon: UiIconKind.Sparkle)
         };
+        if (AppPaths.HasCinderboxMods)
+            options.Add(new("Import from Cinderbox", "Copy the mods you already use there", _activity.PromptImportCinderboxModsOnly, Icon: UiIconKind.Folder));
+        UiKit.ShowActionMenu(_activity, "Add mods", "Where are they coming from?", options);
     }
 
-    private static string FormatCount(long n)
-        => n >= 1_000_000 ? $"{n / 1_000_000.0:F1}M" : n >= 1_000 ? $"{n / 1_000.0:F1}k" : n.ToString();
-
-    private static void PromptNexusApiKey(MainActivity activity, ValleyTheme theme)
+    internal void PromptNexusKey()
     {
-        EditText? et = null;
-        UiKit.ShowModal(
-            activity,
-            "Nexus Mods API Key",
-            "Connect your free Personal API Key from Nexus Mods",
+        const string keyPage = "https://www.nexusmods.com/users/myaccount?tab=api+access";
+        EditText? box = null;
+        UiKit.ShowModal(_activity, "Connect Nexus Mods", "Browsing needs no account. Downloading does, and a free one is enough.",
             (body, _) =>
             {
-                body.AddView(UiKit.BodyText(activity, theme, "Find your Personal API Key at nexusmods.com/users/myaccount?tab=api+access", 12.5f));
-                et = UiKit.InputBox(activity, theme, "Paste Nexus Mods API key...", ConfigManager.Current.NexusApiKey);
-                var eLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-                eLp.TopMargin = UiKit.Dp(activity, 10);
-                et.LayoutParameters = eLp;
-                body.AddView(et);
+                body.AddView(UiKit.BodyText(_activity, _theme, "Open your Nexus account page, copy the Personal API Key at the bottom, and paste it here.", 12.5f));
+                box = UiKit.InputBox(_activity, _theme, "Personal API Key", ConfigManager.Current.NexusApiKey);
+                body.AddView(box, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { TopMargin = UiKit.Dp(_activity, 10) });
             },
             new[]
             {
-                new ModalAction("Get Key", () => activity.OpenExternalUrl("https://www.nexusmods.com/users/myaccount?tab=api+access")),
-                new ModalAction("Save & Verify", async () =>
+                new ModalAction("Open account page", () => _activity.OpenExternalUrl(keyPage), DismissOnClick: false),
+                new ModalAction("Save", async () =>
                 {
-                    var key = (et?.Text ?? "").Trim();
+                    var key = (box?.Text ?? "").Trim();
                     ConfigManager.Current.NexusApiKey = key;
                     ConfigManager.Save();
-                    if (!string.IsNullOrEmpty(key))
-                    {
-                        var (valid, user, premium) = await ModManagerService.ValidateNexusApiKeyAsync(key);
-                        activity.ShowToast(valid
-                            ? $"Signed in as {user} ({(premium ? "Premium — direct download enabled" : "Free account")})"
-                            : "Key saved, but validation failed.");
-                    }
-                    activity.RefreshCurrentTab(preserveState: true);
+                    BuildHeader();
+                    if (key.Length == 0) return;
+                    var (valid, user, premium) = await ModManagerService.ValidateNexusApiKeyAsync(key);
+                    _activity.ShowToast(!valid ? "Nexus didn't accept that key. Check that you copied all of it."
+                        : premium ? $"Connected as {user}. Mods will download with one tap."
+                        : $"Connected as {user}. Nexus asks free accounts to confirm each download on its website.");
                 }, Primary: true)
             });
     }
 
-    private static async void OpenNexusModSheet(MainActivity activity, ValleyTheme theme, NexusModSummary mod)
+    // ==================== Lists ====================
+
+    private static bool HasUpdate(InstalledModInfo m) => !string.IsNullOrEmpty(m.AvailableUpdateVersion);
+    private static bool NeedsAttention(InstalledModInfo m) => m.IsEnabled && (m.Problems.Count > 0 || m.MissingDependencies.Count > 0);
+
+    private void Search(string text)
     {
-        var apiKey = ConfigManager.Current.NexusApiKey;
-        if (string.IsNullOrWhiteSpace(apiKey))
+        if (!_browsing)
         {
-            UiKit.ShowModal(
-                activity,
-                mod.Name,
-                $"by {mod.Author}  •  Nexus #{mod.ModId}",
-                (body, _) =>
-                {
-                    body.AddView(UiKit.BodyText(activity, theme,
-                        $"{mod.Summary}\n\nOpen this mod on Nexus Mods to download its archive, then tap 'Install Archive' (or add your free Nexus API key for in-app file browsing).", 13f));
-                },
-                new[]
-                {
-                    new ModalAction("Set API Key", () => PromptNexusApiKey(activity, theme)),
-                    new ModalAction("Open on Nexus", () => activity.OpenExternalUrl(mod.NexusUrl), Primary: true)
-                });
+            if (_installedSearch == text) return;
+            _installedSearch = text;
+            ShowEntries(keepPlace: false);
             return;
         }
+        var link = Regex.Match(text, @"nexusmods\.com/stardewvalley/mods/(\d+)|^\s*#?(\d{2,6})\s*$");
+        if (link.Success)
+        {
+            OpenNexusMod(int.Parse(link.Groups[1].Success ? link.Groups[1].Value : link.Groups[2].Value));
+            return;
+        }
+        if (text.Trim() != _query.Search) ChangeQuery(_query with { Search = text.Trim() });
+    }
 
+    internal async void OpenNexusMod(int modId)
+    {
         try
         {
-            activity.ShowToast($"Loading files for {mod.Name}...");
-            var files = await ModManagerService.FetchNexusModFilesAsync(mod.ModId, apiKey);
-            if (files.Count == 0)
+            if (!NexusInfo.TryGetValue(modId, out var mod))
             {
-                activity.OpenExternalUrl(mod.NexusUrl);
-                return;
+                mod = (await NexusCatalog.FetchByIdsAsync(new[] { modId })).FirstOrDefault();
+                if (mod == null) { _activity.ShowToast("Nexus has no Stardew Valley mod with that number."); return; }
+                NexusInfo[modId] = mod;
             }
+            if (Handle != IntPtr.Zero) Open(EntryFor(mod), null);
+        }
+        catch (Exception ex) { _activity.ShowToast($"Couldn't open that mod: {ex.Message}"); }
+    }
 
-            var opts = files.Select(f => new ActionMenuOption(
-                $"{f.Name}  (v{f.Version})",
-                $"{f.SizeKb / 1024.0:F1} MB  •  {f.CategoryName}  •  {f.FileName}",
-                async () =>
+    private void ChangeQuery(CatalogQuery query)
+    {
+        if (query == _query && !_pageFailed) return;
+        _query = query;
+        Feed.Clear();
+        _feedOffset = 0;
+        _feedEnded = false;
+        _feedRequest++;
+        _loadingPage = false;
+        _pageFailed = false;
+        _lastFocused = 0;
+        BuildChips();
+        ShowEntries(keepPlace: false);
+        FadeInGrid();
+    }
+
+    internal ModEntry EntryFor(NexusModSummary mod)
+        => new() { Nexus = mod, Installed = _installed.FirstOrDefault(m => m.NexusModId == mod.ModId) };
+
+    internal ModEntry EntryFor(InstalledModInfo mod)
+        => new() { Installed = mod, Nexus = mod.NexusModId is { } id ? NexusInfo.GetValueOrDefault(id) : null };
+
+    internal InstalledModInfo? FindInstalled(ModEntry entry)
+        => _installed.FirstOrDefault(m => entry.Installed != null
+            ? m.UniqueId.Equals(entry.Installed.UniqueId, StringComparison.OrdinalIgnoreCase) && EntryFor(m).Key == entry.Key
+            : m.NexusModId == entry.Nexus?.ModId)
+        ?? _installed.FirstOrDefault(m => entry.Installed != null && m.UniqueId.Equals(entry.Installed.UniqueId, StringComparison.OrdinalIgnoreCase));
+
+    internal InstalledModInfo? FindInstalled(int nexusModId) => _installed.FirstOrDefault(m => m.NexusModId == nexusModId);
+
+    private void ShowEntries(bool keepPlace)
+    {
+        List<ModEntry?> entries;
+        if (_browsing)
+        {
+            entries = Feed.Select(m => (ModEntry?)EntryFor(m)).ToList();
+            if (entries.Count == 0 && !_pageFailed && !_feedEnded) entries.AddRange(new ModEntry?[_layout.SpanCount * 3]);
+            if (Feed.Count == 0 && !_feedEnded && !_pageFailed) LoadNextPage();
+        }
+        else
+        {
+            var words = _installedSearch.Trim();
+            entries = _installed.Where(m => _filter switch
                 {
-                    try
-                    {
-                        var link = await ModManagerService.GetNexusDownloadLinkAsync(mod.ModId, f.FileId, apiKey);
-                        if (string.IsNullOrWhiteSpace(link))
-                        {
-                            activity.ShowToast("Free Nexus accounts download via browser — once saved, tap 'Install Archive'.");
-                            activity.OpenExternalUrl($"{mod.NexusUrl}?tab=files&file_id={f.FileId}");
-                            return;
-                        }
-                        var prog = new Progress<string>(msg => activity.ShowToast(msg));
-                        var installed = await ModManagerService.DownloadAndInstallFromUrlAsync(link, f.FileName, prog);
-                        activity.ShowToast($"Installed: {string.Join(", ", installed)}");
-                        activity.RefreshCurrentTab(preserveState: true);
-                    }
-                    catch (Exception ex) { activity.ShowToast($"Download failed: {ex.Message}"); }
-                },
-                Highlight: f.IsPrimary)).ToList();
+                    "on" => m.IsEnabled,
+                    "off" => !m.IsEnabled,
+                    "updates" => HasUpdate(m),
+                    "problems" => NeedsAttention(m),
+                    _ => true
+                })
+                .Where(m => words.Length == 0 || new[] { m.Name, m.Author, m.UniqueId }.Any(t => t.Contains(words, StringComparison.OrdinalIgnoreCase)))
+                .Select(m => (ModEntry?)EntryFor(m)).ToList();
+        }
+        _adapter.Replace(entries, keepPlace);
+        if (!keepPlace) _layout.ScrollToPositionWithOffset(0, 0);
+        UpdateMessage();
+    }
 
-            opts.Add(new ActionMenuOption("Open Nexus Web Page", mod.NexusUrl, () => activity.OpenExternalUrl(mod.NexusUrl)));
-            UiKit.ShowActionMenu(activity, $"Download {mod.Name}", "Select a release file to download & install", opts);
+    private void UpdateMessage()
+    {
+        var text = _adapter.ItemCount > 0 ? ""
+            : _browsing ? (_pageFailed ? "Couldn't reach Nexus Mods. Check your internet connection, then tap here to try again." : "No mods match. Try another word or type.")
+            : !_scanned ? ""
+            : _installed.Count == 0 ? "No mods yet. Choose Browse to find some."
+            : _filter == "problems" ? "Nothing needs attention."
+            : "No installed mods match.";
+        _message.Text = text;
+        _message.Visibility = text.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
+        _message.Focusable = _message.Clickable = _browsing && _pageFailed;
+    }
+
+    private async void LoadNextPage()
+    {
+        if (_loadingPage || _feedEnded || !_browsing || System.Environment.TickCount64 < _retryAt && Feed.Count > 0) return;
+        _loadingPage = true;
+        if (_pageFailed && Feed.Count == 0) { _pageFailed = false; ShowPlaceholders(); }
+        _pageFailed = false;
+        int request = ++_feedRequest;
+        try
+        {
+            int added = 0;
+            // A page can be all known-broken mods, so keep going until there is something new to show.
+            while (added == 0 && !_feedEnded)
+            {
+                var query = _query;
+                int offset = _feedOffset;
+                var page = await NexusCatalog.FetchPageAsync(query, offset);
+                if (request != _feedRequest || Handle == IntPtr.Zero) return;
+
+                _feedOffset = offset + page.Received;
+                _feedEnded = page.Received == 0 || _feedOffset >= page.Total;
+                var known = ModManagerService.KnownStatuses;
+                var seen = Feed.Select(m => m.ModId).ToHashSet();
+                foreach (var mod in page.Mods)
+                {
+                    NexusInfo[mod.ModId] = mod;
+                    if (!query.IncludeOlder && NexusCatalog.FindKnownProblem(mod, known) != null) continue;
+                    if (!seen.Add(mod.ModId)) continue;
+                    Feed.Add(mod);
+                    added++;
+                }
+            }
+            if (!_browsing) return;
+            if (Feed.Count == added) ShowEntries(keepPlace: true);
+            else _adapter.Append(Feed.Skip(Feed.Count - added).Select(m => (ModEntry?)EntryFor(m)));
+            UpdateMessage();
+            _grid.Post(LoadMoreIfNearEnd);
         }
         catch (Exception ex)
         {
-            activity.ShowToast($"Could not fetch files: {ex.Message}");
-            activity.OpenExternalUrl(mod.NexusUrl);
+            if (request != _feedRequest || Handle == IntPtr.Zero) return;
+            Android.Util.Log.Warn("ValleyDuo.Mods", $"Nexus list failed: {ex.Message}");
+            _pageFailed = true;
+            if (Feed.Count == 0) ShowEntries(keepPlace: false);
+            else
+            {
+                _retryAt = System.Environment.TickCount64 + 5000;
+                _activity.ShowToast("Couldn't load more mods. Scroll again in a moment to retry.");
+            }
+        }
+        finally { if (request == _feedRequest) _loadingPage = false; }
+    }
+
+    private void LoadMoreIfNearEnd()
+    {
+        if (Handle != IntPtr.Zero && _browsing && Feed.Count > 0 && _layout.FindLastVisibleItemPosition() >= _adapter.ItemCount - _layout.SpanCount * 5)
+            LoadNextPage();
+    }
+
+    private void ShowPlaceholders()
+    {
+        _adapter.Replace(new List<ModEntry?>(new ModEntry?[_layout.SpanCount * 3]), keepPlace: false);
+        UpdateMessage();
+    }
+
+    /// <summary>Gives installed mods their Nexus cover and download count.</summary>
+    private async Task FillInNexusInfoAsync()
+    {
+        var missing = _installed.Select(m => m.NexusModId).OfType<int>().Where(id => id > 0 && !NexusInfo.ContainsKey(id) && !NotOnNexus.Contains(id)).Distinct().ToList();
+        if (missing.Count == 0) return;
+        try
+        {
+            foreach (var mod in await NexusCatalog.FetchByIdsAsync(missing)) NexusInfo[mod.ModId] = mod;
+            NotOnNexus.UnionWith(missing.Where(id => !NexusInfo.ContainsKey(id)));
+            if (Handle != IntPtr.Zero && !_browsing) ShowEntries(keepPlace: true);
+        }
+        catch (Exception ex) { Android.Util.Log.Info("ValleyDuo.Mods", $"No covers for installed mods: {ex.Message}"); }
+    }
+
+    internal void Toggle(InstalledModInfo mod)
+    {
+        try { ModManagerService.ToggleModEnabled(mod); }
+        catch (Exception ex) { _activity.ShowToast($"Couldn't change {mod.Name}: {ex.Message}"); }
+        Reload();
+        _activity.RefreshLauncherSecondScreen();
+    }
+
+    // ==================== Preview ====================
+
+    internal void Open(ModEntry entry, ModCard? card)
+    {
+        if (_preview != null) { _preview.Show(entry); return; }
+        _grid.StopScroll();
+        if (card != null) _lastFocused = Math.Max(0, _grid.GetChildAdapterPosition(card));
+        _preview = new ModPreview(this, _theme, entry, card);
+        AddView(_preview, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+    }
+
+    /// <summary>The card a preview should shrink back into, if it is still on screen.</summary>
+    internal ModCard? FindCard(string key)
+        => Enumerable.Range(0, _grid.ChildCount).Select(i => _grid.GetChildAt(i)).OfType<ModCard>().FirstOrDefault(c => c.Entry?.Key == key);
+
+    internal void PreviewClosed(ModPreview preview)
+    {
+        RemoveView(preview);
+        if (_preview == preview) _preview = null;
+        FocusCard(_lastFocused);
+    }
+
+    protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
+    {
+        base.OnSizeChanged(w, h, oldw, oldh);
+        int columns = Math.Clamp((int)(w / (_activity.Resources?.DisplayMetrics?.Density ?? 2.5f) / 215), 2, 5);
+        if (columns != _layout.SpanCount) _grid.Post(() => { _layout.SpanCount = columns; _adapter.NotifyDataSetChanged(); });
+    }
+
+    // ==================== Grid plumbing ====================
+
+    /// <summary>Keeps a screen of cards ready above and below, so focus always has somewhere to go.</summary>
+    private sealed class RoomyGridLayoutManager : GridLayoutManager
+    {
+        public RoomyGridLayoutManager(Context ctx, int span) : base(ctx, span) { }
+
+        protected override void CalculateExtraLayoutSpace(RecyclerView.State state, int[] extraLayoutSpace)
+        {
+            extraLayoutSpace[0] = Height / 2;
+            extraLayoutSpace[1] = Height;
+        }
+
+        // FocusCard does the scrolling. Without these two the list would also jump by itself and the moves would fight.
+        public override bool RequestChildRectangleOnScreen(RecyclerView parent, View child, Rect rect, bool immediate, bool focusedChildVisible) => false;
+        public override bool OnRequestChildFocus(RecyclerView parent, RecyclerView.State state, View child, View? focused) => true;
+    }
+
+    private sealed class CardHolder : RecyclerView.ViewHolder
+    {
+        public CardHolder(ModCard card) : base(card) { }
+    }
+
+    private sealed class CardAdapter : RecyclerView.Adapter
+    {
+        private readonly ModsView _page;
+        private List<ModEntry?> _entries = new();
+
+        public CardAdapter(ModsView page)
+        {
+            _page = page;
+            HasStableIds = true;
+        }
+
+        public override int ItemCount => _entries.Count;
+
+        public override long GetItemId(int position)
+        {
+            if (_entries[position] is not { } entry) return -1000 - position;
+            long id = 1469598103934665603;
+            foreach (var ch in entry.Key) id = unchecked((id ^ ch) * 1099511628211);
+            return id & long.MaxValue;
+        }
+
+        public void Replace(List<ModEntry?> entries, bool keepPlace)
+        {
+            // The same mods in the same order only need their contents refreshed.
+            bool sameOrder = keepPlace && entries.Count == _entries.Count && !entries.Where((e, i) => e?.Key != _entries[i]?.Key).Any();
+            _entries = entries;
+            if (sameOrder) NotifyItemRangeChanged(0, entries.Count, "contents");
+            else NotifyDataSetChanged();
+        }
+
+        public void Append(IEnumerable<ModEntry?> more)
+        {
+            int start = _entries.Count;
+            _entries.AddRange(more);
+            NotifyItemRangeInserted(start, _entries.Count - start);
+        }
+
+        public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
+        {
+            var card = new ModCard(parent.Context!, _page._theme);
+            int gap = UiKit.Dp(parent.Context!, 6);
+            card.LayoutParameters = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MatchParent, UiKit.Dp(parent.Context!, ModCard.HeightDp)) { LeftMargin = gap, RightMargin = gap, TopMargin = gap, BottomMargin = gap };
+            card.Opened = c => _page.Open(c.Entry!, c);
+            return new CardHolder(card);
+        }
+
+        public override void OnBindViewHolder(RecyclerView.ViewHolder holder, int position)
+        {
+            var card = (ModCard)holder.ItemView;
+            card.Toggled = _browsing ? null : c => _page.Toggle(c.Entry!.Installed!);
+            card.Bind(_entries[position], _page.CoverWidth);
+        }
+    }
+
+    private sealed class NearEndListener : RecyclerView.OnScrollListener
+    {
+        private readonly ModsView _page;
+        public NearEndListener(ModsView page) => _page = page;
+
+        public override void OnScrolled(RecyclerView recyclerView, int dx, int dy)
+        {
+            if (dy > 0) _page.LoadMoreIfNearEnd();
         }
     }
 }

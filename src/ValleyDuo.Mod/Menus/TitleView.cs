@@ -543,11 +543,8 @@ public sealed class TitleView : View
 
     void SkipHint(SpriteBatch b, Rectangle r)
     {
-        const string text = "Tap to skip";
-        int w = (int)Ui.Size(text).X + 100, bob = (int)Math.Round(Math.Sin(Game1.ticks / 12.0) * 6);
-        var c = new Rectangle((r.Width - w) / 2, r.Height / 2 - 52 + bob, w, 104);
-        Ui.Card(b, c);
-        Ui.Centered(b, text, c, Ui.Ink * (0.75f + 0.25f * (float)Math.Sin(Game1.ticks / 8.0)));
+        // A tap anywhere will do; the button says so without covering the view.
+        Big.Skip(b, r);
         S.Hot(r, () => { if (Title == tm() && CanSkip(tm())) tm().receiveLeftClick(Game1.uiViewport.Width / 2, Game1.uiViewport.Height / 2); }, glow: false);
         static TitleMenu tm() => Title;
     }

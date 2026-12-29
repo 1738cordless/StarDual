@@ -16,10 +16,15 @@ public static class AppPaths
     public const string PackageId = "com.cordless.valleyduo";
     public const string FileProviderAuthority = "com.cordless.valleyduo.fileprovider";
 
+    /// <summary>Points every path at another folder. Only the tests set this.</summary>
+    internal static string? ExternalStorageRootOverride { get; set; }
+
     public static string ExternalStorageRoot
     {
         get
         {
+            if (ExternalStorageRootOverride != null)
+                return ExternalStorageRootOverride;
             try
             {
                 var dir = Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath;
@@ -70,6 +75,9 @@ public static class AppPaths
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/backups</summary>
     public static string Backups => Path.Combine(Internal, "backups");
 
+    /// <summary>Mod folders and files that an install or a switch replaced: /storage/emulated/0/ValleyDuo/valleyduo-internal/backups/replaced-mods</summary>
+    public static string ReplacedMods => Path.Combine(Backups, "replaced-mods");
+
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/updates</summary>
     public static string Updates => Path.Combine(Internal, "updates");
 
@@ -83,6 +91,10 @@ public static class AppPaths
 
     /// <summary>/storage/emulated/0/ValleyDuo/valleyduo-internal/config.json</summary>
     public static string LauncherConfigFile => Path.Combine(Internal, "config.json");
+
+    /// <summary>Encrypted Steam sign-in, in app-private storage that other apps can't read and backups skip.</summary>
+    public static string SteamSessionFile =>
+        Path.Combine(Android.App.Application.Context.NoBackupFilesDir!.AbsolutePath, "steam-session.bin");
 
     /// <summary>SMAPI latest log file.</summary>
     public static string SmapiLatestLog => Path.Combine(Logs, "SMAPI-latest.txt");

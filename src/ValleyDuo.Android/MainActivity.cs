@@ -19,6 +19,7 @@ using AndroidX.Core.App;
 using AndroidX.Core.Content;
 using AndroidX.Core.View;
 using ValleyDuo.Services;
+using ValleyDuo.Services.Mods;
 using ValleyDuo.UI;
 using Orientation = Android.Widget.Orientation;
 using Path = System.IO.Path;
@@ -51,12 +52,15 @@ public class MainActivity : AppCompatActivity
     private LinearLayout? _shellRoot;
     private FrameLayout? _contentHost;
     private ScrollView? _activeScrollView;
+    private ModsView? _modsView;
     private ReleaseUpdateInfo? _pendingAppUpdate;
     private FeaturedModHighlight? _featuredHighlight;
     private LauncherSecondScreen? _secondScreen;
     private Dialog? _screenOffDialog;
     private bool _bootstrapped;
     private bool _updatePopupShownThisSession;
+    private int _renderedTab = -1;
+    private bool _launching;
 
     // Left stick and D-pad navigation
     private readonly UiKit.StickNavigator _stickNav;
@@ -90,15 +94,39 @@ public class MainActivity : AppCompatActivity
         {
             BootstrapOnStartupAsync();
         }
+        if (savedInstanceState == null) ContinueNexusDownload(Intent);
     }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        ContinueNexusDownload(intent);
+    }
+
+    /// <summary>The Nexus website opens nxm:// links with this app when "Mod manager download" is pressed.</summary>
+    private void ContinueNexusDownload(Intent? intent)
+    {
+        if (intent?.Action != Intent.ActionView || NexusCatalog.ParseNxmLink(intent.DataString) is not { } link) return;
+        intent.SetData(null);
+        if (_currentTab != 1) NavigateToTab(1);
+        _ = ModDownloads.ContinueFromWebsiteAsync(this, link);
+    }
+
+    public void ModDownloadChanged() => RunOnUiThread(() => _modsView?.DownloadChanged());
 
     protected override void OnResume()
     {
         base.OnResume();
+        ComeBackFromGame();
         ApplyImmersiveFullscreen();
+        if (HasStoragePermission() && ConfigManager.ReloadIfChangedByGame())
+            RebuildShellUi(preserveState: true);
         ApplyKeepRunningState();
         if (HasStoragePermission() && !_bootstrapped)
             BootstrapOnStartupAsync();
+        // The farm, mods and log can all be different after playing.
+        if (_currentTab == 0 && HasStoragePermission())
+            HomeSnapshot.Refresh(OnHomeSnapshotChanged);
         RefreshLauncherSecondScreen();
     }
 
@@ -242,6 +270,7 @@ public class MainActivity : AppCompatActivity
 
     public override void OnBackPressed()
     {
+        if (_modsView?.HandleBack() == true) return;
         if (_currentTab != 0)
         {
             NavigateBackToHome();
@@ -259,7 +288,7 @@ public class MainActivity : AppCompatActivity
             // B button returns cleanly to Home from any sub-page
             if (e.KeyCode == Keycode.ButtonB && _currentTab != 0)
             {
-                NavigateBackToHome();
+                if (_modsView?.HandleBack() != true) NavigateBackToHome();
                 return true;
             }
 
@@ -269,7 +298,7 @@ public class MainActivity : AppCompatActivity
                 var cur = CurrentFocus;
                 if (cur != null && cur is not EditText && cur.Clickable)
                 {
-                    cur.PerformClick();
+                    UiMotion.ClickWithPress(cur);
                     return true;
                 }
             }
@@ -279,7 +308,7 @@ public class MainActivity : AppCompatActivity
             {
                 if (_currentTab == 1)
                 {
-                    ModsView.ToggleSubTab(this);
+                    _modsView?.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
                     return true;
                 }
                 if (_currentTab == 3)
@@ -324,6 +353,7 @@ public class MainActivity : AppCompatActivity
 
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
+        if (_modsView != null) return _modsView.Move(dir);
         var root = Window?.DecorView;
         var cur = CurrentFocus;
         if (cur == null)
@@ -431,7 +461,7 @@ public class MainActivity : AppCompatActivity
             ThemeService.EnsureDefaultThemesExtracted();
 
             bool modOutdated = !SetupService.IsBundledModUpToDateOnDisk();
-            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated)
+            if (!AppPaths.HasValidSmapi || !AppPaths.HasBundledValleyDuoMod || !AppPaths.HasEssentialPack || modOutdated || !SetupService.IsRuntimeCurrent(this))
             {
                 // Run silently on startup (no spammy bottom Android Toast popups!)
                 var prog = new Progress<string>(msg => Android.Util.Log.Info("ValleyDuo.Setup", msg));
@@ -455,6 +485,7 @@ public class MainActivity : AppCompatActivity
                         _pendingAppUpdate = upd;
                         RunOnUiThread(() =>
                         {
+                            OnHomeSnapshotChanged();
                             if (!_updatePopupShownThisSession && !IsFinishing && !IsDestroyed)
                             {
                                 _updatePopupShownThisSession = true;
@@ -598,6 +629,11 @@ public class MainActivity : AppCompatActivity
         RebuildShellUi(preserveState: false, explicitFocusKey: _returnHomeFocusKey);
     }
 
+    public void OnHomeSnapshotChanged()
+    {
+        if (_currentTab == 0 && !IsFinishing && !IsDestroyed) RefreshCurrentTab(preserveState: true);
+    }
+
     public void RefreshCurrentTab(bool preserveState = true, string? explicitFocusKey = null)
     {
         if (_contentHost == null) return;
@@ -611,7 +647,13 @@ public class MainActivity : AppCompatActivity
     {
         if (_contentHost == null) return;
         var theme = ThemeService.Active;
-        _contentHost.RemoveAllViews();
+        if (_currentTab == 1 && preserveState && _modsView != null && ReferenceEquals(_modsView.Theme, theme))
+        {
+            // The mods page updates itself in place, so its scroll position and pictures stay put.
+            _modsView.Reload();
+            return;
+        }
+        _modsView = null;
 
         bool prevSuppress = UiKit.SuppressEntranceAnimations;
         UiKit.SuppressEntranceAnimations = preserveState;
@@ -621,7 +663,7 @@ public class MainActivity : AppCompatActivity
             screen = _currentTab switch
             {
                 0 => HomeView.Build(this, theme, _pendingAppUpdate, _featuredHighlight),
-                1 => ModsView.Build(this, theme),
+                1 => _modsView = new ModsView(this, theme),
                 2 => ValleyDuoHubView.Build(this, theme),
                 3 => SavesAndLogsView.Build(this, theme),
                 4 => SettingsView.Build(this, theme),
@@ -640,18 +682,12 @@ public class MainActivity : AppCompatActivity
         {
             scrollContent.AddView(BuildSubPageTopBar(theme), 0);
         }
-        _contentHost.AddView(screen, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        var move = preserveState || _renderedTab < 0 || _renderedTab == _currentTab ? PageMove.None
+            : _currentTab == 0 ? PageMove.Back : PageMove.Forward;
+        _renderedTab = _currentTab;
+        UiMotion.SwapPage(_contentHost, screen, move);
 
-        if (!preserveState)
-        {
-            screen.Alpha = 0f;
-            screen.TranslationY = UiKit.Dp(this, 8);
-            screen.Animate()
-                ?.Alpha(1f).TranslationY(0f)
-                .SetDuration(175)
-                .SetInterpolator(new DecelerateInterpolator(1.6f))
-                .Start();
-        }
+        if (_modsView != null) return; // It looks after its own focus and scrolling.
 
         // Restore exact ScrollY & FocusKey BEFORE the first frame paints (ZERO flash or jump!)
         var scrollRef = _activeScrollView;
@@ -745,6 +781,11 @@ public class MainActivity : AppCompatActivity
             OpenSetupWizard();
             return;
         }
+        if (SetupService.IsExtracting)
+        {
+            ShowToast("Still finishing the update. Try again in a few seconds.");
+            return;
+        }
         if (useSmapi && !AppPaths.HasValidSmapi)
         {
             RunCoreExtraction(force: true);
@@ -824,7 +865,24 @@ public class MainActivity : AppCompatActivity
 
         var intent = new Intent(this, typeof(GameActivity));
         intent.PutExtra(GameActivity.ExtraUseSmapi, useSmapi);
-        StartActivity(intent);
+
+        if (_launching) return;
+        _launching = true;
+        if (_shellRoot == null || !UiMotion.Enabled)
+        {
+            StartActivity(intent);
+            return;
+        }
+        // Fade to the black that the game's loading screen starts with, so the two run into each other.
+        _shellRoot.Animate()?.Alpha(0f).SetDuration(200).Start();
+        _shellRoot.PostDelayed(() => StartActivity(intent), 200);
+    }
+
+    private void ComeBackFromGame()
+    {
+        if (!_launching) return;
+        _launching = false;
+        _shellRoot?.Animate()?.Alpha(1f).SetDuration(260).Start();
     }
 
     // ==================== Built-in SteamGridDB Artwork Scraper Modal ====================
@@ -1255,9 +1313,13 @@ public class MainActivity : AppCompatActivity
         try
         {
             var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
-            await SetupService.ImportFromCinderboxAsync(includeGameFiles, includeSaves, includeMods, prog);
+            var keptSaves = await SetupService.ImportFromCinderboxAsync(includeGameFiles, includeSaves, includeMods, prog);
             dlg.Dismiss();
-            ShowToast("Import from Cinderbox complete!");
+            if (keptSaves.Count > 0)
+                UiKit.ShowMessageModal(this, "Import Finished",
+                    $"These saves were not copied, because Valley Duo already has a different save with the same name:\n\n{string.Join("\n", keptSaves)}\n\nYour Valley Duo saves were not changed.");
+            else
+                ShowToast("Import from Cinderbox complete!");
             RefreshCurrentTab(preserveState: true);
         }
         catch (Exception ex)
@@ -1992,18 +2054,28 @@ public class MainActivity : AppCompatActivity
             try
             {
                 int totalInstalled = 0;
+                var problems = new List<string>();
                 foreach (var uri in uris)
                 {
                     var name = ResolveDisplayName(uri) ?? "mod.zip";
                     using var stream = ContentResolver?.OpenInputStream(uri);
                     if (stream == null) continue;
                     var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
-                    var names = await ModManagerService.InstallModArchiveAsync(stream, name, prog);
-                    totalInstalled += names.Count;
+                    // One bad file must not stop the others from installing.
+                    try
+                    {
+                        var done = await ModManagerService.InstallModArchiveDetailedAsync(stream, name, prog);
+                        totalInstalled += done.Installed.Count;
+                        problems.AddRange(done.Notes);
+                    }
+                    catch (Exception ex) { problems.Add($"{name}: {ex.Message}"); }
                 }
                 dlg.Dismiss();
-                ShowToast($"Installed {totalInstalled} mod(s)!");
                 RefreshCurrentTab(preserveState: true);
+                if (problems.Count > 0)
+                    UiKit.ShowMessageModal(this, totalInstalled > 0 ? $"Installed {totalInstalled} mod(s)" : "Nothing was installed", string.Join("\n\n", problems));
+                else
+                    ShowToast($"Installed {totalInstalled} mod(s)!");
             }
             catch (Exception ex)
             {
