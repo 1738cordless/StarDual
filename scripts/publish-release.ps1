@@ -120,7 +120,10 @@ if ($LASTEXITCODE -ne 0) { Stop-Release "Git could not add the changes." }
 git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) {
     $title = (Get-Content $notesFile -TotalCount 1) -replace '^#+\s*', ''
-    git commit -q -m "$title"
+    # From a file, because Windows PowerShell breaks a title that contains quotes.
+    $titleFile = Join-Path $root "out/commit-title.txt"
+    [IO.File]::WriteAllText($titleFile, "$title`n")
+    git commit -q -F "$titleFile"
     if ($LASTEXITCODE -ne 0) { Stop-Release "Git could not save the changes." }
 }
 git push origin main

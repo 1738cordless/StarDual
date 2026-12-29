@@ -84,6 +84,7 @@ public sealed partial class Shell
     public string Page => page;
     public View Current => current;
     public bool OnTitle => current == title;
+    public bool Lively => current?.Lively == true;
     public string ShowingName => current?.GetType().Name ?? "nothing";
 
     static bool Festival => Game1.CurrentEvent?.isFestival == true;

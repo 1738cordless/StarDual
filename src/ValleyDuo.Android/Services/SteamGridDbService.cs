@@ -75,8 +75,7 @@ public static class SteamGridDbService
 
     public static void InvalidateCache()
     {
-        try { _cachedHero?.Recycle(); } catch { }
-        try { _cachedMarquee?.Recycle(); } catch { }
+        // Not recycled: the screens may still be showing them, and drawing a recycled picture crashes the app.
         _cachedHero = null;
         _cachedMarquee = null;
     }

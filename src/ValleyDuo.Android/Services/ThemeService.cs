@@ -321,9 +321,31 @@ public static class ThemeService
         catch { }
     }
 
+    private static List<ValleyTheme>? _allThemes;
+    private static string _themeFilesStamp = "";
+
+    /// <summary>All themes. Gives back the same objects until a theme file changes, so screens can tell that nothing changed.</summary>
     public static List<ValleyTheme> GetAllThemes()
     {
         EnsureDefaultThemesExtracted();
+        string stamp = "";
+        try
+        {
+            if (Directory.Exists(AppPaths.Themes))
+                stamp = string.Join("|", new DirectoryInfo(AppPaths.Themes).GetFiles("*.json")
+                    .OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => $"{f.Name}:{f.Length}:{f.LastWriteTimeUtc.Ticks}"));
+        }
+        catch { }
+        if (_allThemes == null || stamp != _themeFilesStamp)
+        {
+            _allThemes = ReadAllThemes();
+            _themeFilesStamp = stamp;
+        }
+        return _allThemes.ToList();
+    }
+
+    private static List<ValleyTheme> ReadAllThemes()
+    {
         var map = new Dictionary<string, ValleyTheme>(StringComparer.OrdinalIgnoreCase);
         foreach (var builtIn in BuiltInThemes)
             map[builtIn.Id] = builtIn;

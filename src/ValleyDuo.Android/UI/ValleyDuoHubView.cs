@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using Android.Graphics;
 using Android.Views;
 using Android.Widget;
 using ValleyDuo.Services;
@@ -8,216 +7,105 @@ using ValleyDuo.Services;
 namespace ValleyDuo.UI;
 
 /// <summary>
-/// Dedicated Dual-Screen Companion Hub for the bundled Valley Duo mod (Mods/ValleyDuo).
-/// Lets users inspect live second-display detection, repair/toggle the bundled mod,
-/// and edit every setting in Mods/ValleyDuo/config.json visually before launching!
+/// The Dual Screen page: whether a second screen is connected, and every setting of the bundled mod that uses it
+/// in the game (Mods/ValleyDuo/config.json).
 /// </summary>
 public static class ValleyDuoHubView
 {
     public static View Build(MainActivity activity, ValleyTheme theme)
     {
         var scroll = UiKit.ScrollContainer(activity, theme, out var root);
-        bool hasSecondDisplay = HomeView.DetectSecondaryDisplay(activity);
-        bool modInstalled = AppPaths.HasBundledValleyDuoMod;
-        bool modEnabled = Directory.Exists(AppPaths.BundledModDir);
+        bool installed = AppPaths.HasBundledValleyDuoMod;
+        bool enabled = Directory.Exists(AppPaths.BundledModDir);
         var cfg = ConfigManager.LoadModConfig();
 
-        // 1. Live Dual-Screen Status Banner
-        var statusCard = UiKit.Card(activity, theme, 16, elevated: true);
-        var topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        topRow.SetGravity(GravityFlags.CenterVertical);
-
-        var col = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-        col.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        col.AddView(UiKit.TitleText(activity, theme, $"Valley Duo Companion Mod v{SetupService.BundledValleyDuoModVersion}", 17f));
-        col.AddView(UiKit.BodyText(activity, theme,
-            hasSecondDisplay
-                ? "Second display connected! Clock, gold, energy, toolbar, Almanac, Bag, Map, Farm, Chests & Shops will open automatically on Display 2."
-                : "Single screen right now — Valley Duo stays dormant until a second display or handheld bottom screen is connected.",
-            12.5f));
-        topRow.AddView(col);
-        statusCard.AddView(topRow);
-
-        var pillRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var prLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        prLp.TopMargin = UiKit.Dp(activity, 12);
-        pillRow.LayoutParameters = prLp;
-
-        pillRow.AddView(UiKit.Pill(activity,
-            hasSecondDisplay ? "DISPLAY 2 READY" : "STANDBY",
-            hasSecondDisplay ? theme.Parse(theme.Secondary) : theme.Parse(theme.Surface),
-            hasSecondDisplay ? Color.ParseColor("#0E1A0B") : theme.Parse(theme.TextSecondary)));
-
-        var statePill = UiKit.Pill(activity,
-            modEnabled ? "ENABLED" : (modInstalled ? "DISABLED" : "NOT INSTALLED"),
-            modEnabled ? theme.Parse(theme.Primary) : theme.Parse(theme.Warning),
-            theme.Parse(theme.PrimaryText));
-        var spLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        spLp.LeftMargin = UiKit.Dp(activity, 8);
-        statePill.LayoutParameters = spLp;
-        pillRow.AddView(statePill);
-        statusCard.AddView(pillRow);
-
-        var btnRow = UiKit.GridRow(activity, bottomMarginDp: 2);
-        ((LinearLayout.LayoutParams)btnRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 10);
-
-        btnRow.AddView(UiKit.PrimaryButton(activity, theme, modEnabled ? "Disable Companion" : "Enable Companion", () =>
+        void Title(string text) => root.AddView(SettingRows.GroupTitle(activity, theme, text, first: root.ChildCount == 0));
+        void Group(string title, params View?[] rows)
         {
-            if (!modInstalled)
+            Title(title);
+            SettingRows.AddRows(root, theme, rows);
+        }
+        View Toggle(string title, string detail, bool on, string key, Action<bool> set)
+            => SettingRows.Toggle(activity, theme, title, detail, on, v =>
             {
-                SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
-            }
-            else
-            {
-                var mods = ModManagerService.ScanInstalledMods();
-                var vd = mods.Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase));
-                if (vd != null) ModManagerService.ToggleModEnabled(vd);
-            }
-            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:toggle_mod");
-        }, focusKey: "duo:toggle_mod"));
-
-        var repairBtn = UiKit.SecondaryButton(activity, theme, "Repair Bundled Mod", () =>
+                set(v);
+                ConfigManager.SaveModConfig(cfg);
+            }, $"duo:{key}");
+        void Choice(string title, string selected, string key, string hint, Action<string> set, params (string Id, string Label)[] options)
         {
-            SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
-            ConfigManager.Current.InstalledValleyDuoModVersion = SetupService.BundledValleyDuoModVersion;
-            ConfigManager.Save();
-            activity.ShowToast($"Bundled Valley Duo v{SetupService.BundledValleyDuoModVersion} restored (settings preserved).");
-            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:repair");
-        }, icon: UiIconKind.Refresh, focusKey: "duo:repair");
-        var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        rLp.LeftMargin = UiKit.Dp(activity, 8);
-        repairBtn.LayoutParameters = rLp;
-        btnRow.AddView(repairBtn);
-        statusCard.AddView(btnRow);
-        root.AddView(statusCard);
-        UiKit.AnimateRiseUp(statusCard, 0);
+            Title(title);
+            root.AddView(SettingRows.Choice(activity, theme, options, selected, $"duo:{key}_", (id, focusKey) =>
+            {
+                set(id);
+                ConfigManager.SaveModConfig(cfg);
+                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: focusKey);
+            }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+            var text = UiKit.BodyText(activity, theme, hint, 12.5f);
+            text.SetPadding(UiKit.Dp(activity, 12), UiKit.Dp(activity, 7), UiKit.Dp(activity, 12), 0);
+            root.AddView(text);
+        }
 
-        // 1b. Calm Launcher Dual-Screen Companion (when NOT in-game)
-        root.AddView(UiKit.SectionHeader(activity, theme, "Launcher Companion (Out of Game)"));
-        var launcherCompCard = UiKit.Card(activity, theme, 16);
-        launcherCompCard.AddView(UiKit.ToggleRow(
-            activity,
-            theme,
-            "Show Calm Companion on Display 2",
-            "Displays a quiet, OLED-friendly marquee and status strip on the second screen while browsing Valley Duo menus. Yields cleanly when launching Stardew Valley.",
-            ConfigManager.Current.EnableLauncherSecondScreen,
-            v =>
+        Group("Second screen",
+            SettingRows.Info(activity, theme, "Status", HomeView.DetectSecondaryDisplay(activity) ? "Connected" : "Not connected. The game uses one screen until it is."),
+            SettingRows.Toggle(activity, theme, "Use it in the game", $"Your bag, map, farm and more. Mod version {SetupService.BundledValleyDuoModVersion}.", enabled, _ =>
+            {
+                try
+                {
+                    if (!installed)
+                        SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
+                    else if (ModManagerService.ScanInstalledMods().Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase)) is { } mod)
+                        ModManagerService.ToggleModEnabled(mod);
+                }
+                catch (Exception ex) { activity.ShowToast($"That didn't work: {ex.Message}"); }
+                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:toggle_mod");
+            }, "duo:toggle_mod"),
+            SettingRows.Toggle(activity, theme, "Artwork on the second screen", "Shows your artwork, softly blurred, while you're in the app", ConfigManager.Current.EnableLauncherSecondScreen, v =>
             {
                 ConfigManager.Current.EnableLauncherSecondScreen = v;
                 ConfigManager.Save();
                 activity.RefreshLauncherSecondScreen();
-            }));
-        root.AddView(launcherCompCard);
-        UiKit.AnimateRiseUp(launcherCompCard, 1);
+            }, "duo:launcher"));
 
-        // 2. Second Screen Colours
-        root.AddView(UiKit.SectionHeader(activity, theme, "Second Screen Colours"));
-        var colCard = UiKit.Card(activity, theme, 16);
-        colCard.AddView(UiKit.BodyText(activity, theme, "Choose how the bottom screen matches your interface & recolour mods (only affects Display 2):", 12.5f));
-        var colourRow = UiKit.GridRow(activity, bottomMarginDp: 2);
-        ((LinearLayout.LayoutParams)colourRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 8);
+        Choice("Colours", cfg.Colours, "col", cfg.Colours switch
+            {
+                "Game" => "The game's own menu colours.",
+                "Earthy" => "Wood, parchment and moss.",
+                "Night" => "Dark wood and light letters.",
+                _ => "Matches the menus, including recolour mods."
+            }, v => cfg.Colours = v,
+            ("Auto", "Automatic"), ("Game", "Game"), ("Earthy", "Earthy"), ("Night", "Night"));
 
-        foreach (var (val, label) in new[]
-        {
-            ("Auto", "Automatic"),
-            ("Game", "Game's Own"),
-            ("Earthy", "Earthy"),
-            ("Night", "Night OLED")
-        })
-        {
-            bool sel = string.Equals(cfg.Colours, val, StringComparison.OrdinalIgnoreCase);
-            var fk = $"duo:col_{val}";
-            var btn = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => { }, focusKey: fk)
-                : UiKit.SecondaryButton(activity, theme, label, () =>
-                {
-                    cfg.Colours = val;
-                    ConfigManager.SaveModConfig(cfg);
-                    activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk);
-                }, focusKey: fk);
-            var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-            lp.RightMargin = UiKit.Dp(activity, 6);
-            btn.LayoutParameters = lp;
-            btn.TextSize = 11.5f;
-            btn.SetPadding(UiKit.Dp(activity, 6), UiKit.Dp(activity, 8), UiKit.Dp(activity, 6), UiKit.Dp(activity, 8));
-            colourRow.AddView(btn);
-        }
-        colCard.AddView(colourRow);
-        root.AddView(colCard);
-        UiKit.AnimateRiseUp(colCard, 2);
+        Choice("L1 and R1 while playing", cfg.Bumpers, "bmp", cfg.Bumpers switch
+            {
+                "PagesOnly" => "They turn the pages of the second screen.",
+                "ToolbarRows" => "They change the toolbar row, as in the normal game.",
+                _ => "Tap to turn the pages of the second screen, hold to change the toolbar row."
+            }, v => cfg.Bumpers = v,
+            ("Pages", "Pages and toolbar"), ("PagesOnly", "Pages"), ("ToolbarRows", "Toolbar"));
 
-        // 3. Bumper Controls (LB / RB)
-        root.AddView(UiKit.SectionHeader(activity, theme, "Handheld Bumper Controls (LB / RB)"));
-        var bmpCard = UiKit.Card(activity, theme, 16);
-        bmpCard.AddView(UiKit.BodyText(activity, theme, "Controls what tapping or holding LB/RB does during gameplay (menus always keep normal bumper focus):", 12.5f));
-        var bmpRow = UiKit.GridRow(activity, bottomMarginDp: 2);
-        ((LinearLayout.LayoutParams)bmpRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 8);
+        Group("Moved to the second screen",
+            Toggle("Toolbar", "", cfg.MoveToolbar, "toolbar", v => cfg.MoveToolbar = v),
+            Toggle("Clock and gold", "", cfg.MoveClock, "clock", v => cfg.MoveClock = v),
+            Toggle("Energy and health", "Also hides the extra bars from UI Info Suite 2", cfg.MoveBars, "bars", v => cfg.MoveBars = v),
+            Toggle("Buffs", "Food, drink and other effects, with the time left", cfg.MoveBuffs, "buffs", v => cfg.MoveBuffs = v),
+            Toggle("SoManyToolbars rows", "Hides its bag rows on the main screen. Your own action buttons stay.", cfg.MoveModToolbars, "modbars", v => cfg.MoveModToolbars = v),
+            Toggle("Title screen and save list", "", cfg.TitleOnSecondScreen, "title", v => cfg.TitleOnSecondScreen = v));
 
-        foreach (var (val, label) in new[]
-        {
-            ("Pages", "Pages + Hold Rows"),
-            ("PagesOnly", "Pages Only"),
-            ("ToolbarRows", "Game Default")
-        })
-        {
-            bool sel = string.Equals(cfg.Bumpers, val, StringComparison.OrdinalIgnoreCase);
-            var fk = $"duo:bmp_{val}";
-            var btn = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => { }, focusKey: fk)
-                : UiKit.SecondaryButton(activity, theme, label, () =>
-                {
-                    cfg.Bumpers = val;
-                    ConfigManager.SaveModConfig(cfg);
-                    activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk);
-                }, focusKey: fk);
-            var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-            lp.RightMargin = UiKit.Dp(activity, 6);
-            btn.LayoutParameters = lp;
-            btn.TextSize = 11.5f;
-            btn.SetPadding(UiKit.Dp(activity, 6), UiKit.Dp(activity, 8), UiKit.Dp(activity, 6), UiKit.Dp(activity, 8));
-            bmpRow.AddView(btn);
-        }
-        bmpCard.AddView(bmpRow);
-        root.AddView(bmpCard);
-        UiKit.AnimateRiseUp(bmpCard, 3);
+        Group("Screen",
+            Toggle("Protect the screen", "Dims after 3 minutes without use and turns black after 10", cfg.ProtectScreen, "protect", v => cfg.ProtectScreen = v),
+            Toggle("Swipe between pages", "", cfg.SwipePages, "swipe", v => cfg.SwipePages = v),
+            Toggle("Softer picture", "Half the detail. Helps if the game stutters with many mods.", cfg.HalfResolution, "half", v => cfg.HalfResolution = v));
 
-        // 4. Display & Performance Toggles
-        root.AddView(UiKit.SectionHeader(activity, theme, "Screen Care & Touch"));
-        var careCard = UiKit.Card(activity, theme, 16);
-        careCard.AddView(UiKit.ToggleRow(activity, theme, "OLED Screen Protection", "Dims after 3m idle, blacks out at 10m, and gently shifts pixels every 2m.", cfg.ProtectScreen, v =>
-        {
-            cfg.ProtectScreen = v; ConfigManager.SaveModConfig(cfg);
-        }));
-        careCard.AddView(UiKit.Divider(activity, theme));
-        careCard.AddView(UiKit.ToggleRow(activity, theme, "Swipe Between Pages", "Swipe sideways across the second screen to flip Almanac, Bag, Map, Farm & Journal.", cfg.SwipePages, v =>
-        {
-            cfg.SwipePages = v; ConfigManager.SaveModConfig(cfg);
-        }));
-        careCard.AddView(UiKit.Divider(activity, theme));
-        careCard.AddView(UiKit.ToggleRow(activity, theme, "Faster, Softer Picture (Half Resolution)", "Reduces second-screen pixel upload overhead on heavy modpacks if you notice stutter.", cfg.HalfResolution, v =>
-        {
-            cfg.HalfResolution = v; ConfigManager.SaveModConfig(cfg);
-        }));
-        root.AddView(careCard);
-        UiKit.AnimateRiseUp(careCard, 4);
-
-        // 5. What Moves to the Second Screen
-        root.AddView(UiKit.SectionHeader(activity, theme, "HUD Elements Moved to Second Screen"));
-        var hudCard = UiKit.Card(activity, theme, 16);
-        hudCard.AddView(UiKit.ToggleRow(activity, theme, "Toolbar", "Keep your hotbar on Display 2 and remove it from the top screen.", cfg.MoveToolbar, v => { cfg.MoveToolbar = v; ConfigManager.SaveModConfig(cfg); }));
-        hudCard.AddView(UiKit.Divider(activity, theme));
-        hudCard.AddView(UiKit.ToggleRow(activity, theme, "Clock & Gold Box", "Move the DayTimeMoneyBox cleanly to Display 2.", cfg.MoveClock, v => { cfg.MoveClock = v; ConfigManager.SaveModConfig(cfg); }));
-        hudCard.AddView(UiKit.Divider(activity, theme));
-        hudCard.AddView(UiKit.ToggleRow(activity, theme, "Energy & Health Bars", "Move energy/health bars (also hides UI Info Suite 2 Redux duplicates on top).", cfg.MoveBars, v => { cfg.MoveBars = v; ConfigManager.SaveModConfig(cfg); }));
-        hudCard.AddView(UiKit.Divider(activity, theme));
-        hudCard.AddView(UiKit.ToggleRow(activity, theme, "Active Buff Icons", "Show food/drink/stat buff timers on Display 2.", cfg.MoveBuffs, v => { cfg.MoveBuffs = v; ConfigManager.SaveModConfig(cfg); }));
-        hudCard.AddView(UiKit.Divider(activity, theme));
-        hudCard.AddView(UiKit.ToggleRow(activity, theme, "Hide SoManyToolbars Bag Rows", "Hides bag-only SoManyToolbars on top while keeping custom action buttons.", cfg.MoveModToolbars, v => { cfg.MoveModToolbars = v; ConfigManager.SaveModConfig(cfg); }));
-        hudCard.AddView(UiKit.Divider(activity, theme));
-        hudCard.AddView(UiKit.ToggleRow(activity, theme, "Title Screen & Save List", "Display New, Load, Co-op, Exit, and tappable save slots on Display 2.", cfg.TitleOnSecondScreen, v => { cfg.TitleOnSecondScreen = v; ConfigManager.SaveModConfig(cfg); }));
-        root.AddView(hudCard);
-        UiKit.AnimateRiseUp(hudCard, 5);
-
+        Group("Help",
+            SettingRows.Action(activity, theme, "Repair the mod", "Puts its original files back. Your settings stay.", "Repair", () =>
+            {
+                try { SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true); }
+                catch (Exception ex) { activity.ShowToast($"The repair didn't work: {ex.Message}"); return; }
+                ConfigManager.Current.InstalledValleyDuoModVersion = SetupService.BundledValleyDuoModVersion;
+                ConfigManager.Save();
+                activity.ShowToast("The mod is repaired.");
+                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:repair");
+            }, "duo:repair"));
         return scroll;
     }
 }
