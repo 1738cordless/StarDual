@@ -4,7 +4,8 @@ namespace ValleyDuo;
 
 public enum TouchKind { Down, Move, Up, Cancel }
 
-public readonly record struct TouchPoint(TouchKind Kind, float X, float Y);
+/// <param name="Late">The game was stuck when this happened and only gets to it now.</param>
+public readonly record struct TouchPoint(TouchKind Kind, float X, float Y, bool Late = false);
 
 /// <summary>The window on the other display. X and Y of touches run from 0 to 1 across it.</summary>
 public interface ISecondScreen

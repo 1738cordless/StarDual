@@ -1,3 +1,4 @@
+using Android.App;
 using ValleyDuo.Services;
 
 namespace ValleyDuo.Tests;
@@ -47,4 +48,34 @@ public sealed class LogTests : LauncherFolder
     [InlineData("Your game files are Stardew Valley 1.5.6, but mods need 1.6.14 or later. Download", "Your game is too old for mods")]
     public void Bad_game_files_are_not_blamed_on_mods(string crash, string title)
         => Assert.Equal(title, LogExplainer.ExplainCrash(crash).Title);
+
+    [Theory]
+    [InlineData(ApplicationExitInfoReason.LowMemory, 0, "Android closed the game to free memory")]
+    [InlineData(ApplicationExitInfoReason.Anr, 0, "The game froze and was closed")]
+    [InlineData(ApplicationExitInfoReason.Crash, 0, "The game crashed while it was running")]
+    [InlineData(ApplicationExitInfoReason.ExitSelf, 1, "The game crashed while it was running")]
+    public void Says_why_the_game_closed_by_itself(ApplicationExitInfoReason reason, int status, string title)
+    {
+        GameExitLog.Report(GameExitLog.Describe(reason, status)!, DateTime.UtcNow);
+
+        Assert.Equal(title, LogExplainer.ExplainCrash(File.ReadAllText(Path.Combine(AppPaths.Logs, "last-crash.txt"))).Title);
+    }
+
+    [Theory]
+    [InlineData(ApplicationExitInfoReason.ExitSelf, 0)]
+    [InlineData(ApplicationExitInfoReason.Signaled, 9)]
+    [InlineData(ApplicationExitInfoReason.UserRequested, 0)]
+    public void Closing_the_game_normally_is_not_a_crash(ApplicationExitInfoReason reason, int status)
+        => Assert.Null(GameExitLog.Describe(reason, status));
+
+    [Fact]
+    public void A_crash_that_was_already_explained_is_left_alone()
+    {
+        var file = Path.Combine(AppPaths.Logs, "last-crash.txt");
+        Write(file, "Stardew Valley.dll is damaged.");
+
+        GameExitLog.Report("crashed", DateTime.UtcNow);
+
+        Assert.Equal("Stardew Valley.dll is damaged.", File.ReadAllText(file));
+    }
 }

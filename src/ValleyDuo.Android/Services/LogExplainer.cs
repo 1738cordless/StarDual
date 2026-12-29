@@ -216,8 +216,22 @@ public static class LogExplainer
                 "SMAPI is the part that loads your mods. Valley Duo couldn't start it.",
                 "Run setup again to put SMAPI back.");
 
+        if (Regex.IsMatch(crashText, @"^The game closed by itself: out of memory", Opt | RegexOptions.Multiline))
+            return New(e, "Android closed the game to free memory",
+                "The device ran out of memory. This mostly happens when another app is open on top of the game. The farm is as it was when you last slept.",
+                "Turn on \"Stay awake\" in Settings, and close other apps before you play. Large mods, like ones with many pictures, use the most memory.");
+        if (Regex.IsMatch(crashText, @"^The game closed by itself: stopped answering", Opt | RegexOptions.Multiline))
+            return New(e, "The game froze and was closed",
+                "The game didn't answer for a while, so Android offered to close it. The farm is as it was when you last slept.",
+                "If it happens again at the same moment, turn off the mod you added last.");
+
         var p = ExplainMessage(crashText, e);
-        return p is { Recognized: true } ? p : New(e, "The game couldn't start",
+        if (p is { Recognized: true }) return p;
+        if (Regex.IsMatch(crashText, @"^The game closed by itself: crashed", Opt | RegexOptions.Multiline))
+            return New(e, "The game crashed while it was running",
+                "Something went wrong in the game or in one of your mods. The farm is as it was when you last slept.",
+                "If it happens again, turn off the mod you added last, or try \"Play without mods\".", recognized: false);
+        return New(e, "The game couldn't start",
             "Something failed before the game opened. Valley Duo doesn't have an explanation for this one yet.",
             "Try again with mods turned off. If that works, one of your mods is the cause.", recognized: false);
     }

@@ -24,7 +24,7 @@ public static class ModDownloads
     public static async void Choose(ModsView page, int modId, string name)
     {
         var activity = page.Activity;
-        var key = ConfigManager.Current.NexusApiKey;
+        var key = ApiKeyStore.Nexus;
         if (string.IsNullOrWhiteSpace(key)) { page.PromptNexusKey(); return; }
         try
         {
@@ -45,7 +45,7 @@ public static class ModDownloads
     /// <summary>Carries on after the player confirmed a download on the Nexus website.</summary>
     public static async Task ContinueFromWebsiteAsync(MainActivity activity, NxmLink link)
     {
-        var key = ConfigManager.Current.NexusApiKey;
+        var key = ApiKeyStore.Nexus;
         if (string.IsNullOrWhiteSpace(key)) { activity.ShowToast("Connect Nexus in the mods page first, then press the download button again."); return; }
         try
         {
@@ -67,7 +67,7 @@ public static class ModDownloads
         try
         {
             Report("Starting download...");
-            var url = await ModManagerService.GetNexusDownloadLinkAsync(modId, file.FileId, ConfigManager.Current.NexusApiKey, link);
+            var url = await ModManagerService.GetNexusDownloadLinkAsync(modId, file.FileId, ApiKeyStore.Nexus, link);
             if (string.IsNullOrWhiteSpace(url))
             {
                 Report(null);

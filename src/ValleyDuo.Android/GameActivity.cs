@@ -80,6 +80,9 @@ public class GameActivity : AndroidGameActivity
         ConfigureImmersiveDisplay();
         AppPaths.EnsureDirectories();
         FreezeLog.Start("Game");
+        GameExitLog.KeepUnhandledExceptions();
+        GameHoldService.Start(this);
+        _controllers = new ControllerWatch(this);
         ConfigManager.Load();
 
         // Immediately detect built-in handheld / external controller BEFORE frame 0 so virtual controls NEVER flash!
@@ -120,6 +123,30 @@ public class GameActivity : AndroidGameActivity
 
         bool useSmapi = Intent?.GetBooleanExtra(ExtraUseSmapi, ConfigManager.Current.LaunchWithSmapi) ?? true;
         StartGameAsync(useSmapi);
+    }
+
+    private ControllerWatch? _controllers;
+
+    /// <summary>Brings the on-screen buttons back when the last controller disconnects.</summary>
+    private sealed class ControllerWatch : Java.Lang.Object, Android.Hardware.Input.InputManager.IInputDeviceListener
+    {
+        private readonly GameActivity _activity;
+
+        public ControllerWatch(GameActivity activity)
+        {
+            _activity = activity;
+            (activity.GetSystemService(InputService) as Android.Hardware.Input.InputManager)?.RegisterInputDeviceListener(this, null);
+        }
+
+        public void OnInputDeviceAdded(int deviceId) { }
+        public void OnInputDeviceChanged(int deviceId) { }
+
+        public void OnInputDeviceRemoved(int deviceId)
+        {
+            if (!VirtualJoypadOverlayView.PhysicalGamepadDetected || VirtualJoypadOverlayView.HasPhysicalGamepadAttached()) return;
+            VirtualJoypadOverlayView.PhysicalGamepadDetected = false;
+            _activity._joypadOverlay?.PostInvalidate();
+        }
     }
 
     private void ConfigureImmersiveDisplay()
@@ -895,6 +922,7 @@ public class GameActivity : AndroidGameActivity
 
     private void FinishAndKillGameProcess()
     {
+        GameHoldService.Stop(this);
         try { Finish(); } catch { }
         Task.Delay(350).ContinueWith(_ => Android.OS.Process.KillProcess(Android.OS.Process.MyPid()));
     }

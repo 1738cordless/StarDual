@@ -272,6 +272,7 @@ public static class ModManagerService
     public static bool ToggleModEnabled(InstalledModInfo mod)
     {
         if (!Directory.Exists(mod.FolderPath)) return false;
+        if (!mod.IsEnabled) mod.FolderPath = TurnOnParentFolders(mod.FolderPath);
         var parent = Path.GetDirectoryName(mod.FolderPath)!;
         var name = Path.GetFileName(mod.FolderPath);
 
@@ -280,7 +281,11 @@ public static class ModManagerService
             : name.TrimStart('.');
 
         var newPath = Path.Combine(parent, newName);
-        if (string.Equals(mod.FolderPath, newPath, StringComparison.Ordinal)) return true;
+        if (string.Equals(mod.FolderPath, newPath, StringComparison.Ordinal))
+        {
+            mod.IsEnabled = !newName.StartsWith(".");
+            return true;
+        }
         // A second copy of the mod is in the way. It may hold other settings, so move it to the backups instead of deleting it.
         if (Directory.Exists(newPath))
             ModInstaller.MoveAside(newPath, AppPaths.ReplacedMods);
@@ -290,6 +295,41 @@ public static class ModManagerService
         mod.FolderName = newName;
         mod.IsEnabled = !newName.StartsWith(".");
         return true;
+    }
+
+    /// <summary>
+    /// A mod can also be off because a folder around it is. Turns those folders on, and turns the other mods in them off
+    /// one by one so that nothing else changes. Returns where the mod is now.
+    /// </summary>
+    private static string TurnOnParentFolders(string modPath)
+    {
+        var inside = Path.GetRelativePath(AppPaths.Mods, modPath).Split(Path.DirectorySeparatorChar);
+        int firstOff = Array.FindIndex(inside, 0, inside.Length - 1, part => part.StartsWith('.'));
+        if (firstOff < 0 || inside[0] == "..") return modPath;
+
+        string PathTo(int depth) => Path.Combine(AppPaths.Mods, Path.Combine(inside[..(depth + 1)]));
+        for (int i = firstOff; i < inside.Length - 1; i++)
+            if (inside[i].StartsWith('.') && Directory.Exists(Path.Combine(Path.GetDirectoryName(PathTo(i))!, inside[i].TrimStart('.'))))
+                throw new IOException($"there are two folders called \"{inside[i].TrimStart('.')}\". Rename one of them first.");
+
+        for (int i = firstOff; i < inside.Length - 1; i++)
+            foreach (var other in Directory.GetDirectories(PathTo(i)))
+            {
+                var name = Path.GetFileName(other);
+                if (name == inside[i + 1] || name.StartsWith('.') || ModInstaller.GetMods(other).Count == 0) continue;
+                var off = Path.Combine(PathTo(i), "." + name);
+                if (Directory.Exists(off)) ModInstaller.MoveAside(off, AppPaths.ReplacedMods);
+                Directory.Move(other, off);
+            }
+
+        // From the inside out, so the paths of the outer folders stay right.
+        for (int i = inside.Length - 2; i >= firstOff; i--)
+        {
+            if (!inside[i].StartsWith('.')) continue;
+            Directory.Move(PathTo(i), Path.Combine(Path.GetDirectoryName(PathTo(i))!, inside[i].TrimStart('.')));
+            inside[i] = inside[i].TrimStart('.');
+        }
+        return Path.Combine(AppPaths.Mods, Path.Combine(inside));
     }
 
     public static void DeleteMod(InstalledModInfo mod)

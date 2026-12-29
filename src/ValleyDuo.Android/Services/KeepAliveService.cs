@@ -115,6 +115,7 @@ public sealed class KeepAliveService : Service
         {
             Android.Util.Log.Warn("ValleyDuo.KeepAlive", $"StartForeground warning: {ex.Message}");
         }
+        HoldGame();
         if (!IsWanted) Stop();
         // If Android ends the app, whatever this kept awake is gone too, so there is nothing to come back for.
         return StartCommandResult.NotSticky;
@@ -131,8 +132,39 @@ public sealed class KeepAliveService : Service
         if (!IsWanted) Stop();
     }
 
+    private sealed class GameConnection : Java.Lang.Object, IServiceConnection
+    {
+        public void OnServiceConnected(ComponentName? name, IBinder? service) { }
+        public void OnServiceDisconnected(ComponentName? name) { }
+    }
+
+    private GameConnection? _game;
+
+    /// <summary>
+    /// Shares this service's protection with the game. It never starts the game: the connection waits until the game is
+    /// there. One that was used by an earlier game is dead, so this makes a new one every time the launcher is opened.
+    /// </summary>
+    private void HoldGame()
+    {
+        LetGoOfGame();
+        var connection = new GameConnection();
+        try
+        {
+            BindService(new Intent(this, typeof(GameHoldService)), connection, Bind.None);
+            _game = connection;
+        }
+        catch (Exception ex) { Android.Util.Log.Warn("ValleyDuo.KeepAlive", $"The game isn't held: {ex.Message}"); }
+    }
+
+    private void LetGoOfGame()
+    {
+        try { if (_game != null) UnbindService(_game); } catch { }
+        _game = null;
+    }
+
     public override void OnDestroy()
     {
+        LetGoOfGame();
         IsRunning = false;
         _instance = null;
         ReleaseLocks();

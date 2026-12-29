@@ -219,7 +219,7 @@ public static class HomeView
 
         bool trouble = home.HasCrash || home.LogErrors > 0;
         Row("hub:logs", UiIconKind.Log, "Game log",
-            home.HasCrash ? "The game crashed last time. See what happened" : !home.HasLog ? "Nothing yet. Play the game first"
+            home.HasCrash ? "The game closed by itself last time. See what happened" : !home.HasLog ? "Nothing yet. Play the game first"
                 : home.LogErrors > 0 ? $"{Count(home.LogErrors, "error")} last time you played"
                 : home.LogWarnings > 0 ? $"{Count(home.LogWarnings, "warning")} last time you played" : "No problems last time you played",
             () => activity.NavigateToTab(3, openLogsSubTab: true, returnFocusKey: "hub:logs"), trouble ? theme.Parse(theme.Danger) : null);

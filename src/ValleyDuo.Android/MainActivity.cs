@@ -51,6 +51,7 @@ namespace ValleyDuo;
 public class MainActivity : AppCompatActivity
 {
     private const int RequestStorageCode = 1001;
+    private const int RequestNotificationsCode = 1003;
     private const int RequestPickModArchiveCode = 1002;
 
     private int _currentTab; // 0=Home, 1=Mods, 2=Dual Screen, 3=Saves&Logs, 4=Settings
@@ -166,6 +167,14 @@ public class MainActivity : AppCompatActivity
         ExitScreenOffMode();
         _secondScreen?.Dismiss();
         base.OnDestroy();
+    }
+
+    /// <summary>Android 13 and later hide the "still running" and download notifications until the player allows them.
+    /// Everything works without them too, so the answer doesn't matter here.</summary>
+    public void AskForNotifications()
+    {
+        if (OperatingSystem.IsAndroidVersionAtLeast(33) && CheckSelfPermission(Manifest.Permission.PostNotifications) != Permission.Granted)
+            RequestPermissions(new[] { Manifest.Permission.PostNotifications }, RequestNotificationsCode);
     }
 
     public void ApplyKeepRunningState()
@@ -945,7 +954,7 @@ public class MainActivity : AppCompatActivity
             loadCts = new CancellationTokenSource();
             var ct = loadCts.Token;
 
-            string key = (tokenEt?.Text ?? ConfigManager.Current.SteamGridDbApiKey).Trim();
+            string key = (tokenEt?.Text ?? ApiKeyStore.SteamGridDb).Trim();
             if (string.IsNullOrWhiteSpace(key))
             {
                 if (statusTv != null) statusTv.Text = "Enter and save your free SteamGridDB API token above to browse Hero Backgrounds and Marquees.";
@@ -1063,7 +1072,7 @@ public class MainActivity : AppCompatActivity
             (body, modalDlg) =>
             {
                 body.AddView(UiKit.BodyText(this, theme, "Paste your free API key from steamgriddb.com/profile/preferences/api:", 12f, muted: true));
-                tokenEt = UiKit.InputBox(this, theme, "SteamGridDB API Token", ConfigManager.Current.SteamGridDbApiKey, password: true);
+                tokenEt = UiKit.InputBox(this, theme, "SteamGridDB API Token", ApiKeyStore.SteamGridDb, password: true);
                 var etLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                 etLp.TopMargin = UiKit.Dp(this, 6);
                 tokenEt.LayoutParameters = etLp;
@@ -1079,10 +1088,10 @@ public class MainActivity : AppCompatActivity
 
                 keyBtnRow.AddView(UiKit.PrimaryButton(this, theme, "Save Token", () =>
                 {
-                    ConfigManager.Current.SteamGridDbApiKey = (tokenEt.Text ?? "").Trim();
+                    bool saved = ApiKeyStore.Save(steamGridDb: (tokenEt.Text ?? "").Trim());
                     ConfigManager.Current.SteamGridDbGameId = 0;
                     ConfigManager.Save();
-                    ShowToast("SteamGridDB token saved!");
+                    ShowToast(saved ? "SteamGridDB token saved!" : "The token works now, but couldn't be saved for next time.");
                     _ = LoadArtworkGridAsync(activeKind);
                 }));
 
@@ -1090,8 +1099,7 @@ public class MainActivity : AppCompatActivity
                 {
                     var key = (tokenEt.Text ?? "").Trim();
                     if (string.IsNullOrEmpty(key)) { ShowToast("Enter your SteamGridDB API token first."); return; }
-                    ConfigManager.Current.SteamGridDbApiKey = key;
-                    ConfigManager.Save();
+                    ApiKeyStore.Save(steamGridDb: key);
                     var (pDlg, _, _, _) = UiKit.ShowProgressModal(this, "Auto-Scraping Artwork", "Fetching top-rated Hero Background & Marquee Logo...");
                     try
                     {
@@ -1495,9 +1503,21 @@ public class MainActivity : AppCompatActivity
                 seg.AddView(passTabBtn);
                 body.AddView(seg);
 
-                // QR Panel
-                qrPanel = new LinearLayout(this) { Orientation = Orientation.Vertical };
-                qrPanel.SetGravity(GravityFlags.CenterHorizontal);
+                // QR Panel. On a short screen the code goes next to its buttons, or part of it would be cut off.
+                var metrics = Resources!.DisplayMetrics!;
+                bool sideBySide = metrics.WidthPixels > metrics.HeightPixels && metrics.HeightPixels < UiKit.Dp(this, 600);
+                qrPanel = new LinearLayout(this) { Orientation = sideBySide ? Orientation.Horizontal : Orientation.Vertical };
+                qrPanel.SetGravity(sideBySide ? GravityFlags.CenterVertical : GravityFlags.CenterHorizontal);
+                var qrSide = qrPanel;
+                if (sideBySide)
+                {
+                    qrSide = new LinearLayout(this) { Orientation = Orientation.Vertical };
+                    qrSide.SetGravity(GravityFlags.Center);
+                    qrSide.SetClipChildren(false);
+                    qrSide.SetClipToPadding(false);
+                    qrPanel.SetClipChildren(false);
+                    qrPanel.SetClipToPadding(false);
+                }
 
                 var qrFrame = new FrameLayout(this) { ClipToOutline = true };
                 qrFrame.Background = UiKit.RoundedBox(Color.White, UiKit.Dp(this, 10));
@@ -1505,16 +1525,17 @@ public class MainActivity : AppCompatActivity
                 qrFrame.SetPadding(qPad, qPad, qPad, qPad);
                 qrImage = new ImageView(this);
                 qrImage.SetScaleType(ImageView.ScaleType.FitCenter);
-                int qrSize = UiKit.Dp(this, 196);
+                int qrSize = UiKit.Dp(this, sideBySide ? 168 : 196);
                 qrFrame.AddView(qrImage, new FrameLayout.LayoutParams(qrSize, qrSize, GravityFlags.Center));
                 var qfLp = new LinearLayout.LayoutParams(qrSize + qPad * 2, qrSize + qPad * 2);
                 qfLp.BottomMargin = UiKit.Dp(this, 12);
                 qrPanel.AddView(qrFrame, qfLp);
+                if (sideBySide) qrPanel.AddView(qrSide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { LeftMargin = UiKit.Dp(this, 12) });
 
                 qrStatusTv = UiKit.BodyText(this, theme, "Connecting to Steam servers...", 12.5f);
                 qrStatusTv.Gravity = GravityFlags.Center;
                 qrStatusTv.SetPadding(UiKit.Dp(this, 8), 0, UiKit.Dp(this, 8), UiKit.Dp(this, 12));
-                qrPanel.AddView(qrStatusTv);
+                qrSide.AddView(qrStatusTv);
 
                 var qrBtnRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
                 qrBtnRow.SetClipChildren(false);
@@ -1541,14 +1562,14 @@ public class MainActivity : AppCompatActivity
                 clLp.LeftMargin = UiKit.Dp(this, 8);
                 copyLinkBtn.LayoutParameters = clLp;
                 qrBtnRow.AddView(copyLinkBtn);
-                qrPanel.AddView(qrBtnRow);
+                qrSide.AddView(qrBtnRow);
 
                 retryQrBtn = UiKit.SecondaryButton(this, theme, "Retry Connection", () => _ = BeginQrFlowAsync(), icon: UiIconKind.Refresh);
                 retryQrBtn.Visibility = ViewStates.Gone;
                 var rtLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
                 rtLp.TopMargin = UiKit.Dp(this, 10);
                 retryQrBtn.LayoutParameters = rtLp;
-                qrPanel.AddView(retryQrBtn);
+                qrSide.AddView(retryQrBtn);
 
                 body.AddView(qrPanel);
 
@@ -1664,6 +1685,7 @@ public class MainActivity : AppCompatActivity
     private async void StartSteamDepotDownload(string branch, bool forceRedownload = false)
     {
         var cts = new CancellationTokenSource();
+        AskForNotifications();
         KeepAliveService.AcquireDownloadHold(this, $"Downloading Stardew Valley ({branch})...");
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
 
