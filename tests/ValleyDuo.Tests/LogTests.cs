@@ -41,4 +41,10 @@ public sealed class LogTests : LauncherFolder
 
     [Fact]
     public void A_missing_log_is_not_an_error() => Assert.False(LogService.ReadLatestLog().Exists);
+
+    [Theory]
+    [InlineData("Stardew Valley.dll is damaged. BadImageFormatException: PE image", "A game file is damaged")]
+    [InlineData("Your game files are Stardew Valley 1.5.6, but mods need 1.6.14 or later. Download", "Your game is too old for mods")]
+    public void Bad_game_files_are_not_blamed_on_mods(string crash, string title)
+        => Assert.Equal(title, LogExplainer.ExplainCrash(crash).Title);
 }

@@ -202,6 +202,14 @@ public static class LogExplainer
             return New(e, "The game files are missing",
                 "Valley Duo couldn't find Stardew Valley on this device, so there was nothing to start.",
                 "Download or import the game files again in setup.");
+        if (Regex.Match(crashText, @"Your game files are Stardew Valley (?<v>[\d.]+), but mods need (?<need>[\d.]+\d)", Opt) is { Success: true } old)
+            return New(e, "Your game is too old for mods",
+                $"Your game files are Stardew Valley {old.Groups["v"].Value}, but mods need {old.Groups["need"].Value} or later.",
+                "Download the game again from the \"public\" branch in Valley Duo's Steam settings, or copy newer game files from your PC.");
+        if (Regex.IsMatch(crashText, @"Stardew Valley\.dll is damaged", Opt))
+            return New(e, "A game file is damaged",
+                "The main Stardew Valley file couldn't be read. This happens when a download or copy was cut short.",
+                "Download or import the game files again in setup.");
         if (Regex.IsMatch(crashText, @"Could not load StardewModdingAPI\.dll|SmapiAndroidLauncher", Opt)
             && Regex.IsMatch(crashText, @"Root Error: System\.(?:IO\.FileNotFound|Missing\w+)Exception", Opt))
             return New(e, "The mod loader is missing or damaged",

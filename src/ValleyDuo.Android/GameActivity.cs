@@ -457,7 +457,9 @@ public class GameActivity : AndroidGameActivity
                     throw new FileNotFoundException($"Desktop Stardew Valley files were not found in {AppPaths.GameFiles}.");
 
                 // SMAPI needs 1.6.14 or later. Steam's older branches and old copies would fail later with an unclear error.
-                var gameVersion = AssemblyName.GetAssemblyName(Path.Combine(AppPaths.GameFiles, "Stardew Valley.dll")).Version;
+                Version? gameVersion;
+                try { gameVersion = AssemblyName.GetAssemblyName(Path.Combine(AppPaths.GameFiles, "Stardew Valley.dll")).Version; }
+                catch (BadImageFormatException) { throw new InvalidDataException("Stardew Valley.dll is damaged."); }
                 if (useSmapi && gameVersion != null && gameVersion < new Version(1, 6, 14))
                     throw new NotSupportedException($"Your game files are Stardew Valley {gameVersion.ToString(3)}, but mods need 1.6.14 or later. Download the game again from the \"public\" branch in Valley Duo's Steam settings, or copy newer game files from your PC.");
 
