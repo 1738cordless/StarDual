@@ -22,7 +22,7 @@ public sealed class LauncherConfig
     public string InstalledValleyDuoModVersion { get; set; } = "1.4.0";
 
     // Theme & UI
-    public string ActiveThemeId { get; set; } = "oled_pure";
+    public string ActiveThemeId { get; set; } = "oled_obsidian";
     public bool CheckAppUpdatesOnLaunch { get; set; } = true;
     public bool IncludePrereleaseUpdates { get; set; } = false;
     public string? SkippedUpdateVersion { get; set; } = null;

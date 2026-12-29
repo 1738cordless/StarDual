@@ -65,16 +65,26 @@ public static class HomeView
             UiKit.AnimateRiseUp(banner, animIdx++, travelDp: 14f);
         }
 
-        // 2. FULL-WIDTH HERO BANNER AT THE TOP
-        int bannerHeight = UiKit.Dp(activity, isLandscape ? 270 : 285);
-        var heroFrame = new FrameLayout(activity) { ClipToOutline = true };
+        // 2. FULL-WIDTH IMMERSIVE HERO BANNER (Clean artwork + centered Marquee + bottom-left Play!)
+        int bannerHeight = UiKit.Dp(activity, isLandscape ? 320 : 340);
+        var heroFrame = new FrameLayout(activity)
+        {
+            ClipToOutline = true,
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        UiKit.DisableSystemFocusWash(heroFrame);
         heroFrame.SetClipChildren(false);
-        heroFrame.Background = UiKit.RoundedBox(theme.Parse(theme.Surface), UiKit.Dp(activity, 20), theme.Parse(theme.Border), Math.Max(2, UiKit.Dp(activity, 1)));
+        heroFrame.Background = UiKit.RoundedBox(
+            theme.Parse(theme.Surface),
+            UiKit.Dp(activity, 20),
+            Color.Argb(theme.IsDark ? 36 : 50, 255, 255, 255),
+            Math.Max(1, UiKit.Dp(activity, 0.85f)));
         var heroLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, bannerHeight);
-        heroLp.BottomMargin = UiKit.Dp(activity, 16);
+        heroLp.BottomMargin = UiKit.Dp(activity, 18);
         heroFrame.LayoutParameters = heroLp;
 
-        // 2a. Background: Scraped SteamGridDB Hero OR refined midnight gradient
+        // 2a. Background: Scraped SteamGridDB Hero OR refined deep console gradient
         var heroBmp = SteamGridDbService.LoadHeroBitmap();
         if (heroBmp != null)
         {
@@ -97,66 +107,17 @@ public static class HomeView
             heroFrame.AddView(fallbackBg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
         }
 
-        // 2b. Clean cinematic gradient scrim
+        // 2b. Clean cinematic vignette (crystal-clear top so artwork shines, smooth fade at bottom behind Play)
         var scrim = new View(activity);
         scrim.Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[]
         {
-            Color.Argb(90, 0, 0, 0),
-            Color.Argb(65, 0, 0, 0),
-            Color.Argb(220, 0, 0, 0)
+            Color.Argb(18, 0, 0, 0),
+            Color.Argb(45, 0, 0, 0),
+            Color.Argb(205, 0, 0, 0)
         });
         heroFrame.AddView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
-        // 2c. Top-Left subtle brand mark & status pills
-        var topLeftRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        topLeftRow.SetGravity(GravityFlags.CenterVertical);
-
-        var brandIcon = new ImageView(activity);
-        brandIcon.SetImageResource(Resource.Mipmap.ic_launcher_round);
-        var biLp = new LinearLayout.LayoutParams(UiKit.Dp(activity, 26), UiKit.Dp(activity, 26));
-        biLp.RightMargin = UiKit.Dp(activity, 8);
-        brandIcon.LayoutParameters = biLp;
-        topLeftRow.AddView(brandIcon);
-
-        topLeftRow.AddView(UiKit.Pill(
-            activity,
-            hasSecondScreen ? "DUAL SCREEN" : "SINGLE SCREEN",
-            hasSecondScreen ? Color.Argb(225, 99, 201, 120) : Color.Argb(170, 14, 16, 22),
-            hasSecondScreen ? Color.ParseColor("#07180B") : Color.ParseColor("#EAE4DA")));
-
-        var smapiPill = UiKit.Pill(
-            activity,
-            $"SMAPI {ConfigManager.Current.InstalledSmapiVersion}",
-            Color.Argb(170, 14, 16, 22),
-            theme.Parse(theme.Primary));
-        var spLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        spLp.LeftMargin = UiKit.Dp(activity, 6);
-        smapiPill.LayoutParameters = spLp;
-        topLeftRow.AddView(smapiPill);
-
-        var tlLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.Start);
-        tlLp.SetMargins(UiKit.Dp(activity, 16), UiKit.Dp(activity, 14), 0, 0);
-        heroFrame.AddView(topLeftRow, tlLp);
-
-        // 2d. Top-Right clean glass chips (Artwork + Settings)
-        var topRightRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        topRightRow.SetClipChildren(false);
-        topRightRow.SetClipToPadding(false);
-
-        var artChip = UiKit.IconChipButton(activity, theme, UiIconKind.Artwork, "Artwork", () => activity.OpenSteamGridDbModal(), overlayGlass: true, focusKey: "home:artwork");
-        topRightRow.AddView(artChip);
-
-        var cfgChip = UiKit.IconChipButton(activity, theme, UiIconKind.Settings, null, () => activity.NavigateToTab(4, returnFocusKey: "home:settings_chip"), overlayGlass: true, focusKey: "home:settings_chip");
-        var ccLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-        ccLp.LeftMargin = UiKit.Dp(activity, 8);
-        cfgChip.LayoutParameters = ccLp;
-        topRightRow.AddView(cfgChip);
-
-        var trLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Top | GravityFlags.End);
-        trLp.SetMargins(0, UiKit.Dp(activity, 14), UiKit.Dp(activity, 16), 0);
-        heroFrame.AddView(topRightRow, trLp);
-
-        // 2e. CENTERED MARQUEE LOGO (Restrained size, crisp optical centering)
+        // 2c. CENTERED MARQUEE LOGO (Restrained, crisp optical centering over the full-bleed artwork)
         var marqueeBmp = SteamGridDbService.LoadMarqueeBitmap();
         if (marqueeBmp != null)
         {
@@ -164,10 +125,10 @@ public static class HomeView
             marqueeImg.SetScaleType(ImageView.ScaleType.CenterInside);
             marqueeImg.SetImageBitmap(marqueeBmp);
             var mLp = new FrameLayout.LayoutParams(
-                UiKit.Dp(activity, isLandscape ? 255 : 215),
-                UiKit.Dp(activity, isLandscape ? 90 : 80),
+                UiKit.Dp(activity, isLandscape ? 280 : 230),
+                UiKit.Dp(activity, isLandscape ? 104 : 88),
                 GravityFlags.Center);
-            mLp.BottomMargin = UiKit.Dp(activity, 20);
+            mLp.BottomMargin = UiKit.Dp(activity, 18);
             heroFrame.AddView(marqueeImg, mLp);
         }
         else
@@ -177,32 +138,21 @@ public static class HomeView
             var titleTv = new TextView(activity)
             {
                 Text = "STARDEW VALLEY",
-                TextSize = isLandscape ? 24f : 20f,
-                LetterSpacing = 0.14f,
+                TextSize = isLandscape ? 26f : 22f,
+                LetterSpacing = 0.16f,
                 Gravity = GravityFlags.Center
             };
             titleTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-            titleTv.SetTextColor(Color.ParseColor("#FFF8EE"));
-            titleTv.SetShadowLayer(10f, 0f, 3f, Color.Argb(180, 0, 0, 0));
+            titleTv.SetTextColor(Color.ParseColor("#FFFBF4"));
+            titleTv.SetShadowLayer(12f, 0f, 3f, Color.Argb(190, 0, 0, 0));
             fallbackMarquee.AddView(titleTv);
 
-            var subTv = new TextView(activity)
-            {
-                Text = $"Valley Duo  v{AppUpdaterService.GetInstalledAppVersion(activity)}",
-                TextSize = 11.5f,
-                LetterSpacing = 0.08f,
-                Gravity = GravityFlags.Center
-            };
-            subTv.SetTextColor(Color.ParseColor("#CCEDE4D4"));
-            subTv.SetPadding(0, UiKit.Dp(activity, 4), 0, 0);
-            fallbackMarquee.AddView(subTv);
-
             var fmLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center);
-            fmLp.BottomMargin = UiKit.Dp(activity, 20);
+            fmLp.BottomMargin = UiKit.Dp(activity, 18);
             heroFrame.AddView(fallbackMarquee, fmLp);
         }
 
-        // 2f. BOTTOM-LEFT PLAY BUTTON ANCHORED DIRECTLY OVER THE BACKGROUND
+        // 2d. BOTTOM-LEFT PLAY BUTTON ANCHORED CLEANLY OVER THE BACKGROUND
         var bottomLeftBar = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         bottomLeftBar.SetClipChildren(false);
         bottomLeftBar.SetClipToPadding(false);
@@ -211,9 +161,8 @@ public static class HomeView
         if (status.IsReadyToPlay)
         {
             var playBtn = UiKit.PrimaryButton(activity, theme, "Play", () => activity.LaunchGame(useSmapi: true), icon: UiIconKind.Play, focusKey: "home:play");
-            playBtn.TextSize = 15f;
-            playBtn.SetPadding(UiKit.Dp(activity, 26), UiKit.Dp(activity, 11), UiKit.Dp(activity, 28), UiKit.Dp(activity, 11));
-            playBtn.Elevation = UiKit.Dp(activity, 6);
+            playBtn.TextSize = 15.5f;
+            playBtn.SetPadding(UiKit.Dp(activity, 28), UiKit.Dp(activity, 12), UiKit.Dp(activity, 30), UiKit.Dp(activity, 12));
             bottomLeftBar.AddView(playBtn);
 
             var vanillaBtn = UiKit.IconChipButton(activity, theme, UiIconKind.SplitStar, "Vanilla", () => activity.LaunchGame(useSmapi: false), overlayGlass: true, focusKey: "home:vanilla");
@@ -225,7 +174,6 @@ public static class HomeView
         else
         {
             var setupBtn = UiKit.PrimaryButton(activity, theme, "Complete Setup", () => activity.OpenSetupWizard(), icon: UiIconKind.Sparkle, focusKey: "home:play");
-            setupBtn.Elevation = UiKit.Dp(activity, 6);
             bottomLeftBar.AddView(setupBtn);
 
             if (status.HasCinderboxData)
@@ -239,22 +187,11 @@ public static class HomeView
         }
 
         var blLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.Start);
-        blLp.SetMargins(UiKit.Dp(activity, 16), 0, 0, UiKit.Dp(activity, 16));
+        blLp.SetMargins(UiKit.Dp(activity, 20), 0, 0, UiKit.Dp(activity, 20));
         heroFrame.AddView(bottomLeftBar, blLp);
 
-        // 2g. Subtle bottom-right live meta summary
-        var metaTv = new TextView(activity)
-        {
-            Text = $"{activeMods} active mods  •  {saves.Count} save{(saves.Count == 1 ? "" : "s")}",
-            TextSize = 11.5f
-        };
-        metaTv.SetTextColor(Color.ParseColor("#C4EAE3D8"));
-        var brLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.End);
-        brLp.SetMargins(0, 0, UiKit.Dp(activity, 18), UiKit.Dp(activity, 20));
-        heroFrame.AddView(metaTv, brLp);
-
         root.AddView(heroFrame);
-        UiKit.AnimateRiseUp(heroFrame, animIdx++, travelDp: 14f);
+        UiKit.AnimateRiseUp(heroFrame, animIdx++, travelDp: 12f);
 
         // 3. TILED SECTION 1 — LIBRARY & CONSOLE SECTIONS (Clean 4-across in landscape, 2x2 in portrait!)
         root.AddView(UiKit.SectionHeader(activity, theme, "Library & Companion", topMarginDp: 2));
@@ -285,7 +222,7 @@ public static class HomeView
         int cols = isLandscape ? 4 : 2;
         for (int i = 0; i < primaryTiles.Length; i += cols)
         {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 6);
+            var row = UiKit.GridRow(activity, bottomMarginDp: 12);
             for (int c = 0; c < cols; c++)
             {
                 int idx = i + c;
@@ -328,7 +265,7 @@ public static class HomeView
         int toolCols = isLandscape ? 3 : 1;
         for (int i = 0; i < toolTiles.Length; i += toolCols)
         {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 6);
+            var row = UiKit.GridRow(activity, bottomMarginDp: 12);
             for (int c = 0; c < toolCols; c++)
             {
                 int idx = i + c;

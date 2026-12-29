@@ -17,21 +17,37 @@ public sealed record ModalAction(string Label, Action OnClick, bool Primary = fa
 public sealed record ActionMenuOption(string Title, string Subtitle, Action OnClick, bool Highlight = false, UiIconKind? Icon = null);
 
 /// <summary>
-/// Handcrafted Valley Duo Console UI Design System (v0.6):
-/// - True OLED & clean theme primitives
-/// - Unclipped focus-ring outlines & tactile micro-lift (ZERO cropped borders!)
-/// - Deterministic FocusKey tracking so theme switches & toggles NEVER teleport scroll or cursor!
-/// - Crisp custom vector icons & custom themed modals (ZERO stock Android AlertDialogs!)
+/// Valley Duo Console UI Design System (v0.13):
+/// - ZERO grey-wash defaultFocusHighlight bugs (disabled on every ScrollView, backdrop, card & control!)
+/// - ZERO ghosting/blur on 120Hz OLED (uses clean StateListDrawable focus borders instead of scale/shadow smearing!)
+/// - Precision 2D spatial focus navigation across Home, Mods, Settings, and every ConsoleModalDialog!
+/// - Deterministic FocusKey tracking so theme switches & toggles stay 100% locked in place with zero flash!
 /// </summary>
 public static class UiKit
 {
     private const int FocusKeyTagId = 0x7F0A1234;
 
-    /// <summary>Temporarily suppresses entrance rise-up animations during in-place state refreshes (theme switch, mod toggle).</summary>
     public static bool SuppressEntranceAnimations { get; set; }
 
     public static int Dp(Context ctx, float dp)
         => (int)Math.Round(dp * (ctx.Resources?.DisplayMetrics?.Density ?? 2.5f));
+
+    public static void DisableSystemFocusWash(View v)
+    {
+        if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.O)
+            v.DefaultFocusHighlightEnabled = false;
+    }
+
+    public static void DisableSystemFocusWashRecursive(View? root)
+    {
+        if (root == null) return;
+        DisableSystemFocusWash(root);
+        if (root is ViewGroup vg)
+        {
+            for (int i = 0; i < vg.ChildCount; i++)
+                DisableSystemFocusWashRecursive(vg.GetChildAt(i));
+        }
+    }
 
     public static void SetFocusKey(View view, string key)
     {
@@ -71,6 +87,27 @@ public static class UiKit
         return gd;
     }
 
+    public static Drawable FocusableStateBox(
+        Color normalFill,
+        Color focusedFill,
+        Color normalStroke,
+        Color focusedStroke,
+        float radiusPx,
+        int normalStrokePx,
+        int focusedStrokePx,
+        Color rippleColor)
+    {
+        var sld = new StateListDrawable();
+        var focusedDrawable = RoundedBox(focusedFill, radiusPx, focusedStroke, focusedStrokePx);
+        var normalDrawable = RoundedBox(normalFill, radiusPx, normalStroke, normalStrokePx);
+        sld.AddState(new[] { Android.Resource.Attribute.StateFocused }, focusedDrawable);
+        sld.AddState(new[] { Android.Resource.Attribute.StateSelected }, focusedDrawable);
+        sld.AddState(Array.Empty<int>(), normalDrawable);
+
+        var mask = RoundedBox(Color.White, radiusPx);
+        return new RippleDrawable(ColorStateList.ValueOf(rippleColor), sld, mask);
+    }
+
     public static Drawable RippleRoundedBox(Color fill, Color ripple, float radiusPx, Color? stroke = null, int strokePx = 0)
     {
         var content = RoundedBox(fill, radiusPx, stroke, strokePx);
@@ -78,8 +115,7 @@ public static class UiKit
         return new RippleDrawable(ColorStateList.ValueOf(ripple), content, mask);
     }
 
-    /// <summary>Staggered rise-up + fade-in micro-animation for grid tiles and cards.</summary>
-    public static void AnimateRiseUp(View view, int index, int stepDelayMs = 24, float travelDp = 20f)
+    public static void AnimateRiseUp(View view, int index, int stepDelayMs = 20, float travelDp = 14f)
     {
         if (SuppressEntranceAnimations)
         {
@@ -87,21 +123,21 @@ public static class UiKit
             view.TranslationY = 0f;
             return;
         }
-        int delay = Math.Min(index, 12) * stepDelayMs;
+        int delay = Math.Min(index, 10) * stepDelayMs;
         view.Alpha = 0f;
         view.TranslationY = Dp(view.Context!, travelDp);
         view.Animate()
             ?.Alpha(1f)
             .TranslationY(0f)
             .SetStartDelay(delay)
-            .SetDuration(240)
+            .SetDuration(210)
             .SetInterpolator(new DecelerateInterpolator(1.8f))
             .Start();
     }
 
     /// <summary>
-    /// Unclipped, razor-sharp focus & press lift for tiles and cards.
-    /// Uses a crisp 2dp glowing primary border + gentle 1.014x lift that stays cleanly inside padded unclipped rows.
+    /// Crisp, zero-ghosting, 120Hz-clean console focus border using a single StateListDrawable!
+    /// Never distorts pixels with scale/elevation shadow smearing and never clips card borders.
     /// </summary>
     public static void AttachInteractiveLift(
         View view,
@@ -112,58 +148,38 @@ public static class UiKit
     {
         var ctx = view.Context!;
         float r = Dp(ctx, radiusDp);
-        int b = Math.Max(2, Dp(ctx, highlightedBorder ? 1.8f : 1f));
-        int bFocus = Math.Max(3, Dp(ctx, 2.2f));
+        int bNormal = Math.Max(1, Dp(ctx, highlightedBorder ? 1.5f : 0.85f));
+        int bFocus = Math.Max(3, Dp(ctx, 2.0f));
         var primary = theme.Parse(theme.Primary);
-        var ripple = Color.Argb(48, primary.R, primary.G, primary.B);
-        var fill = theme.Parse(elevatedSurface ? theme.SurfaceElevated : theme.Surface);
+        var ripple = Color.Argb(38, primary.R, primary.G, primary.B);
+        var normalFill = theme.Parse(elevatedSurface ? theme.SurfaceElevated : theme.Surface);
+        var focusedFill = BlendColors(theme.Parse(theme.SurfaceElevated), primary, theme.IsDark ? 0.10f : 0.06f);
         var normalBorder = highlightedBorder ? primary : theme.Parse(theme.Border);
 
-        var normalBg = RippleRoundedBox(fill, ripple, r, normalBorder, b);
-        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), ripple, r, primary, bFocus);
-
-        view.Background = normalBg;
+        view.Background = FocusableStateBox(normalFill, focusedFill, normalBorder, primary, r, bNormal, bFocus, ripple);
         view.Focusable = true;
         view.Clickable = true;
         view.StateListAnimator = null;
-
-        view.FocusChange += (_, e) =>
-        {
-            view.Background = e.HasFocus ? focusedBg : normalBg;
-            view.Elevation = e.HasFocus ? Dp(ctx, 6) : 0f;
-            view.Animate()
-                ?.ScaleX(e.HasFocus ? 1.015f : 1f)
-                .ScaleY(e.HasFocus ? 1.015f : 1f)
-                .TranslationY(e.HasFocus ? -Dp(ctx, 2) : 0f)
-                .SetDuration(130)
-                .SetInterpolator(new DecelerateInterpolator(1.5f))
-                .Start();
-        };
-
-        view.Touch += (_, e) =>
-        {
-            if (e.Event?.ActionMasked == MotionEventActions.Down)
-            {
-                view.Animate()?.ScaleX(0.982f).ScaleY(0.982f).SetDuration(75).Start();
-            }
-            else if (e.Event?.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
-            {
-                float targetScale = view.HasFocus ? 1.015f : 1f;
-                view.Animate()?.ScaleX(targetScale).ScaleY(targetScale).SetDuration(110).Start();
-            }
-            e.Handled = false;
-        };
+        DisableSystemFocusWash(view);
     }
 
-    /// <summary>Creates an unclipped horizontal row container for grid cards so focus outlines NEVER crop.</summary>
-    public static LinearLayout GridRow(Context ctx, int bottomMarginDp = 6)
+    public static Color BlendColors(Color baseColor, Color overlay, float ratio)
+    {
+        float inv = 1f - ratio;
+        int r = (int)Math.Clamp(baseColor.R * inv + overlay.R * ratio, 0, 255);
+        int g = (int)Math.Clamp(baseColor.G * inv + overlay.G * ratio, 0, 255);
+        int b = (int)Math.Clamp(baseColor.B * inv + overlay.B * ratio, 0, 255);
+        return Color.Argb(baseColor.A, r, g, b);
+    }
+
+    /// <summary>Clean unclipped horizontal row container for grid cards.</summary>
+    public static LinearLayout GridRow(Context ctx, int bottomMarginDp = 10)
     {
         var row = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
         row.SetClipChildren(false);
         row.SetClipToPadding(false);
-        int vPad = Dp(ctx, 4);
-        int hPad = Dp(ctx, 4);
-        row.SetPadding(hPad, vPad, hPad, vPad);
+        row.Focusable = false;
+        DisableSystemFocusWash(row);
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         lp.BottomMargin = Dp(ctx, bottomMarginDp);
         row.LayoutParameters = lp;
@@ -175,38 +191,40 @@ public static class UiKit
         var card = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
         card.SetClipChildren(false);
         card.SetClipToPadding(false);
+        card.Focusable = false;
+        DisableSystemFocusWash(card);
         int p = Dp(ctx, padDp);
         card.SetPadding(p, p, p, p);
         card.Background = RoundedBox(
             theme.Parse(elevated ? theme.SurfaceElevated : theme.Surface),
             Dp(ctx, 16),
             theme.Parse(theme.Border),
-            Math.Max(2, Dp(ctx, 1)));
+            Math.Max(1, Dp(ctx, 0.85f)));
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         lp.BottomMargin = Dp(ctx, 14);
         card.LayoutParameters = lp;
         return card;
     }
 
-    public static TextView SectionHeader(Context ctx, ValleyTheme theme, string text, int topMarginDp = 8)
+    public static TextView SectionHeader(Context ctx, ValleyTheme theme, string text, int topMarginDp = 10)
     {
         var tv = new TextView(ctx)
         {
             Text = text.ToUpperInvariant(),
             TextSize = 11f,
-            LetterSpacing = 0.11f
+            LetterSpacing = 0.12f
         };
         tv.SetTextColor(theme.Parse(theme.TextMuted));
         tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         lp.TopMargin = Dp(ctx, topMarginDp);
-        lp.BottomMargin = Dp(ctx, 8);
-        lp.LeftMargin = Dp(ctx, 4);
+        lp.BottomMargin = Dp(ctx, 10);
+        lp.LeftMargin = Dp(ctx, 2);
         tv.LayoutParameters = lp;
         return tv;
     }
 
-    public static TextView TitleText(Context ctx, ValleyTheme theme, string text, float sp = 16.5f)
+    public static TextView TitleText(Context ctx, ValleyTheme theme, string text, float sp = 16f)
     {
         var tv = new TextView(ctx) { Text = text, TextSize = sp };
         tv.SetTextColor(theme.Parse(theme.TextPrimary));
@@ -236,12 +254,11 @@ public static class UiKit
         return tv;
     }
 
-    /// <summary>Rounded soft icon badge for console hub tiles and cards.</summary>
-    public static FrameLayout IconBadge(Context ctx, UiIconKind icon, Color accent, int boxDp = 38, int iconDp = 20)
+    public static FrameLayout IconBadge(Context ctx, UiIconKind icon, Color accent, int boxDp = 38, int iconDp = 19)
     {
         var frame = new FrameLayout(ctx);
-        var bg = Color.Argb(34, accent.R, accent.G, accent.B);
-        var stroke = Color.Argb(75, accent.R, accent.G, accent.B);
+        var bg = Color.Argb(32, accent.R, accent.G, accent.B);
+        var stroke = Color.Argb(68, accent.R, accent.G, accent.B);
         frame.Background = RoundedBox(bg, Dp(ctx, 11), stroke, Math.Max(1, Dp(ctx, 1)));
         int sz = Dp(ctx, boxDp);
         frame.LayoutParameters = new LinearLayout.LayoutParams(sz, sz);
@@ -262,10 +279,7 @@ public static class UiKit
     {
         var primary = theme.Parse(theme.Primary);
         var fg = theme.Parse(theme.PrimaryText);
-        var focusBorder = theme.IsDark ? Color.White : Color.ParseColor("#140D04");
-
-        var normalBg = RippleRoundedBox(primary, Color.Argb(70, 255, 255, 255), Dp(ctx, 12));
-        var focusedBg = RippleRoundedBox(primary, Color.Argb(80, 255, 255, 255), Dp(ctx, 12), focusBorder, Math.Max(3, Dp(ctx, 2.2f)));
+        var focusBorder = theme.IsDark ? Color.White : Color.ParseColor("#0F131A");
 
         var btn = new Button(ctx)
         {
@@ -275,26 +289,23 @@ public static class UiKit
             Gravity = GravityFlags.Center,
             StateListAnimator = null
         };
+        DisableSystemFocusWash(btn);
         btn.SetAllCaps(false);
         btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         btn.SetTextColor(fg);
         btn.SetPadding(Dp(ctx, 18), Dp(ctx, 10), Dp(ctx, 18), Dp(ctx, 10));
         btn.SetMinimumHeight(Dp(ctx, 42));
-        btn.Background = normalBg;
+        btn.Background = FocusableStateBox(
+            primary, primary, Color.Transparent, focusBorder,
+            Dp(ctx, 12), 0, Math.Max(3, Dp(ctx, 2.0f)),
+            Color.Argb(65, 255, 255, 255));
 
         if (icon.HasValue)
         {
-            var d = UiIcons.Create(ctx, icon.Value, fg, 16, 2.0f);
+            var d = UiIcons.Create(ctx, icon.Value, fg, 16, 2.1f);
             btn.SetCompoundDrawables(d, null, null, null);
             btn.CompoundDrawablePadding = Dp(ctx, 8);
         }
-
-        btn.FocusChange += (_, e) =>
-        {
-            btn.Background = e.HasFocus ? focusedBg : normalBg;
-            btn.Elevation = e.HasFocus ? Dp(ctx, 6) : 0f;
-            btn.Animate()?.ScaleX(e.HasFocus ? 1.03f : 1f).ScaleY(e.HasFocus ? 1.03f : 1f).SetDuration(110).Start();
-        };
 
         if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(btn, focusKey);
         btn.Click += (_, _) => onClick();
@@ -314,10 +325,7 @@ public static class UiKit
         var fg = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.TextPrimary);
         var border = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.Border);
         var focusBorder = danger ? theme.Parse(theme.Danger) : primary;
-        var ripple = Color.Argb(45, primary.R, primary.G, primary.B);
-
-        var normalBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), ripple, Dp(ctx, 11), border, Math.Max(2, Dp(ctx, 1)));
-        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), ripple, Dp(ctx, 11), focusBorder, Math.Max(3, Dp(ctx, 2.2f)));
+        var fill = theme.Parse(theme.SurfaceElevated);
 
         var btn = new Button(ctx)
         {
@@ -327,33 +335,29 @@ public static class UiKit
             Gravity = GravityFlags.Center,
             StateListAnimator = null
         };
+        DisableSystemFocusWash(btn);
         btn.SetAllCaps(false);
         btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         btn.SetTextColor(fg);
         btn.SetPadding(Dp(ctx, 14), Dp(ctx, 9), Dp(ctx, 14), Dp(ctx, 9));
         btn.SetMinimumHeight(Dp(ctx, 40));
-        btn.Background = normalBg;
+        btn.Background = FocusableStateBox(
+            fill, BlendColors(fill, primary, theme.IsDark ? 0.10f : 0.06f), border, focusBorder,
+            Dp(ctx, 11), Math.Max(1, Dp(ctx, 0.85f)), Math.Max(3, Dp(ctx, 2.0f)),
+            Color.Argb(40, primary.R, primary.G, primary.B));
 
         if (icon.HasValue)
         {
-            var d = UiIcons.Create(ctx, icon.Value, fg, 15, 1.9f);
+            var d = UiIcons.Create(ctx, icon.Value, fg, 15, 2.0f);
             btn.SetCompoundDrawables(d, null, null, null);
             btn.CompoundDrawablePadding = Dp(ctx, 7);
         }
-
-        btn.FocusChange += (_, e) =>
-        {
-            btn.Background = e.HasFocus ? focusedBg : normalBg;
-            btn.Elevation = e.HasFocus ? Dp(ctx, 4) : 0f;
-            btn.Animate()?.ScaleX(e.HasFocus ? 1.025f : 1f).ScaleY(e.HasFocus ? 1.025f : 1f).SetDuration(110).Start();
-        };
 
         if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(btn, focusKey);
         btn.Click += (_, _) => onClick();
         return btn;
     }
 
-    /// <summary>Compact translucent glass/console chip button with crisp vector icon (for hero & top bar).</summary>
     public static LinearLayout IconChipButton(
         Context ctx,
         ValleyTheme theme,
@@ -365,24 +369,27 @@ public static class UiKit
     {
         var primary = theme.Parse(theme.Primary);
         var fg = overlayGlass ? Color.ParseColor("#F5F2EC") : theme.Parse(theme.TextPrimary);
-        var fill = overlayGlass ? Color.Argb(175, 12, 14, 20) : theme.Parse(theme.SurfaceElevated);
-        var border = overlayGlass ? Color.Argb(95, 255, 255, 255) : theme.Parse(theme.Border);
-
-        var normalBg = RippleRoundedBox(fill, Color.Argb(55, 255, 255, 255), Dp(ctx, 20), border, Math.Max(2, Dp(ctx, 1)));
-        var focusedBg = RippleRoundedBox(fill, Color.Argb(65, 255, 255, 255), Dp(ctx, 20), primary, Math.Max(3, Dp(ctx, 2.2f)));
+        var fill = overlayGlass ? Color.Argb(170, 10, 12, 18) : theme.Parse(theme.SurfaceElevated);
+        var border = overlayGlass ? Color.Argb(85, 255, 255, 255) : theme.Parse(theme.Border);
 
         var pill = new LinearLayout(ctx)
         {
             Orientation = Orientation.Horizontal,
             Focusable = true,
-            Clickable = true
+            Clickable = true,
+            DescendantFocusability = DescendantFocusability.BlockDescendants
         };
+        DisableSystemFocusWash(pill);
         pill.SetGravity(GravityFlags.Center);
         pill.SetPadding(Dp(ctx, 12), Dp(ctx, 7), Dp(ctx, string.IsNullOrEmpty(label) ? 12 : 14), Dp(ctx, 7));
-        pill.Background = normalBg;
+        pill.Background = FocusableStateBox(
+            fill, overlayGlass ? Color.Argb(205, 16, 18, 26) : BlendColors(fill, primary, theme.IsDark ? 0.10f : 0.06f),
+            border, primary,
+            Dp(ctx, 20), Math.Max(1, Dp(ctx, 0.85f)), Math.Max(3, Dp(ctx, 2.0f)),
+            Color.Argb(50, 255, 255, 255));
 
         var iv = new ImageView(ctx);
-        iv.SetImageDrawable(UiIcons.Create(ctx, icon, fg, 15, 2.0f));
+        iv.SetImageDrawable(UiIcons.Create(ctx, icon, fg, 15, 2.1f));
         pill.AddView(iv, new LinearLayout.LayoutParams(Dp(ctx, 15), Dp(ctx, 15)));
 
         if (!string.IsNullOrEmpty(label))
@@ -393,12 +400,6 @@ public static class UiKit
             tv.SetPadding(Dp(ctx, 6), 0, 0, 0);
             pill.AddView(tv);
         }
-
-        pill.FocusChange += (_, e) =>
-        {
-            pill.Background = e.HasFocus ? focusedBg : normalBg;
-            pill.Animate()?.ScaleX(e.HasFocus ? 1.04f : 1f).ScaleY(e.HasFocus ? 1.04f : 1f).SetDuration(110).Start();
-        };
 
         if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(pill, focusKey);
         pill.Click += (_, _) => onClick();
@@ -421,9 +422,6 @@ public static class UiKit
         sw.TrackTintList = new ColorStateList(states, new int[] { trackOn.ToArgb(), trackOff.ToArgb() });
     }
 
-    /// <summary>
-    /// Controller-friendly single-focus ToggleRow: D-pad focuses the entire row cleanly and A / Tap toggles the Switch in place!
-    /// </summary>
     public static LinearLayout ToggleRow(
         Context ctx,
         ValleyTheme theme,
@@ -441,14 +439,17 @@ public static class UiKit
             Clickable = true,
             DescendantFocusability = DescendantFocusability.BlockDescendants
         };
+        DisableSystemFocusWash(row);
         row.SetGravity(GravityFlags.CenterVertical);
         int hPad = Dp(ctx, 10);
         int vPad = Dp(ctx, 10);
         row.SetPadding(hPad, vPad, hPad, vPad);
 
-        var normalBg = RippleRoundedBox(Color.Transparent, Color.Argb(35, primary.R, primary.G, primary.B), Dp(ctx, 10));
-        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), Color.Argb(45, primary.R, primary.G, primary.B), Dp(ctx, 10), primary, Math.Max(3, Dp(ctx, 2f)));
-        row.Background = normalBg;
+        row.Background = FocusableStateBox(
+            Color.Transparent, theme.Parse(theme.SurfaceElevated),
+            Color.Transparent, primary,
+            Dp(ctx, 11), 0, Math.Max(4, Dp(ctx, 2f)),
+            Color.Argb(40, primary.R, primary.G, primary.B));
 
         var left = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
         left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
@@ -471,7 +472,6 @@ public static class UiKit
         row.AddView(left);
         row.AddView(sw);
 
-        row.FocusChange += (_, e) => row.Background = e.HasFocus ? focusedBg : normalBg;
         row.Click += (_, _) =>
         {
             sw.Checked = !sw.Checked;
@@ -495,11 +495,12 @@ public static class UiKit
     {
         var primary = theme.Parse(theme.Primary);
         var box = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        DisableSystemFocusWash(box);
         int pad = Dp(ctx, 10);
         box.SetPadding(pad, Dp(ctx, 8), pad, Dp(ctx, 8));
 
-        var normalBg = RoundedBox(Color.Transparent, Dp(ctx, 10));
-        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 10), primary, Math.Max(3, Dp(ctx, 2f)));
+        var normalBg = RoundedBox(Color.Transparent, Dp(ctx, 11));
+        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 11), primary, Math.Max(4, Dp(ctx, 2f)));
         box.Background = normalBg;
 
         var header = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
@@ -520,6 +521,7 @@ public static class UiKit
             Progress = (int)Math.Clamp(Math.Round((current - min) / (max - min) * 100f), 0, 100),
             Focusable = true
         };
+        DisableSystemFocusWash(seek);
         seek.ProgressTintList = ColorStateList.ValueOf(primary);
         seek.ThumbTintList = ColorStateList.ValueOf(primary);
         seek.FocusChange += (_, e) => box.Background = e.HasFocus ? focusedBg : normalBg;
@@ -562,34 +564,47 @@ public static class UiKit
                 ? (Android.Text.InputTypes.ClassText | Android.Text.InputTypes.TextVariationPassword)
                 : Android.Text.InputTypes.ClassText
         };
+        DisableSystemFocusWash(et);
         et.SetTextColor(theme.Parse(theme.TextPrimary));
         et.SetHintTextColor(theme.Parse(theme.TextMuted));
         et.SetPadding(Dp(ctx, 14), Dp(ctx, 11), Dp(ctx, 14), Dp(ctx, 11));
-        var normalBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 11), theme.Parse(theme.Border), Math.Max(2, Dp(ctx, 1)));
-        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 11), primary, Math.Max(3, Dp(ctx, 2)));
-        et.Background = normalBg;
-        et.FocusChange += (_, e) => et.Background = e.HasFocus ? focusedBg : normalBg;
+        et.Background = FocusableStateBox(
+            theme.Parse(theme.SurfaceElevated), theme.Parse(theme.SurfaceElevated),
+            theme.Parse(theme.Border), primary,
+            Dp(ctx, 11), Math.Max(2, Dp(ctx, 1)), Math.Max(4, Dp(ctx, 2.2f)),
+            Color.Argb(30, primary.R, primary.G, primary.B));
         return et;
     }
 
     /// <summary>
-    /// Unclipped full-width ScrollView so glowing focus borders & elevated cards NEVER get cropped!
+    /// Unclipped full-width ScrollView with Focusable=false & DefaultFocusHighlightEnabled=false
+    /// so Android NEVER steals focus onto the ScrollView or paints a full-screen grey wash!
     /// </summary>
     public static ScrollView ScrollContainer(Context ctx, ValleyTheme theme, out LinearLayout content)
     {
         var scroll = new ScrollView(ctx)
         {
             FillViewport = true,
-            SmoothScrollingEnabled = true
+            SmoothScrollingEnabled = true,
+            Focusable = false,
+            FocusableInTouchMode = false,
+            DescendantFocusability = DescendantFocusability.AfterDescendants
         };
+        DisableSystemFocusWash(scroll);
         scroll.SetClipChildren(false);
         scroll.SetClipToPadding(false);
         scroll.SetBackgroundColor(theme.Parse(theme.Background));
 
-        content = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        content = new LinearLayout(ctx)
+        {
+            Orientation = Orientation.Vertical,
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        DisableSystemFocusWash(content);
         content.SetClipChildren(false);
         content.SetClipToPadding(false);
-        int hPad = Dp(ctx, 18);
+        int hPad = Dp(ctx, 20);
         content.SetPadding(hPad, Dp(ctx, 14), hPad, Dp(ctx, 36));
         scroll.AddView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         return scroll;
@@ -597,16 +612,10 @@ public static class UiKit
 
     // ==================== PRECISION 2D CONSOLE FOCUS ENGINE (D-PAD + ANALOG STICK) ====================
 
-    /// <summary>
-    /// Precision 2D spatial focus finder for handheld D-pad & analog stick navigation.
-    /// Eliminates Android's erratic built-in FocusSearch jumps across hero overlays, mixed-width rows,
-    /// and multi-column grids. Works identically in MainActivity and inside every ConsoleModalDialog!
-    /// </summary>
     public static bool MoveFocusSpatial(View? root, View? currentFocus, FocusSearchDirection dir, ScrollView? scrollView = null)
     {
         if (root == null) return false;
 
-        // Let SeekBar consume Left/Right slider adjustments naturally
         if (currentFocus is SeekBar && dir is FocusSearchDirection.Left or FocusSearchDirection.Right)
             return false;
 
@@ -616,8 +625,7 @@ public static class UiKit
 
         if (currentFocus == null || !candidates.Contains(currentFocus))
         {
-            var first = candidates[0];
-            FocusAndScrollIntoView(first, scrollView);
+            FocusAndScrollIntoView(candidates[0], scrollView);
             return true;
         }
 
@@ -654,7 +662,6 @@ public static class UiKit
                 case FocusSearchDirection.Left:
                 {
                     if (cCx >= curCx - 4f) continue;
-                    // Stay strictly within the same horizontal band so Left/Right never randomly jumps rows!
                     float vOverlap = Math.Min(curB, cB) - Math.Max(curT, cT);
                     float maxH = Math.Max(currentFocus.Height, cand.Height);
                     if (vOverlap <= 0f && Math.Abs(cCy - curCy) > maxH * 0.65f) continue;
@@ -708,7 +715,6 @@ public static class UiKit
             return true;
         }
 
-        // At top or bottom edge: gently scroll if more content exists
         if (scrollView != null && dir is FocusSearchDirection.Up or FocusSearchDirection.Down)
         {
             int delta = Dp(root.Context!, dir == FocusSearchDirection.Down ? 130 : -130);
@@ -716,22 +722,33 @@ public static class UiKit
             return true;
         }
 
-        return true; // Consume boundary D-pad press cleanly instead of letting Android jump randomly!
+        return true;
     }
+
+    private static WeakReference<View>? _lastTouchModeFocused;
 
     public static void FocusAndScrollIntoView(View target, ScrollView? scrollView)
     {
-        // Make sure focus works smoothly even if user recently tapped the touchscreen!
-        if (!target.FocusableInTouchMode && target is not EditText)
+        // CRITICAL: Never clear FocusableInTouchMode immediately after RequestFocus()!
+        // In Android AOSP, calling setFocusableInTouchMode(false) while isFocused() && isInTouchMode()
+        // IMMEDIATELY calls clearFocus(), leaving CurrentFocus=null and painting a grey wash on DecorView!
+        // Keeping FocusableInTouchMode=true ONLY on the single currently focused view lets:
+        // 1) Controller/Analog Stick focus stay alive even right after a finger tap (IsInTouchMode==true)
+        // 2) Tapping the already-focused view STILL click on tap 1 (because isFocused()==true!)
+        // 3) Tapping any OTHER view STILL click on tap 1 (because its FocusableInTouchMode==false!)
+        if (_lastTouchModeFocused != null && _lastTouchModeFocused.TryGetTarget(out var prev) &&
+            !ReferenceEquals(prev, target) && prev is not EditText)
+        {
+            try { prev.FocusableInTouchMode = false; } catch { }
+        }
+
+        if (target is not EditText)
         {
             target.FocusableInTouchMode = true;
-            target.RequestFocus();
-            target.FocusableInTouchMode = false;
+            _lastTouchModeFocused = new WeakReference<View>(target);
         }
-        else
-        {
-            target.RequestFocus();
-        }
+
+        target.RequestFocus();
 
         if (scrollView != null)
         {
@@ -756,7 +773,6 @@ public static class UiKit
         if (isInteractiveLeaf && view.Width > 0 && view.Height > 0)
         {
             output.Add(view);
-            // If this view blocks descendants (e.g. ToggleRow or Mod Tile), don't descend inside it!
             if (view is ViewGroup vgBlock && vgBlock.DescendantFocusability == DescendantFocusability.BlockDescendants)
                 return;
         }
@@ -768,11 +784,17 @@ public static class UiKit
         }
     }
 
-    /// <summary>ScrollView that measures WrapContent naturally up to MaxHeightPx — NEVER collapses to 0px inside modals!</summary>
     private sealed class MaxHeightScrollView : ScrollView
     {
         public int MaxHeightPx { get; set; }
-        public MaxHeightScrollView(Context ctx, int maxHeightPx) : base(ctx) => MaxHeightPx = maxHeightPx;
+        public MaxHeightScrollView(Context ctx, int maxHeightPx) : base(ctx)
+        {
+            MaxHeightPx = maxHeightPx;
+            Focusable = false;
+            FocusableInTouchMode = false;
+            DescendantFocusability = DescendantFocusability.AfterDescendants;
+            DisableSystemFocusWash(this);
+        }
 
         protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
         {
@@ -787,7 +809,10 @@ public static class UiKit
         }
     }
 
-    /// <summary>Custom console Dialog with built-in D-pad, Left Analog Stick, A-confirm, and B-dismiss support.</summary>
+    /// <summary>
+    /// Custom console Dialog with built-in D-pad, Left Analog Stick, A-confirm, B-dismiss,
+    /// and ZERO Android defaultFocusHighlight grey-wash!
+    /// </summary>
     private sealed class ConsoleModalDialog : Dialog
     {
         private readonly bool _cancelable;
@@ -798,7 +823,7 @@ public static class UiKit
         private bool _stickFirstRepeatDone;
 
         public ConsoleModalDialog(Activity activity, bool cancelable)
-            : base(activity, Android.Resource.Style.ThemeTranslucentNoTitleBarFullScreen)
+            : base(activity, Resource.Style.ValleyDuoModalTheme)
         {
             _cancelable = cancelable;
         }
@@ -827,6 +852,14 @@ public static class UiKit
                         cur.PerformClick();
                         return true;
                     }
+                    // If nothing focused yet, focus first item so user is never stuck!
+                    var cands = new List<View>();
+                    CollectFocusCandidates(_navRoot, cands);
+                    if (cands.Count > 0)
+                    {
+                        FocusAndScrollIntoView(cands[0], _navScroll);
+                        return true;
+                    }
                 }
 
                 if (e.KeyCode is Keycode.DpadUp or Keycode.DpadDown or Keycode.DpadLeft or Keycode.DpadRight)
@@ -850,13 +883,12 @@ public static class UiKit
             return base.DispatchKeyEvent(e);
         }
 
-        public override bool OnGenericMotionEvent(MotionEvent e)
+        public override bool DispatchGenericMotionEvent(MotionEvent ev)
         {
-            if (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad))
+            if (ev.Source.HasFlag(InputSourceType.Joystick) || ev.Source.HasFlag(InputSourceType.Gamepad))
             {
-                // ONLY read left analog stick (Axis.X / Axis.Y) — NEVER HatX/HatY (Android already sends D-pad KeyEvents!)
-                float ax = e.GetAxisValue(Axis.X);
-                float ay = e.GetAxisValue(Axis.Y);
+                float ax = ev.GetAxisValue(Axis.X);
+                float ay = ev.GetAxisValue(Axis.Y);
                 const float deadzone = 0.50f;
                 FocusSearchDirection dir = 0;
 
@@ -872,7 +904,7 @@ public static class UiKit
                 {
                     _heldStickDir = 0;
                     _stickFirstRepeatDone = false;
-                    return base.OnGenericMotionEvent(e);
+                    return base.DispatchGenericMotionEvent(ev);
                 }
 
                 long now = Android.OS.SystemClock.UptimeMillis();
@@ -894,7 +926,44 @@ public static class UiKit
                 }
                 return true;
             }
-            return base.OnGenericMotionEvent(e);
+            return base.DispatchGenericMotionEvent(ev);
+        }
+    }
+
+    private sealed class OneShotAutoFocusListener : Java.Lang.Object, ViewTreeObserver.IOnGlobalLayoutListener
+    {
+        private readonly View _card;
+        private readonly View _body;
+        private readonly View? _footer;
+        private readonly ScrollView _scroll;
+
+        public OneShotAutoFocusListener(View card, View body, View? footer, ScrollView scroll)
+        {
+            _card = card;
+            _body = body;
+            _footer = footer;
+            _scroll = scroll;
+        }
+
+        public void OnGlobalLayout()
+        {
+            if (_card.Width <= 0 || _card.Height <= 0) return;
+            try { _card.ViewTreeObserver?.RemoveOnGlobalLayoutListener(this); } catch { }
+
+            var bodyCands = new List<View>();
+            CollectFocusCandidates(_body, bodyCands);
+            if (bodyCands.Count > 0)
+            {
+                FocusAndScrollIntoView(bodyCands[0], _scroll);
+                return;
+            }
+            if (_footer != null)
+            {
+                var footCands = new List<View>();
+                CollectFocusCandidates(_footer, footCands);
+                if (footCands.Count > 0)
+                    FocusAndScrollIntoView(footCands[^1], null);
+            }
         }
     }
 
@@ -915,18 +984,35 @@ public static class UiKit
         dlg.SetCancelable(cancelable);
         dlg.SetCanceledOnTouchOutside(cancelable);
 
-        var backdrop = new FrameLayout(activity);
-        backdrop.SetBackgroundColor(Color.Argb(195, 0, 0, 0));
+        // Backdrop MUST be Focusable=false & DefaultFocusHighlightEnabled=false so Android NEVER paints a grey focus wash over the screen!
+        var backdrop = new FrameLayout(activity)
+        {
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        DisableSystemFocusWash(backdrop);
+        backdrop.SetBackgroundColor(Color.Argb(185, 0, 0, 0));
         int outerPad = Dp(activity, 20);
         backdrop.SetPadding(outerPad, outerPad, outerPad, outerPad);
         if (cancelable)
-            backdrop.Click += (_, _) => dlg.Dismiss();
+        {
+            backdrop.Touch += (_, e) =>
+            {
+                if (e.Event?.ActionMasked == MotionEventActions.Up)
+                    dlg.Dismiss();
+                e.Handled = true;
+            };
+        }
 
+        // Card is non-focusable (stops touches from passing to backdrop without ever stealing D-pad focus!)
         var card = new LinearLayout(activity)
         {
             Orientation = Orientation.Vertical,
-            Clickable = true
+            Focusable = false,
+            FocusableInTouchMode = false
         };
+        DisableSystemFocusWash(card);
+        card.Touch += (_, e) => { e.Handled = true; };
         card.SetClipChildren(false);
         card.SetClipToPadding(false);
         card.Background = RoundedBox(
@@ -938,9 +1024,9 @@ public static class UiKit
         card.SetPadding(p, p, p, p);
 
         // Header row
-        var header = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+        var header = new LinearLayout(activity) { Orientation = Orientation.Horizontal, Focusable = false };
         header.SetGravity(GravityFlags.CenterVertical);
-        var titleCol = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        var titleCol = new LinearLayout(activity) { Orientation = Orientation.Vertical, Focusable = false };
         titleCol.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         titleCol.AddView(TitleText(activity, theme, title, 17.5f));
         if (!string.IsNullOrWhiteSpace(subtitle))
@@ -959,7 +1045,6 @@ public static class UiKit
         card.AddView(header);
         card.AddView(Divider(activity, theme));
 
-        // Scrollable body using MaxHeightScrollView + WrapContent (NEVER collapses to 0px!)
         int screenW = activity.Resources?.DisplayMetrics?.WidthPixels ?? 1080;
         int screenH = activity.Resources?.DisplayMetrics?.HeightPixels ?? 1080;
         int maxBodyH = (int)(screenH * 0.62f);
@@ -969,19 +1054,24 @@ public static class UiKit
         scroll.SetClipToPadding(false);
         scroll.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
 
-        var body = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        var body = new LinearLayout(activity)
+        {
+            Orientation = Orientation.Vertical,
+            Focusable = false,
+            FocusableInTouchMode = false
+        };
+        DisableSystemFocusWash(body);
         body.SetClipChildren(false);
         body.SetClipToPadding(false);
-        body.SetPadding(Dp(activity, 4), Dp(activity, 8), Dp(activity, 4), Dp(activity, 8));
+        body.SetPadding(Dp(activity, 2), Dp(activity, 8), Dp(activity, 2), Dp(activity, 8));
         buildBody(body, dlg);
         scroll.AddView(body, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         card.AddView(scroll);
 
-        // Action footer
         LinearLayout? footer = null;
         if (actions != null && actions.Length > 0)
         {
-            footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+            footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal, Focusable = false };
             footer.SetClipChildren(false);
             footer.SetClipToPadding(false);
             footer.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
@@ -1016,12 +1106,12 @@ public static class UiKit
         dlg.SetContentView(backdrop);
         dlg.Show();
 
-        // SetLayout AFTER Show() so Android 16's Dialog window never shrinks or clips the modal!
         if (dlg.Window != null)
         {
             dlg.Window.SetBackgroundDrawable(new ColorDrawable(Color.Transparent));
             dlg.Window.SetLayout(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
             dlg.Window.ClearFlags(WindowManagerFlags.DimBehind);
+            DisableSystemFocusWashRecursive(dlg.Window.DecorView);
             if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.R)
             {
                 dlg.Window.SetDecorFitsSystemWindows(false);
@@ -1030,34 +1120,8 @@ public static class UiKit
             }
         }
 
-        // Smooth pop-in (never starts at invisible 0.0 so even if system animations are off, modal is 100% visible!)
-        card.ScaleX = 0.96f;
-        card.ScaleY = 0.96f;
-        card.TranslationY = Dp(activity, 12);
-        card.Animate()
-            ?.ScaleX(1f).ScaleY(1f).TranslationY(0f)
-            .SetDuration(165)
-            .SetInterpolator(new DecelerateInterpolator(1.8f))
-            .Start();
-
-        // Auto-focus first interactive item inside body (or footer) so D-pad/A work immediately!
-        card.Post(() =>
-        {
-            var bodyCandidates = new List<View>();
-            CollectFocusCandidates(body, bodyCandidates);
-            if (bodyCandidates.Count > 0)
-            {
-                FocusAndScrollIntoView(bodyCandidates[0], scroll);
-                return;
-            }
-            if (footer != null)
-            {
-                var footCandidates = new List<View>();
-                CollectFocusCandidates(footer, footCandidates);
-                if (footCandidates.Count > 0)
-                    FocusAndScrollIntoView(footCandidates[^1], null);
-            }
-        });
+        // Wait for actual layout measurement before focusing the first interactive item!
+        card.ViewTreeObserver?.AddOnGlobalLayoutListener(new OneShotAutoFocusListener(card, body, footer, scroll));
 
         return dlg;
     }

@@ -148,7 +148,7 @@ public static class SettingsView
 
         if (otherThemes.Count > 0)
         {
-            themeCard.AddView(UiKit.SectionHeader(activity, theme, "Clean & Daylight", topMarginDp: 12));
+            themeCard.AddView(UiKit.SectionHeader(activity, theme, "Console Dark & Light", topMarginDp: 12));
             BuildThemeGrid(activity, theme, themeCard, otherThemes, cfg.ActiveThemeId);
         }
         root.AddView(themeCard);
@@ -299,7 +299,7 @@ public static class SettingsView
     {
         for (int i = 0; i < themes.Count; i += 2)
         {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 4);
+            var row = UiKit.GridRow(activity, bottomMarginDp: 10);
             for (int col = 0; col < 2; col++)
             {
                 int idx = i + col;
@@ -329,14 +329,14 @@ public static class SettingsView
                 if (col == 0) tLp.RightMargin = UiKit.Dp(activity, 10);
                 tile.LayoutParameters = tLp;
 
-                // Mini palette preview dots
+                // Crisp palette preview pills (Background, Surface, Primary, Secondary)
                 var swatchRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
                 swatchRow.SetGravity(GravityFlags.CenterVertical);
                 foreach (var hex in new[] { t.Background, t.SurfaceElevated, t.Primary, t.Secondary })
                 {
                     var dot = new View(activity);
-                    dot.Background = UiKit.RoundedBox(t.Parse(hex), UiKit.Dp(activity, 8), activeTheme.Parse(activeTheme.Border), 2);
-                    var dLp = new LinearLayout.LayoutParams(UiKit.Dp(activity, 16), UiKit.Dp(activity, 16));
+                    dot.Background = UiKit.RoundedBox(t.Parse(hex), UiKit.Dp(activity, 5), activeTheme.Parse(activeTheme.Border), Math.Max(1, UiKit.Dp(activity, 0.8f)));
+                    var dLp = new LinearLayout.LayoutParams(UiKit.Dp(activity, 18), UiKit.Dp(activity, 14));
                     dLp.RightMargin = UiKit.Dp(activity, 5);
                     dot.LayoutParameters = dLp;
                     swatchRow.AddView(dot);

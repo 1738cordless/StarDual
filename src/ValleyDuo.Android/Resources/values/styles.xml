@@ -7,11 +7,22 @@
     <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
-    <item name="colorPrimary">#E5A243</item>
-    <item name="colorPrimaryVariant">#B87528</item>
-    <item name="colorOnPrimary">#140D04</item>
-    <item name="colorSecondary">#63B86B</item>
-    <item name="colorOnSecondary">#08160A</item>
+    <item name="android:defaultFocusHighlightEnabled">false</item>
+    <item name="colorPrimary">#F4B942</item>
+    <item name="colorPrimaryVariant">#C68A1E</item>
+    <item name="colorOnPrimary">#140D02</item>
+    <item name="colorSecondary">#4AD295</item>
+    <item name="colorOnSecondary">#04180D</item>
+  </style>
+
+  <style name="ValleyDuoModalTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+    <item name="android:windowIsTranslucent">true</item>
+    <item name="android:windowBackground">@android:color/transparent</item>
+    <item name="android:backgroundDimEnabled">false</item>
+    <item name="android:windowFullscreen">true</item>
+    <item name="android:windowNoTitle">true</item>
+    <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    <item name="android:defaultFocusHighlightEnabled">false</item>
   </style>
 
   <style name="ValleyDuoGameTheme" parent="Theme.AppCompat.NoActionBar">
@@ -19,5 +30,6 @@
     <item name="android:windowFullscreen">true</item>
     <item name="android:windowNoTitle">true</item>
     <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    <item name="android:defaultFocusHighlightEnabled">false</item>
   </style>
 </resources>

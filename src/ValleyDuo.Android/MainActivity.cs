@@ -48,8 +48,9 @@ public class MainActivity : AppCompatActivity
 
     private int _currentTab; // 0=Home, 1=Mods, 2=Dual Screen, 3=Saves&Logs, 4=Settings
     private string _returnHomeFocusKey = "home:play";
+    private LinearLayout? _shellRoot;
+    private FrameLayout? _topSubBarHost;
     private FrameLayout? _contentHost;
-    private LinearLayout? _topSubBar;
     private ScrollView? _activeScrollView;
     private ReleaseUpdateInfo? _pendingAppUpdate;
     private FeaturedModHighlight? _featuredHighlight;
@@ -314,7 +315,7 @@ public class MainActivity : AppCompatActivity
         return base.DispatchKeyEvent(e);
     }
 
-    public override bool OnGenericMotionEvent(MotionEvent? e)
+    public override bool DispatchGenericMotionEvent(MotionEvent? e)
     {
         if (e != null && (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad)))
         {
@@ -339,7 +340,7 @@ public class MainActivity : AppCompatActivity
             {
                 _heldStickDir = 0;
                 _stickFirstRepeatDone = false;
-                return base.OnGenericMotionEvent(e);
+                return base.DispatchGenericMotionEvent(e);
             }
 
             long now = SystemClock.UptimeMillis();
@@ -361,7 +362,7 @@ public class MainActivity : AppCompatActivity
             }
             return true;
         }
-        return base.OnGenericMotionEvent(e);
+        return base.DispatchGenericMotionEvent(e);
     }
 
     private bool MoveFocusCleanly(FocusSearchDirection dir)
@@ -508,9 +509,9 @@ public class MainActivity : AppCompatActivity
     // ==================== Full-Width No-Sidebar Console Shell ====================
 
     /// <summary>
-    /// Rebuilds the entire shell (e.g., on theme change or rotation).
-    /// When preserveState=true (default!), preserves exact ScrollY AND exact focused element key
-    /// so choosing a theme NEVER teleports the user's cursor or scroll to the top!
+    /// Updates or initializes the full-width console shell in-place (ZERO SetContentView teardown flash!).
+    /// When preserveState=true, restores exact ScrollY & FocusKey BEFORE the very first frame draws
+    /// via a one-shot OnPreDrawListener so switching themes is instantaneous with ZERO flash or jump!
     /// </summary>
     public void RebuildShellUi(bool preserveState = true, string? explicitFocusKey = null)
     {
@@ -530,31 +531,58 @@ public class MainActivity : AppCompatActivity
             }
         }
 
-        var outer = new LinearLayout(this) { Orientation = Orientation.Vertical };
-        outer.SetClipChildren(false);
-        outer.SetClipToPadding(false);
-        outer.SetBackgroundColor(theme.Parse(theme.Background));
-        ViewCompat.SetOnApplyWindowInsetsListener(outer, new CutoutOnlyInsetsListener());
+        if (_shellRoot == null || _topSubBarHost == null || _contentHost == null)
+        {
+            _shellRoot = new LinearLayout(this)
+            {
+                Orientation = Orientation.Vertical,
+                Focusable = false,
+                FocusableInTouchMode = false
+            };
+            _shellRoot.SetClipChildren(false);
+            _shellRoot.SetClipToPadding(false);
+            UiKit.DisableSystemFocusWash(_shellRoot);
+            ViewCompat.SetOnApplyWindowInsetsListener(_shellRoot, new CutoutOnlyInsetsListener());
+
+            _topSubBarHost = new FrameLayout(this)
+            {
+                Focusable = false,
+                FocusableInTouchMode = false
+            };
+            _topSubBarHost.SetClipChildren(false);
+            _topSubBarHost.SetClipToPadding(false);
+            UiKit.DisableSystemFocusWash(_topSubBarHost);
+            _shellRoot.AddView(_topSubBarHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+
+            _contentHost = new FrameLayout(this)
+            {
+                Focusable = false,
+                FocusableInTouchMode = false
+            };
+            _contentHost.SetClipChildren(false);
+            _contentHost.SetClipToPadding(false);
+            UiKit.DisableSystemFocusWash(_contentHost);
+            _contentHost.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
+            _shellRoot.AddView(_contentHost);
+
+            SetContentView(_shellRoot);
+            UiKit.DisableSystemFocusWashRecursive(Window?.DecorView);
+            ViewCompat.RequestApplyInsets(_shellRoot);
+        }
+
+        _shellRoot.SetBackgroundColor(theme.Parse(theme.Background));
 
         // Slim top bar ONLY on sub-pages — Home is 100% pure full-bleed Hero Banner + Tiled Sections!
+        _topSubBarHost.RemoveAllViews();
         if (_currentTab != 0)
         {
-            _topSubBar = BuildSubPageTopBar(theme);
-            outer.AddView(_topSubBar);
+            _topSubBarHost.Visibility = ViewStates.Visible;
+            _topSubBarHost.AddView(BuildSubPageTopBar(theme));
         }
         else
         {
-            _topSubBar = null;
+            _topSubBarHost.Visibility = ViewStates.Gone;
         }
-
-        _contentHost = new FrameLayout(this);
-        _contentHost.SetClipChildren(false);
-        _contentHost.SetClipToPadding(false);
-        _contentHost.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
-        outer.AddView(_contentHost);
-
-        SetContentView(outer);
-        ViewCompat.RequestApplyInsets(outer);
 
         RenderCurrentTabInternal(preserveState, savedScrollY, savedFocusKey);
         RefreshLauncherSecondScreen();
@@ -671,38 +699,82 @@ public class MainActivity : AppCompatActivity
                 .Start();
         }
 
-        // Restore exact scroll position & focus key AFTER layout so nothing EVER jumps to top!
+        // Restore exact ScrollY & FocusKey BEFORE the first frame paints (ZERO flash or jump!)
         var scrollRef = _activeScrollView;
         var hostRef = _contentHost;
-        screen.Post(() =>
+        var decorRef = Window?.DecorView;
+
+        if (preserveState && scrollRef != null)
+        {
+            scrollRef.ViewTreeObserver?.AddOnPreDrawListener(
+                new PreDrawScrollAndFocusRestorer(scrollRef, decorRef, savedScrollY, savedFocusKey));
+        }
+        else
+        {
+            screen.Post(() =>
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(savedFocusKey))
+                    {
+                        var target = UiKit.FindViewByFocusKey(decorRef, savedFocusKey);
+                        if (target != null)
+                        {
+                            UiKit.FocusAndScrollIntoView(target, scrollRef);
+                            return;
+                        }
+                    }
+
+                    var initial = UiKit.FindViewByFocusKey(hostRef, _currentTab == 0 ? "home:play" : null)
+                        ?? FindFirstFocusable(hostRef);
+                    if (initial != null)
+                        UiKit.FocusAndScrollIntoView(initial, scrollRef);
+                }
+                catch { }
+            });
+        }
+    }
+
+    /// <summary>
+    /// One-shot PreDraw hook that snaps ScrollY and restores FocusKey BEFORE Android draws frame 1,
+    /// completely eliminating the 1-frame flash/jump at y=0 when switching themes or toggling options.
+    /// </summary>
+    private sealed class PreDrawScrollAndFocusRestorer : Java.Lang.Object, ViewTreeObserver.IOnPreDrawListener
+    {
+        private readonly ScrollView _scroll;
+        private readonly View? _decor;
+        private readonly int _targetY;
+        private readonly string? _focusKey;
+
+        public PreDrawScrollAndFocusRestorer(ScrollView scroll, View? decor, int targetY, string? focusKey)
+        {
+            _scroll = scroll;
+            _decor = decor;
+            _targetY = targetY;
+            _focusKey = focusKey;
+        }
+
+        public bool OnPreDraw()
         {
             try
             {
-                if (preserveState && scrollRef != null && savedScrollY > 0)
-                    scrollRef.ScrollTo(0, savedScrollY);
+                _scroll.ViewTreeObserver?.RemoveOnPreDrawListener(this);
 
-                if (!string.IsNullOrEmpty(savedFocusKey))
+                if (!string.IsNullOrEmpty(_focusKey))
                 {
-                    var target = UiKit.FindViewByFocusKey(Window?.DecorView, savedFocusKey);
+                    var target = UiKit.FindViewByFocusKey(_decor, _focusKey);
                     if (target != null)
-                    {
-                        target.RequestFocus();
-                        if (preserveState && scrollRef != null && savedScrollY > 0)
-                            scrollRef.ScrollTo(0, savedScrollY);
-                        return;
-                    }
+                        UiKit.FocusAndScrollIntoView(target, null);
                 }
 
-                // On fresh navigation, focus the primary CTA smoothly
-                if (!preserveState)
-                {
-                    var initial = UiKit.FindViewByFocusKey(hostRef, _currentTab == 0 ? "home:play" : null)
-                        ?? FindFirstFocusable(hostRef);
-                    initial?.RequestFocus();
-                }
+                if (_targetY > 0)
+                    _scroll.ScrollTo(0, _targetY);
             }
             catch { }
-        });
+
+            // Return true so this frame draws immediately with exact ScrollY & focus already applied!
+            return true;
+        }
     }
 
     // ==================== Launching Stardew Valley ====================

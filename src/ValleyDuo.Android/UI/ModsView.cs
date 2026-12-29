@@ -36,8 +36,8 @@ public static class ModsView
         bool isLandscape = activity.Resources?.Configuration?.Orientation == Android.Content.Res.Orientation.Landscape;
         int columns = isLandscape ? 3 : 2;
 
-        // Top Segmented Switcher (unclipped!)
-        var segRow = UiKit.GridRow(activity, bottomMarginDp: 8);
+        // Top Segmented Switcher
+        var segRow = UiKit.GridRow(activity, bottomMarginDp: 12);
         var instBtn = !_showingBrowse
             ? UiKit.PrimaryButton(activity, theme, "Installed", () => { _showingBrowse = false; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "mods:tab_installed"); }, icon: UiIconKind.Mods, focusKey: "mods:tab_installed")
             : UiKit.SecondaryButton(activity, theme, "Installed", () => { _showingBrowse = false; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "mods:tab_installed"); }, icon: UiIconKind.Mods, focusKey: "mods:tab_installed");
@@ -67,7 +67,7 @@ public static class ModsView
         var allMods = ModManagerService.ScanInstalledMods();
 
         // Action Bar
-        var actionRow = UiKit.GridRow(activity, bottomMarginDp: 6);
+        var actionRow = UiKit.GridRow(activity, bottomMarginDp: 10);
         var addBtn = UiKit.PrimaryButton(activity, theme, "Install Archive", () => activity.PickLocalModArchive(), icon: UiIconKind.Plus, focusKey: "mods:install_zip");
         addBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         actionRow.AddView(addBtn);
@@ -88,12 +88,10 @@ public static class ModsView
         }
         root.AddView(actionRow);
 
-        // Search input
+        // Search input (aligned flush with cards & buttons)
         var search = UiKit.InputBox(activity, theme, "Search installed mods...", _searchQuery);
         UiKit.SetFocusKey(search, "mods:search");
         var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        sLp.LeftMargin = UiKit.Dp(activity, 4);
-        sLp.RightMargin = UiKit.Dp(activity, 4);
         sLp.BottomMargin = UiKit.Dp(activity, 10);
         search.LayoutParameters = sLp;
         search.EditorAction += (_, _) =>
@@ -104,7 +102,7 @@ public static class ModsView
         root.AddView(search);
 
         // Focus-aware Filter Chips
-        var chipRow = UiKit.GridRow(activity, bottomMarginDp: 8);
+        var chipRow = UiKit.GridRow(activity, bottomMarginDp: 12);
         int activeCount = allMods.Count(m => m.IsEnabled);
         int disabledCount = allMods.Count(m => !m.IsEnabled);
         int updateCount = allMods.Count(m => !string.IsNullOrEmpty(m.AvailableUpdateVersion));
@@ -156,11 +154,11 @@ public static class ModsView
             return;
         }
 
-        // Unclipped Multi-Column Grid with Staggered Rise-Up Animations
+        // Clean Multi-Column Grid (12dp balanced vertical & horizontal spacing, zero ghosting!)
         int tileIdx = 0;
         for (int i = 0; i < filtered.Count; i += columns)
         {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 6);
+            var row = UiKit.GridRow(activity, bottomMarginDp: 12);
             for (int c = 0; c < columns; c++)
             {
                 int idx = i + c;
@@ -378,7 +376,7 @@ public static class ModsView
         keyCard.AddView(keyRow);
         root.AddView(keyCard);
 
-        var searchRow = UiKit.GridRow(activity, bottomMarginDp: 6);
+        var searchRow = UiKit.GridRow(activity, bottomMarginDp: 10);
         var searchInput = UiKit.InputBox(activity, theme, "Search catalog or paste Nexus Mod ID / URL...");
         searchInput.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         var goBtn = UiKit.PrimaryButton(activity, theme, "Find", async () =>
@@ -420,7 +418,7 @@ public static class ModsView
         searchRow.AddView(goBtn);
         root.AddView(searchRow);
 
-        var feedRow = UiKit.GridRow(activity, bottomMarginDp: 8);
+        var feedRow = UiKit.GridRow(activity, bottomMarginDp: 12);
         foreach (var (id, label) in new[]
         {
             ("curated", "Essentials"),
@@ -448,7 +446,7 @@ public static class ModsView
         int tileIdx = 0;
         for (int i = 0; i < _cachedFeed.Count; i += columns)
         {
-            var row = UiKit.GridRow(activity, bottomMarginDp: 6);
+            var row = UiKit.GridRow(activity, bottomMarginDp: 12);
             for (int c = 0; c < columns; c++)
             {
                 int idx = i + c;
