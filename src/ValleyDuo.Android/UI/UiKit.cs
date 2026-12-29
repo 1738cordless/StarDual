@@ -14,18 +14,52 @@ using Orientation = Android.Widget.Orientation;
 namespace ValleyDuo.UI;
 
 public sealed record ModalAction(string Label, Action OnClick, bool Primary = false, bool Danger = false, bool DismissOnClick = true);
-public sealed record ActionMenuOption(string Title, string Subtitle, Action OnClick, bool Highlight = false);
+public sealed record ActionMenuOption(string Title, string Subtitle, Action OnClick, bool Highlight = false, UiIconKind? Icon = null);
 
 /// <summary>
-/// Handcrafted Valley Duo UI design system:
+/// Handcrafted Valley Duo Console UI Design System (v0.6):
 /// - True OLED & clean theme primitives
-/// - Tactile rise-up & focus-lift micro-animations
-/// - Custom themed modal sheets & action menus (ZERO stock Android AlertDialogs!)
+/// - Unclipped focus-ring outlines & tactile micro-lift (ZERO cropped borders!)
+/// - Deterministic FocusKey tracking so theme switches & toggles NEVER teleport scroll or cursor!
+/// - Crisp custom vector icons & custom themed modals (ZERO stock Android AlertDialogs!)
 /// </summary>
 public static class UiKit
 {
+    private const int FocusKeyTagId = 0x7F0A1234;
+
+    /// <summary>Temporarily suppresses entrance rise-up animations during in-place state refreshes (theme switch, mod toggle).</summary>
+    public static bool SuppressEntranceAnimations { get; set; }
+
     public static int Dp(Context ctx, float dp)
         => (int)Math.Round(dp * (ctx.Resources?.DisplayMetrics?.Density ?? 2.5f));
+
+    public static void SetFocusKey(View view, string key)
+    {
+        if (!string.IsNullOrEmpty(key))
+            view.SetTag(FocusKeyTagId, key);
+    }
+
+    public static string? GetFocusKey(View? view)
+    {
+        try { return view?.GetTag(FocusKeyTagId)?.ToString(); }
+        catch { return null; }
+    }
+
+    public static View? FindViewByFocusKey(View? root, string? key)
+    {
+        if (root == null || string.IsNullOrEmpty(key)) return null;
+        if (string.Equals(GetFocusKey(root), key, StringComparison.Ordinal))
+            return root;
+        if (root is ViewGroup vg)
+        {
+            for (int i = 0; i < vg.ChildCount; i++)
+            {
+                var found = FindViewByFocusKey(vg.GetChildAt(i), key);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
 
     public static GradientDrawable RoundedBox(Color fill, float radiusPx, Color? stroke = null, int strokePx = 0)
     {
@@ -45,43 +79,63 @@ public static class UiKit
     }
 
     /// <summary>Staggered rise-up + fade-in micro-animation for grid tiles and cards.</summary>
-    public static void AnimateRiseUp(View view, int index, int stepDelayMs = 26, float travelDp = 24f)
+    public static void AnimateRiseUp(View view, int index, int stepDelayMs = 24, float travelDp = 20f)
     {
-        int delay = Math.Min(index, 14) * stepDelayMs;
+        if (SuppressEntranceAnimations)
+        {
+            view.Alpha = 1f;
+            view.TranslationY = 0f;
+            return;
+        }
+        int delay = Math.Min(index, 12) * stepDelayMs;
         view.Alpha = 0f;
         view.TranslationY = Dp(view.Context!, travelDp);
         view.Animate()
             ?.Alpha(1f)
             .TranslationY(0f)
             .SetStartDelay(delay)
-            .SetDuration(260)
+            .SetDuration(240)
             .SetInterpolator(new DecelerateInterpolator(1.8f))
             .Start();
     }
 
-    /// <summary>Subtle lift & accent-border glow on D-pad focus or touch press (feels awesome on handhelds!).</summary>
-    public static void AttachInteractiveLift(View view, ValleyTheme theme, float radiusDp = 14f, bool elevatedSurface = false)
+    /// <summary>
+    /// Unclipped, razor-sharp focus & press lift for tiles and cards.
+    /// Uses a crisp 2dp glowing primary border + gentle 1.014x lift that stays cleanly inside padded unclipped rows.
+    /// </summary>
+    public static void AttachInteractiveLift(
+        View view,
+        ValleyTheme theme,
+        float radiusDp = 14f,
+        bool elevatedSurface = false,
+        bool highlightedBorder = false)
     {
         var ctx = view.Context!;
         float r = Dp(ctx, radiusDp);
-        int b = Math.Max(1, Dp(ctx, 1));
-        int bFocus = Math.Max(2, Dp(ctx, 1.8f));
+        int b = Math.Max(2, Dp(ctx, highlightedBorder ? 1.8f : 1f));
+        int bFocus = Math.Max(3, Dp(ctx, 2.2f));
+        var primary = theme.Parse(theme.Primary);
+        var ripple = Color.Argb(48, primary.R, primary.G, primary.B);
         var fill = theme.Parse(elevatedSurface ? theme.SurfaceElevated : theme.Surface);
-        var normalBg = RippleRoundedBox(fill, Color.Argb(45, 229, 162, 67), r, theme.Parse(theme.Border), b);
-        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), Color.Argb(60, 229, 162, 67), r, theme.Parse(theme.Primary), bFocus);
+        var normalBorder = highlightedBorder ? primary : theme.Parse(theme.Border);
+
+        var normalBg = RippleRoundedBox(fill, ripple, r, normalBorder, b);
+        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), ripple, r, primary, bFocus);
 
         view.Background = normalBg;
         view.Focusable = true;
         view.Clickable = true;
+        view.StateListAnimator = null;
 
         view.FocusChange += (_, e) =>
         {
             view.Background = e.HasFocus ? focusedBg : normalBg;
+            view.Elevation = e.HasFocus ? Dp(ctx, 6) : 0f;
             view.Animate()
-                ?.ScaleX(e.HasFocus ? 1.028f : 1f)
-                .ScaleY(e.HasFocus ? 1.028f : 1f)
-                .TranslationY(e.HasFocus ? -Dp(ctx, 3) : 0f)
-                .SetDuration(140)
+                ?.ScaleX(e.HasFocus ? 1.015f : 1f)
+                .ScaleY(e.HasFocus ? 1.015f : 1f)
+                .TranslationY(e.HasFocus ? -Dp(ctx, 2) : 0f)
+                .SetDuration(130)
                 .SetInterpolator(new DecelerateInterpolator(1.5f))
                 .Start();
         };
@@ -90,29 +144,46 @@ public static class UiKit
         {
             if (e.Event?.ActionMasked == MotionEventActions.Down)
             {
-                view.Animate()?.ScaleX(0.975f).ScaleY(0.975f).SetDuration(80).Start();
+                view.Animate()?.ScaleX(0.982f).ScaleY(0.982f).SetDuration(75).Start();
             }
             else if (e.Event?.ActionMasked is MotionEventActions.Up or MotionEventActions.Cancel)
             {
-                float targetScale = view.HasFocus ? 1.028f : 1f;
-                view.Animate()?.ScaleX(targetScale).ScaleY(targetScale).SetDuration(120).Start();
+                float targetScale = view.HasFocus ? 1.015f : 1f;
+                view.Animate()?.ScaleX(targetScale).ScaleY(targetScale).SetDuration(110).Start();
             }
             e.Handled = false;
         };
     }
 
+    /// <summary>Creates an unclipped horizontal row container for grid cards so focus outlines NEVER crop.</summary>
+    public static LinearLayout GridRow(Context ctx, int bottomMarginDp = 6)
+    {
+        var row = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+        row.SetClipChildren(false);
+        row.SetClipToPadding(false);
+        int vPad = Dp(ctx, 4);
+        int hPad = Dp(ctx, 4);
+        row.SetPadding(hPad, vPad, hPad, vPad);
+        var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+        lp.BottomMargin = Dp(ctx, bottomMarginDp);
+        row.LayoutParameters = lp;
+        return row;
+    }
+
     public static LinearLayout Card(Context ctx, ValleyTheme theme, int padDp = 16, bool elevated = false)
     {
         var card = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
+        card.SetClipChildren(false);
+        card.SetClipToPadding(false);
         int p = Dp(ctx, padDp);
         card.SetPadding(p, p, p, p);
         card.Background = RoundedBox(
             theme.Parse(elevated ? theme.SurfaceElevated : theme.Surface),
-            Dp(ctx, 14),
+            Dp(ctx, 16),
             theme.Parse(theme.Border),
-            Math.Max(1, Dp(ctx, 1)));
+            Math.Max(2, Dp(ctx, 1)));
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        lp.BottomMargin = Dp(ctx, 12);
+        lp.BottomMargin = Dp(ctx, 14);
         card.LayoutParameters = lp;
         return card;
     }
@@ -123,18 +194,19 @@ public static class UiKit
         {
             Text = text.ToUpperInvariant(),
             TextSize = 11f,
-            LetterSpacing = 0.10f
+            LetterSpacing = 0.11f
         };
         tv.SetTextColor(theme.Parse(theme.TextMuted));
         tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         lp.TopMargin = Dp(ctx, topMarginDp);
         lp.BottomMargin = Dp(ctx, 8);
+        lp.LeftMargin = Dp(ctx, 4);
         tv.LayoutParameters = lp;
         return tv;
     }
 
-    public static TextView TitleText(Context ctx, ValleyTheme theme, string text, float sp = 17f)
+    public static TextView TitleText(Context ctx, ValleyTheme theme, string text, float sp = 16.5f)
     {
         var tv = new TextView(ctx) { Text = text, TextSize = sp };
         tv.SetTextColor(theme.Parse(theme.TextPrimary));
@@ -164,54 +236,219 @@ public static class UiKit
         return tv;
     }
 
-    public static Button PrimaryButton(Context ctx, ValleyTheme theme, string text, Action onClick)
+    /// <summary>Rounded soft icon badge for console hub tiles and cards.</summary>
+    public static FrameLayout IconBadge(Context ctx, UiIconKind icon, Color accent, int boxDp = 38, int iconDp = 20)
     {
+        var frame = new FrameLayout(ctx);
+        var bg = Color.Argb(34, accent.R, accent.G, accent.B);
+        var stroke = Color.Argb(75, accent.R, accent.G, accent.B);
+        frame.Background = RoundedBox(bg, Dp(ctx, 11), stroke, Math.Max(1, Dp(ctx, 1)));
+        int sz = Dp(ctx, boxDp);
+        frame.LayoutParameters = new LinearLayout.LayoutParams(sz, sz);
+
+        var iv = new ImageView(ctx);
+        iv.SetImageDrawable(UiIcons.Create(ctx, icon, accent, iconDp));
+        frame.AddView(iv, new FrameLayout.LayoutParams(Dp(ctx, iconDp), Dp(ctx, iconDp), GravityFlags.Center));
+        return frame;
+    }
+
+    public static Button PrimaryButton(
+        Context ctx,
+        ValleyTheme theme,
+        string text,
+        Action onClick,
+        UiIconKind? icon = null,
+        string? focusKey = null)
+    {
+        var primary = theme.Parse(theme.Primary);
+        var fg = theme.Parse(theme.PrimaryText);
+        var focusBorder = theme.IsDark ? Color.White : Color.ParseColor("#140D04");
+
+        var normalBg = RippleRoundedBox(primary, Color.Argb(70, 255, 255, 255), Dp(ctx, 12));
+        var focusedBg = RippleRoundedBox(primary, Color.Argb(80, 255, 255, 255), Dp(ctx, 12), focusBorder, Math.Max(3, Dp(ctx, 2.2f)));
+
         var btn = new Button(ctx)
         {
             Text = text,
             TextSize = 13.5f,
-            Focusable = true
+            Focusable = true,
+            Gravity = GravityFlags.Center,
+            StateListAnimator = null
         };
         btn.SetAllCaps(false);
         btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        btn.SetTextColor(theme.Parse(theme.PrimaryText));
-        btn.SetPadding(Dp(ctx, 20), Dp(ctx, 11), Dp(ctx, 20), Dp(ctx, 11));
-        btn.SetMinimumHeight(Dp(ctx, 44));
-        btn.Background = RippleRoundedBox(theme.Parse(theme.Primary), Color.Argb(65, 255, 255, 255), Dp(ctx, 12));
+        btn.SetTextColor(fg);
+        btn.SetPadding(Dp(ctx, 18), Dp(ctx, 10), Dp(ctx, 18), Dp(ctx, 10));
+        btn.SetMinimumHeight(Dp(ctx, 42));
+        btn.Background = normalBg;
+
+        if (icon.HasValue)
+        {
+            var d = UiIcons.Create(ctx, icon.Value, fg, 16, 2.0f);
+            btn.SetCompoundDrawables(d, null, null, null);
+            btn.CompoundDrawablePadding = Dp(ctx, 8);
+        }
+
+        btn.FocusChange += (_, e) =>
+        {
+            btn.Background = e.HasFocus ? focusedBg : normalBg;
+            btn.Elevation = e.HasFocus ? Dp(ctx, 6) : 0f;
+            btn.Animate()?.ScaleX(e.HasFocus ? 1.03f : 1f).ScaleY(e.HasFocus ? 1.03f : 1f).SetDuration(110).Start();
+        };
+
+        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(btn, focusKey);
         btn.Click += (_, _) => onClick();
         return btn;
     }
 
-    public static Button SecondaryButton(Context ctx, ValleyTheme theme, string text, Action onClick, bool danger = false)
+    public static Button SecondaryButton(
+        Context ctx,
+        ValleyTheme theme,
+        string text,
+        Action onClick,
+        bool danger = false,
+        UiIconKind? icon = null,
+        string? focusKey = null)
     {
+        var primary = theme.Parse(theme.Primary);
+        var fg = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.TextPrimary);
+        var border = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.Border);
+        var focusBorder = danger ? theme.Parse(theme.Danger) : primary;
+        var ripple = Color.Argb(45, primary.R, primary.G, primary.B);
+
+        var normalBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), ripple, Dp(ctx, 11), border, Math.Max(2, Dp(ctx, 1)));
+        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), ripple, Dp(ctx, 11), focusBorder, Math.Max(3, Dp(ctx, 2.2f)));
+
         var btn = new Button(ctx)
         {
             Text = text,
             TextSize = 13f,
-            Focusable = true
+            Focusable = true,
+            Gravity = GravityFlags.Center,
+            StateListAnimator = null
         };
         btn.SetAllCaps(false);
         btn.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        var fg = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.TextPrimary);
-        var border = danger ? theme.Parse(theme.Danger) : theme.Parse(theme.Border);
         btn.SetTextColor(fg);
-        btn.SetPadding(Dp(ctx, 15), Dp(ctx, 9), Dp(ctx, 15), Dp(ctx, 9));
+        btn.SetPadding(Dp(ctx, 14), Dp(ctx, 9), Dp(ctx, 14), Dp(ctx, 9));
         btn.SetMinimumHeight(Dp(ctx, 40));
-        btn.Background = RippleRoundedBox(
-            theme.Parse(theme.SurfaceElevated),
-            Color.Argb(45, 229, 162, 67),
-            Dp(ctx, 10),
-            border,
-            Math.Max(1, Dp(ctx, 1)));
+        btn.Background = normalBg;
+
+        if (icon.HasValue)
+        {
+            var d = UiIcons.Create(ctx, icon.Value, fg, 15, 1.9f);
+            btn.SetCompoundDrawables(d, null, null, null);
+            btn.CompoundDrawablePadding = Dp(ctx, 7);
+        }
+
+        btn.FocusChange += (_, e) =>
+        {
+            btn.Background = e.HasFocus ? focusedBg : normalBg;
+            btn.Elevation = e.HasFocus ? Dp(ctx, 4) : 0f;
+            btn.Animate()?.ScaleX(e.HasFocus ? 1.025f : 1f).ScaleY(e.HasFocus ? 1.025f : 1f).SetDuration(110).Start();
+        };
+
+        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(btn, focusKey);
         btn.Click += (_, _) => onClick();
         return btn;
     }
 
-    public static LinearLayout ToggleRow(Context ctx, ValleyTheme theme, string title, string subtitle, bool initial, Action<bool> onChanged)
+    /// <summary>Compact translucent glass/console chip button with crisp vector icon (for hero & top bar).</summary>
+    public static LinearLayout IconChipButton(
+        Context ctx,
+        ValleyTheme theme,
+        UiIconKind icon,
+        string? label,
+        Action onClick,
+        bool overlayGlass = false,
+        string? focusKey = null)
     {
-        var row = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
+        var primary = theme.Parse(theme.Primary);
+        var fg = overlayGlass ? Color.ParseColor("#F5F2EC") : theme.Parse(theme.TextPrimary);
+        var fill = overlayGlass ? Color.Argb(175, 12, 14, 20) : theme.Parse(theme.SurfaceElevated);
+        var border = overlayGlass ? Color.Argb(95, 255, 255, 255) : theme.Parse(theme.Border);
+
+        var normalBg = RippleRoundedBox(fill, Color.Argb(55, 255, 255, 255), Dp(ctx, 20), border, Math.Max(2, Dp(ctx, 1)));
+        var focusedBg = RippleRoundedBox(fill, Color.Argb(65, 255, 255, 255), Dp(ctx, 20), primary, Math.Max(3, Dp(ctx, 2.2f)));
+
+        var pill = new LinearLayout(ctx)
+        {
+            Orientation = Orientation.Horizontal,
+            Focusable = true,
+            Clickable = true
+        };
+        pill.SetGravity(GravityFlags.Center);
+        pill.SetPadding(Dp(ctx, 12), Dp(ctx, 7), Dp(ctx, string.IsNullOrEmpty(label) ? 12 : 14), Dp(ctx, 7));
+        pill.Background = normalBg;
+
+        var iv = new ImageView(ctx);
+        iv.SetImageDrawable(UiIcons.Create(ctx, icon, fg, 15, 2.0f));
+        pill.AddView(iv, new LinearLayout.LayoutParams(Dp(ctx, 15), Dp(ctx, 15)));
+
+        if (!string.IsNullOrEmpty(label))
+        {
+            var tv = new TextView(ctx) { Text = label, TextSize = 12f };
+            tv.SetTextColor(fg);
+            tv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+            tv.SetPadding(Dp(ctx, 6), 0, 0, 0);
+            pill.AddView(tv);
+        }
+
+        pill.FocusChange += (_, e) =>
+        {
+            pill.Background = e.HasFocus ? focusedBg : normalBg;
+            pill.Animate()?.ScaleX(e.HasFocus ? 1.04f : 1f).ScaleY(e.HasFocus ? 1.04f : 1f).SetDuration(110).Start();
+        };
+
+        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(pill, focusKey);
+        pill.Click += (_, _) => onClick();
+        return pill;
+    }
+
+    public static void StyleSwitch(Switch sw, ValleyTheme theme)
+    {
+        var primary = theme.Parse(theme.Primary);
+        var thumbOff = theme.Parse(theme.TextMuted);
+        var trackOn = Color.Argb(130, primary.R, primary.G, primary.B);
+        var trackOff = theme.Parse(theme.Border);
+
+        var states = new int[][]
+        {
+            new[] { Android.Resource.Attribute.StateChecked },
+            Array.Empty<int>()
+        };
+        sw.ThumbTintList = new ColorStateList(states, new int[] { primary.ToArgb(), thumbOff.ToArgb() });
+        sw.TrackTintList = new ColorStateList(states, new int[] { trackOn.ToArgb(), trackOff.ToArgb() });
+    }
+
+    /// <summary>
+    /// Controller-friendly single-focus ToggleRow: D-pad focuses the entire row cleanly and A / Tap toggles the Switch in place!
+    /// </summary>
+    public static LinearLayout ToggleRow(
+        Context ctx,
+        ValleyTheme theme,
+        string title,
+        string subtitle,
+        bool initial,
+        Action<bool> onChanged,
+        string? focusKey = null)
+    {
+        var primary = theme.Parse(theme.Primary);
+        var row = new LinearLayout(ctx)
+        {
+            Orientation = Orientation.Horizontal,
+            Focusable = true,
+            Clickable = true,
+            DescendantFocusability = DescendantFocusability.BlockDescendants
+        };
         row.SetGravity(GravityFlags.CenterVertical);
-        row.SetPadding(0, Dp(ctx, 8), 0, Dp(ctx, 8));
+        int hPad = Dp(ctx, 10);
+        int vPad = Dp(ctx, 10);
+        row.SetPadding(hPad, vPad, hPad, vPad);
+
+        var normalBg = RippleRoundedBox(Color.Transparent, Color.Argb(35, primary.R, primary.G, primary.B), Dp(ctx, 10));
+        var focusedBg = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), Color.Argb(45, primary.R, primary.G, primary.B), Dp(ctx, 10), primary, Math.Max(3, Dp(ctx, 2f)));
+        row.Background = normalBg;
 
         var left = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
         left.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
@@ -223,11 +460,25 @@ public static class UiKit
             left.AddView(sub);
         }
 
-        var sw = new Switch(ctx) { Checked = initial, Focusable = true };
-        sw.CheckedChange += (_, e) => onChanged(e.IsChecked);
+        var sw = new Switch(ctx)
+        {
+            Checked = initial,
+            Focusable = false,
+            Clickable = false
+        };
+        StyleSwitch(sw, theme);
 
         row.AddView(left);
         row.AddView(sw);
+
+        row.FocusChange += (_, e) => row.Background = e.HasFocus ? focusedBg : normalBg;
+        row.Click += (_, _) =>
+        {
+            sw.Checked = !sw.Checked;
+            onChanged(sw.Checked);
+        };
+
+        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(row, focusKey);
         return row;
     }
 
@@ -239,10 +490,17 @@ public static class UiKit
         float max,
         float current,
         Func<float, string> formatValue,
-        Action<float> onChanged)
+        Action<float> onChanged,
+        string? focusKey = null)
     {
+        var primary = theme.Parse(theme.Primary);
         var box = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        box.SetPadding(0, Dp(ctx, 8), 0, Dp(ctx, 8));
+        int pad = Dp(ctx, 10);
+        box.SetPadding(pad, Dp(ctx, 8), pad, Dp(ctx, 8));
+
+        var normalBg = RoundedBox(Color.Transparent, Dp(ctx, 10));
+        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 10), primary, Math.Max(3, Dp(ctx, 2f)));
+        box.Background = normalBg;
 
         var header = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
         header.SetGravity(GravityFlags.CenterVertical);
@@ -250,7 +508,7 @@ public static class UiKit
         var lbl = TitleText(ctx, theme, title, 14f);
         lbl.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
         var valTv = BodyText(ctx, theme, formatValue(current), 13f);
-        valTv.SetTextColor(theme.Parse(theme.Primary));
+        valTv.SetTextColor(primary);
         valTv.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
         header.AddView(lbl);
         header.AddView(valTv);
@@ -262,6 +520,10 @@ public static class UiKit
             Progress = (int)Math.Clamp(Math.Round((current - min) / (max - min) * 100f), 0, 100),
             Focusable = true
         };
+        seek.ProgressTintList = ColorStateList.ValueOf(primary);
+        seek.ThumbTintList = ColorStateList.ValueOf(primary);
+        seek.FocusChange += (_, e) => box.Background = e.HasFocus ? focusedBg : normalBg;
+
         var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
         sLp.TopMargin = Dp(ctx, 4);
         seek.LayoutParameters = sLp;
@@ -272,6 +534,7 @@ public static class UiKit
             valTv.Text = formatValue(val);
             onChanged(val);
         };
+        if (!string.IsNullOrEmpty(focusKey)) SetFocusKey(seek, focusKey);
         box.AddView(seek);
         return box;
     }
@@ -281,14 +544,15 @@ public static class UiKit
         var v = new View(ctx);
         v.SetBackgroundColor(theme.Parse(theme.Border));
         var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(ctx, 1)));
-        lp.TopMargin = Dp(ctx, 6);
-        lp.BottomMargin = Dp(ctx, 6);
+        lp.TopMargin = Dp(ctx, 4);
+        lp.BottomMargin = Dp(ctx, 4);
         v.LayoutParameters = lp;
         return v;
     }
 
     public static EditText InputBox(Context ctx, ValleyTheme theme, string hint, string initialValue = "", bool password = false)
     {
+        var primary = theme.Parse(theme.Primary);
         var et = new EditText(ctx)
         {
             Hint = hint,
@@ -300,23 +564,33 @@ public static class UiKit
         };
         et.SetTextColor(theme.Parse(theme.TextPrimary));
         et.SetHintTextColor(theme.Parse(theme.TextMuted));
-        et.SetPadding(Dp(ctx, 14), Dp(ctx, 12), Dp(ctx, 14), Dp(ctx, 12));
-        et.Background = RoundedBox(
-            theme.Parse(theme.SurfaceElevated),
-            Dp(ctx, 10),
-            theme.Parse(theme.Border),
-            Math.Max(1, Dp(ctx, 1)));
+        et.SetPadding(Dp(ctx, 14), Dp(ctx, 11), Dp(ctx, 14), Dp(ctx, 11));
+        var normalBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 11), theme.Parse(theme.Border), Math.Max(2, Dp(ctx, 1)));
+        var focusedBg = RoundedBox(theme.Parse(theme.SurfaceElevated), Dp(ctx, 11), primary, Math.Max(3, Dp(ctx, 2)));
+        et.Background = normalBg;
+        et.FocusChange += (_, e) => et.Background = e.HasFocus ? focusedBg : normalBg;
         return et;
     }
 
+    /// <summary>
+    /// Unclipped full-width ScrollView so glowing focus borders & elevated cards NEVER get cropped!
+    /// </summary>
     public static ScrollView ScrollContainer(Context ctx, ValleyTheme theme, out LinearLayout content)
     {
-        var scroll = new ScrollView(ctx) { FillViewport = true };
+        var scroll = new ScrollView(ctx)
+        {
+            FillViewport = true,
+            SmoothScrollingEnabled = true
+        };
+        scroll.SetClipChildren(false);
+        scroll.SetClipToPadding(false);
         scroll.SetBackgroundColor(theme.Parse(theme.Background));
 
         content = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        int pad = Dp(ctx, 16);
-        content.SetPadding(pad, pad, pad, Dp(ctx, 28));
+        content.SetClipChildren(false);
+        content.SetClipToPadding(false);
+        int hPad = Dp(ctx, 18);
+        content.SetPadding(hPad, Dp(ctx, 14), hPad, Dp(ctx, 36));
         scroll.AddView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
         return scroll;
     }
@@ -330,7 +604,7 @@ public static class UiKit
         Action<LinearLayout, Dialog> buildBody,
         ModalAction[]? actions = null,
         bool cancelable = true,
-        int maxWidthDp = 500)
+        int maxWidthDp = 520)
     {
         var theme = ThemeService.Active;
         var dlg = new Dialog(activity);
@@ -339,7 +613,7 @@ public static class UiKit
         dlg.SetCanceledOnTouchOutside(cancelable);
 
         var backdrop = new FrameLayout(activity);
-        backdrop.SetBackgroundColor(Color.Argb(195, 0, 0, 0));
+        backdrop.SetBackgroundColor(Color.Argb(205, 0, 0, 0));
         int outerPad = Dp(activity, 20);
         backdrop.SetPadding(outerPad, outerPad, outerPad, outerPad);
         if (cancelable)
@@ -350,11 +624,13 @@ public static class UiKit
             Orientation = Orientation.Vertical,
             Clickable = true
         };
+        card.SetClipChildren(false);
+        card.SetClipToPadding(false);
         card.Background = RoundedBox(
             theme.Parse(theme.Surface),
             Dp(activity, 18),
             theme.Parse(theme.Border),
-            Math.Max(1, Dp(activity, 1.2f)));
+            Math.Max(2, Dp(activity, 1.2f)));
         int p = Dp(activity, 20);
         card.SetPadding(p, p, p, p);
 
@@ -374,29 +650,22 @@ public static class UiKit
 
         if (cancelable)
         {
-            var closeBtn = new TextView(activity)
-            {
-                Text = "✕",
-                TextSize = 14f,
-                Gravity = GravityFlags.Center,
-                Clickable = true,
-                Focusable = true
-            };
-            closeBtn.SetTextColor(theme.Parse(theme.TextSecondary));
-            closeBtn.Background = RippleRoundedBox(theme.Parse(theme.SurfaceElevated), Color.Argb(45, 255, 255, 255), Dp(activity, 16));
-            closeBtn.LayoutParameters = new LinearLayout.LayoutParams(Dp(activity, 32), Dp(activity, 32));
-            closeBtn.Click += (_, _) => dlg.Dismiss();
+            var closeBtn = IconChipButton(activity, theme, UiIconKind.Close, null, () => dlg.Dismiss());
             header.AddView(closeBtn);
         }
         card.AddView(header);
         card.AddView(Divider(activity, theme));
 
-        // Scrollable body
+        // Scrollable body (unclipped!)
         var scroll = new ScrollView(activity);
+        scroll.SetClipChildren(false);
+        scroll.SetClipToPadding(false);
         var scrollLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
         scroll.LayoutParameters = scrollLp;
         var body = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-        body.SetPadding(0, Dp(activity, 6), 0, Dp(activity, 6));
+        body.SetClipChildren(false);
+        body.SetClipToPadding(false);
+        body.SetPadding(Dp(activity, 4), Dp(activity, 8), Dp(activity, 4), Dp(activity, 8));
         buildBody(body, dlg);
         scroll.AddView(body);
         card.AddView(scroll);
@@ -405,6 +674,8 @@ public static class UiKit
         if (actions != null && actions.Length > 0)
         {
             var footer = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+            footer.SetClipChildren(false);
+            footer.SetClipToPadding(false);
             footer.SetGravity(GravityFlags.End | GravityFlags.CenterVertical);
             var fLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
             fLp.TopMargin = Dp(activity, 14);
@@ -441,7 +712,6 @@ public static class UiKit
             dlg.Window.SetBackgroundDrawable(new ColorDrawable(Color.Transparent));
             dlg.Window.SetLayout(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent);
             dlg.Window.ClearFlags(WindowManagerFlags.DimBehind);
-            // Keep exclusive fullscreen even while modal is open!
             if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.R)
             {
                 dlg.Window.SetDecorFitsSystemWindows(false);
@@ -450,22 +720,20 @@ public static class UiKit
             }
         }
 
-        // Smooth rise-up + scale-in modal entrance
         card.Alpha = 0f;
-        card.ScaleX = 0.94f;
-        card.ScaleY = 0.94f;
-        card.TranslationY = Dp(activity, 18);
+        card.ScaleX = 0.95f;
+        card.ScaleY = 0.95f;
+        card.TranslationY = Dp(activity, 16);
         dlg.Show();
         card.Animate()
             ?.Alpha(1f).ScaleX(1f).ScaleY(1f).TranslationY(0f)
-            .SetDuration(200)
+            .SetDuration(190)
             .SetInterpolator(new DecelerateInterpolator(1.8f))
             .Start();
 
-        // Constrain max height dynamically after layout if very tall
         scroll.Post(() =>
         {
-            int maxBodyH = (int)(screenH * 0.60f);
+            int maxBodyH = (int)(screenH * 0.62f);
             if (scroll.Height > maxBodyH)
             {
                 var lp = scroll.LayoutParameters!;
@@ -536,30 +804,42 @@ public static class UiKit
                 for (int i = 0; i < options.Count; i++)
                 {
                     var opt = options[i];
-                    var tile = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+                    var tile = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
+                    tile.SetGravity(GravityFlags.CenterVertical);
                     int tp = Dp(activity, 13);
                     tile.SetPadding(tp, tp, tp, tp);
-                    AttachInteractiveLift(tile, theme, radiusDp: 12f, elevatedSurface: opt.Highlight);
+                    AttachInteractiveLift(tile, theme, radiusDp: 12f, elevatedSurface: opt.Highlight, highlightedBorder: opt.Highlight);
                     var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                     lp.BottomMargin = Dp(activity, 8);
                     tile.LayoutParameters = lp;
 
+                    if (opt.Icon.HasValue)
+                    {
+                        var badge = IconBadge(activity, opt.Icon.Value, opt.Highlight ? theme.Parse(theme.Primary) : theme.Parse(theme.TextSecondary), 34, 17);
+                        ((LinearLayout.LayoutParams)badge.LayoutParameters!).RightMargin = Dp(activity, 12);
+                        tile.AddView(badge);
+                    }
+
+                    var col = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+                    col.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                     var tTv = TitleText(activity, theme, opt.Title, 14.5f);
                     if (opt.Highlight) tTv.SetTextColor(theme.Parse(theme.Primary));
-                    tile.AddView(tTv);
+                    col.AddView(tTv);
                     if (!string.IsNullOrWhiteSpace(opt.Subtitle))
                     {
                         var sTv = BodyText(activity, theme, opt.Subtitle, 12f);
                         sTv.SetPadding(0, Dp(activity, 2), 0, 0);
-                        tile.AddView(sTv);
+                        col.AddView(sTv);
                     }
+                    tile.AddView(col);
+
                     tile.Click += (_, _) =>
                     {
                         dlg.Dismiss();
                         opt.OnClick();
                     };
                     body.AddView(tile);
-                    AnimateRiseUp(tile, i, stepDelayMs: 22, travelDp: 14f);
+                    AnimateRiseUp(tile, i, stepDelayMs: 20, travelDp: 12f);
                 }
             });
     }
@@ -594,6 +874,8 @@ public static class UiKit
                     Progress = 0,
                     Indeterminate = true
                 };
+                barRef.ProgressTintList = ColorStateList.ValueOf(theme.Parse(theme.Primary));
+                barRef.IndeterminateTintList = ColorStateList.ValueOf(theme.Parse(theme.Primary));
                 var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                 bLp.TopMargin = Dp(activity, 14);
                 barRef.LayoutParameters = bLp;

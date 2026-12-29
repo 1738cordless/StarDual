@@ -9,13 +9,10 @@ using ValleyDuo.Services;
 namespace ValleyDuo.UI;
 
 /// <summary>
-/// Overhauled Settings screen:
-/// - In-App Updates (1738cordless/StarDual + SMAPI + Essential Pack)
-/// - Built-in SteamGridDB Artwork Scraper (Hero Background & Marquee Logo)
-/// - Game Files & Steam Account
-/// - Controls & Touch Fixes
-/// - Performance & SMAPI Runtime
-/// - Animated 2-Column OLED & Clean Theme Picker Grid
+/// Overhauled Settings screen (v0.6):
+/// - Unclipped GridRow layouts everywhere (zero cropped borders)
+/// - Deterministic FocusKeys + preserveState on EVERY theme switch & option click (ZERO cursor teleporting!)
+/// - Crisp custom vector icons & single-focus controller-friendly ToggleRows
 /// </summary>
 public static class SettingsView
 {
@@ -34,35 +31,32 @@ public static class SettingsView
             $"Package: {AppPaths.PackageId} (isolated from Cinderbox)\nUpdate source: github.com/{AppUpdaterService.AppRepoOwner}/{AppUpdaterService.AppRepoName}",
             12f));
 
-        var updBtnRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var uLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        uLp.TopMargin = UiKit.Dp(activity, 12);
-        updBtnRow.LayoutParameters = uLp;
+        var updBtnRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)updBtnRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 10);
 
-        updBtnRow.AddView(UiKit.PrimaryButton(activity, theme, "Check App Update", () => activity.CheckForAppUpdateInteractive()));
-        var smapiUpdBtn = UiKit.SecondaryButton(activity, theme, $"SMAPI ({cfg.InstalledSmapiVersion})", () => activity.CheckAndUpdateSmapiInteractive());
+        updBtnRow.AddView(UiKit.PrimaryButton(activity, theme, "Check App Update", () => activity.CheckForAppUpdateInteractive(), icon: UiIconKind.Refresh, focusKey: "set:upd_app"));
+        var smapiUpdBtn = UiKit.SecondaryButton(activity, theme, $"SMAPI ({cfg.InstalledSmapiVersion})", () => activity.CheckAndUpdateSmapiInteractive(), focusKey: "set:upd_smapi");
         var slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
         slp.LeftMargin = UiKit.Dp(activity, 8);
         smapiUpdBtn.LayoutParameters = slp;
         updBtnRow.AddView(smapiUpdBtn);
-        updCard.AddView(updBtnRow);
 
-        var packRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        pLp.TopMargin = UiKit.Dp(activity, 8);
-        packRow.LayoutParameters = pLp;
-        packRow.AddView(UiKit.SecondaryButton(activity, theme, $"Essential Pack ({cfg.InstalledPackVersion})", () => activity.CheckAndUpdateEssentialPackInteractive()));
-        updCard.AddView(packRow);
+        var packBtn = UiKit.SecondaryButton(activity, theme, $"Pack ({cfg.InstalledPackVersion})", () => activity.CheckAndUpdateEssentialPackInteractive(), focusKey: "set:upd_pack");
+        var plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
+        plp.LeftMargin = UiKit.Dp(activity, 8);
+        packBtn.LayoutParameters = plp;
+        updBtnRow.AddView(packBtn);
+        updCard.AddView(updBtnRow);
 
         updCard.AddView(UiKit.Divider(activity, theme));
         updCard.AddView(UiKit.ToggleRow(activity, theme, "Check for App Updates on Launch", "Automatically notify when a new release is posted to GitHub.", cfg.CheckAppUpdatesOnLaunch, v =>
         {
             cfg.CheckAppUpdatesOnLaunch = v; ConfigManager.Save();
-        }));
+        }, focusKey: "set:tog_autoupd"));
         updCard.AddView(UiKit.ToggleRow(activity, theme, "Include Pre-release Builds", "Opt in to beta/pre-release APK updates from GitHub.", cfg.IncludePrereleaseUpdates, v =>
         {
             cfg.IncludePrereleaseUpdates = v; ConfigManager.Save();
-        }));
+        }, focusKey: "set:tog_pre"));
         root.AddView(updCard);
         UiKit.AnimateRiseUp(updCard, animIdx++);
 
@@ -76,12 +70,9 @@ public static class SettingsView
             $"Marquee Logo: {(SteamGridDbService.HasMarqueeArtwork ? "Saved" : "Clean title")}",
             12.5f));
 
-        var artBtns = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var abLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        abLp.TopMargin = UiKit.Dp(activity, 10);
-        artBtns.LayoutParameters = abLp;
-
-        artBtns.AddView(UiKit.PrimaryButton(activity, theme, "Scrape & Pick Artwork", () => activity.OpenSteamGridDbModal()));
+        var artBtns = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)artBtns.LayoutParameters!).TopMargin = UiKit.Dp(activity, 8);
+        artBtns.AddView(UiKit.PrimaryButton(activity, theme, "Scrape & Pick Artwork", () => activity.OpenSteamGridDbModal(), icon: UiIconKind.Artwork, focusKey: "set:art_scrape"));
 
         if (SteamGridDbService.HasHeroArtwork || SteamGridDbService.HasMarqueeArtwork)
         {
@@ -90,8 +81,8 @@ public static class SettingsView
                 SteamGridDbService.ClearArtwork();
                 activity.RefreshLauncherSecondScreen();
                 activity.ShowToast("Artwork reset to default.");
-                activity.RefreshCurrentTab();
-            }, danger: true);
+                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "set:art_scrape");
+            }, danger: true, focusKey: "set:art_clear");
             var clLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             clLp.LeftMargin = UiKit.Dp(activity, 8);
             clearBtn.LayoutParameters = clLp;
@@ -111,11 +102,12 @@ public static class SettingsView
                 cfg.EnableLauncherSecondScreen = v;
                 ConfigManager.Save();
                 activity.RefreshLauncherSecondScreen();
-            }));
+            },
+            focusKey: "set:tog_secondscreen"));
         root.AddView(artCard);
         UiKit.AnimateRiseUp(artCard, animIdx++);
 
-        // 3. Appearance & Overhauled OLED + Clean Themes Grid
+        // 3. Appearance & Overhauled OLED + Clean Themes Grid (ZERO teleporting when selecting!)
         root.AddView(UiKit.SectionHeader(activity, theme, "Appearance & Themes"));
         var themeCard = UiKit.Card(activity, theme, 16);
         themeCard.AddView(UiKit.BodyText(activity, theme, $"True-black OLED palettes for AMOLED handhelds plus clean & daylight styles. Editable JSON in {AppPaths.Themes}", 12f, muted: true));
@@ -126,15 +118,13 @@ public static class SettingsView
 
         if (oledThemes.Count > 0)
         {
-            var sub = UiKit.SectionHeader(activity, theme, "OLED True Black", topMarginDp: 12);
-            themeCard.AddView(sub);
+            themeCard.AddView(UiKit.SectionHeader(activity, theme, "OLED True Black", topMarginDp: 12));
             BuildThemeGrid(activity, theme, themeCard, oledThemes, cfg.ActiveThemeId);
         }
 
         if (otherThemes.Count > 0)
         {
-            var sub = UiKit.SectionHeader(activity, theme, "Clean & Daylight", topMarginDp: 14);
-            themeCard.AddView(sub);
+            themeCard.AddView(UiKit.SectionHeader(activity, theme, "Clean & Daylight", topMarginDp: 12));
             BuildThemeGrid(activity, theme, themeCard, otherThemes, cfg.ActiveThemeId);
         }
         root.AddView(themeCard);
@@ -150,22 +140,19 @@ public static class SettingsView
             $"Steam Account: {(string.IsNullOrWhiteSpace(cfg.SteamAccountName) ? "Not signed in" : cfg.SteamAccountName)}",
             12.5f));
 
-        var stBtns = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        stLp.TopMargin = UiKit.Dp(activity, 10);
-        stBtns.LayoutParameters = stLp;
-
+        var stBtns = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)stBtns.LayoutParameters!).TopMargin = UiKit.Dp(activity, 8);
         stBtns.AddView(UiKit.PrimaryButton(activity, theme,
             SteamAuthService.IsSignedIn ? "Download / Verify PC Files" : "Sign in with Steam",
             () =>
             {
                 if (SteamAuthService.IsSignedIn) activity.OpenSteamGameDownloadFlow();
                 else activity.OpenSteamSignInDialog();
-            }));
+            }, icon: UiIconKind.Gamepad, focusKey: "set:steam_main"));
 
         if (AppPaths.HasCinderboxGameFiles)
         {
-            var imp = UiKit.SecondaryButton(activity, theme, "Import Cinderbox", () => activity.PromptImportFromCinderbox());
+            var imp = UiKit.SecondaryButton(activity, theme, "Import Cinderbox", () => activity.PromptImportFromCinderbox(), icon: UiIconKind.Folder, focusKey: "set:imp_cb");
             var ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             ilp.LeftMargin = UiKit.Dp(activity, 8);
             imp.LayoutParameters = ilp;
@@ -173,12 +160,8 @@ public static class SettingsView
         }
         steamCard.AddView(stBtns);
 
-        var stRow2 = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var st2Lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        st2Lp.TopMargin = UiKit.Dp(activity, 8);
-        stRow2.LayoutParameters = st2Lp;
-
-        stRow2.AddView(UiKit.SecondaryButton(activity, theme, "Import Folder / microSD", () => activity.PromptImportGameFilesFolder()));
+        var stRow2 = UiKit.GridRow(activity, bottomMarginDp: 2);
+        stRow2.AddView(UiKit.SecondaryButton(activity, theme, "Import Folder / microSD", () => activity.PromptImportGameFilesFolder(), icon: UiIconKind.Folder, focusKey: "set:imp_dir"));
 
         if (SteamAuthService.IsSignedIn)
         {
@@ -187,8 +170,8 @@ public static class SettingsView
                 SteamAuthService.SignOut();
                 activity.RefreshLauncherSecondScreen();
                 activity.ShowToast("Signed out of Steam.");
-                activity.RefreshCurrentTab();
-            }, danger: true);
+                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "set:steam_main");
+            }, danger: true, focusKey: "set:steam_out");
             var soLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             soLp.LeftMargin = UiKit.Dp(activity, 8);
             signOutBtn.LayoutParameters = soLp;
@@ -198,16 +181,13 @@ public static class SettingsView
         root.AddView(steamCard);
         UiKit.AnimateRiseUp(steamCard, animIdx++);
 
-        // 5. Controls & Fixes (full Cinderbox control parity + enhancements)
+        // 5. Controls & Fixes
         root.AddView(UiKit.SectionHeader(activity, theme, "Controls & Touch Fixes"));
         var ctrlCard = UiKit.Card(activity, theme, 16);
         ctrlCard.AddView(UiKit.BodyText(activity, theme, "Control Style (synced live with CinderTap & Virtual Joypad):", 12.5f));
 
-        var styleRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var srLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        srLp.TopMargin = UiKit.Dp(activity, 8);
-        srLp.BottomMargin = UiKit.Dp(activity, 8);
-        styleRow.LayoutParameters = srLp;
+        var styleRow = UiKit.GridRow(activity, bottomMarginDp: 6);
+        ((LinearLayout.LayoutParams)styleRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 6);
 
         foreach (var (id, label) in new[]
         {
@@ -218,15 +198,16 @@ public static class SettingsView
         })
         {
             bool sel = string.Equals(cfg.ControlStyle, id, StringComparison.OrdinalIgnoreCase);
+            var fk = $"set:ctrl_{id}";
             var btn = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => { })
+                ? UiKit.PrimaryButton(activity, theme, label, () => { }, focusKey: fk)
                 : UiKit.SecondaryButton(activity, theme, label, () =>
                 {
                     cfg.ControlStyle = id;
                     cfg.ShowVirtualJoypad = id is "VirtualJoypad" or "Hybrid";
                     ConfigManager.Save();
-                    activity.RefreshCurrentTab();
-                });
+                    activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk);
+                }, focusKey: fk);
             var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
             lp.RightMargin = UiKit.Dp(activity, 6);
             btn.LayoutParameters = lp;
@@ -236,34 +217,34 @@ public static class SettingsView
         }
         ctrlCard.AddView(styleRow);
 
-        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Auto-Hide Joypad with Physical Controller", "Hides on-screen stick & buttons the moment a handheld gamepad is pressed.", cfg.AutoHideJoypadWithController, v => { cfg.AutoHideJoypadWithController = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Auto-Hide Joypad with Physical Controller", "Hides on-screen stick & buttons the moment a handheld gamepad is pressed.", cfg.AutoHideJoypadWithController, v => { cfg.AutoHideJoypadWithController = v; ConfigManager.Save(); }, focusKey: "set:tog_autohide"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
-        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joystick Sensitivity", 0.5f, 2.0f, cfg.JoystickSensitivity, v => $"{v:F2}x", v => { cfg.JoystickSensitivity = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joystick Sensitivity", 0.5f, 2.0f, cfg.JoystickSensitivity, v => $"{v:F2}x", v => { cfg.JoystickSensitivity = v; ConfigManager.Save(); }, focusKey: "set:sl_sens"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
-        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joypad Opacity", 0.2f, 1.0f, cfg.JoypadOpacity, v => $"{(int)(v * 100)}%", v => { cfg.JoypadOpacity = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joypad Opacity", 0.2f, 1.0f, cfg.JoypadOpacity, v => $"{(int)(v * 100)}%", v => { cfg.JoypadOpacity = v; ConfigManager.Save(); }, focusKey: "set:sl_opac"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
-        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Hold-to-Split & Attach/Detach Bait", "Long-press an inventory slot to split stacks or attach bait/tackle (same-slot guarded).", cfg.EnableHoldToSplit, v => { cfg.EnableHoldToSplit = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Hold-to-Split & Attach/Detach Bait", "Long-press an inventory slot to split stacks or attach bait/tackle (same-slot guarded).", cfg.EnableHoldToSplit, v => { cfg.EnableHoldToSplit = v; ConfigManager.Save(); }, focusKey: "set:tog_split"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
-        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Pinch-to-Zoom", "Use two-finger pinch gestures to adjust zoom and Carpenter build view.", cfg.EnablePinchZoom, v => { cfg.EnablePinchZoom = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Pinch-to-Zoom", "Use two-finger pinch gestures to adjust zoom and Carpenter build view.", cfg.EnablePinchZoom, v => { cfg.EnablePinchZoom = v; ConfigManager.Save(); }, focusKey: "set:tog_pinch"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
-        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Back Button Closes Menus", "Routes Android Back / predictive back gesture to Escape instead of closing the game.", cfg.BackButtonClosesMenu, v => { cfg.BackButtonClosesMenu = v; ConfigManager.Save(); }));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Back Button Closes Menus", "Routes Android Back / predictive back gesture to Escape instead of closing the game.", cfg.BackButtonClosesMenu, v => { cfg.BackButtonClosesMenu = v; ConfigManager.Save(); }, focusKey: "set:tog_back"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
-        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Immersive Cutout Fullscreen", "Extend the launcher & game canvas across camera notches and rounded edges.", cfg.EnableFullscreenCutout, v => { cfg.EnableFullscreenCutout = v; ConfigManager.Save(); activity.ApplyImmersiveFullscreen(); }));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Immersive Cutout Fullscreen", "Extend the launcher & game canvas across camera notches and rounded edges.", cfg.EnableFullscreenCutout, v => { cfg.EnableFullscreenCutout = v; ConfigManager.Save(); activity.ApplyImmersiveFullscreen(); }, focusKey: "set:tog_cutout"));
         root.AddView(ctrlCard);
         UiKit.AnimateRiseUp(ctrlCard, animIdx++);
 
         // 6. Performance & SMAPI Runtime
         root.AddView(UiKit.SectionHeader(activity, theme, "SMAPI & Performance"));
         var perfCard = UiKit.Card(activity, theme, 16);
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Raw File Cache", "Persist decoded PNG/JSON assets across invalidations for dramatically faster load times.", cfg.UseRawFileCache, v => { cfg.UseRawFileCache = v; ConfigManager.Save(); }));
+        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Raw File Cache", "Persist decoded PNG/JSON assets across invalidations for dramatically faster load times.", cfg.UseRawFileCache, v => { cfg.UseRawFileCache = v; ConfigManager.Save(); }, focusKey: "set:tog_raw"));
         perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Animal Processing", "Reduces farm tick spikes on large ranches.", cfg.OptimizedAnimalProcessing, v => { cfg.OptimizedAnimalProcessing = v; ConfigManager.Save(); }));
+        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Animal Processing", "Reduces farm tick spikes on large ranches.", cfg.OptimizedAnimalProcessing, v => { cfg.OptimizedAnimalProcessing = v; ConfigManager.Save(); }, focusKey: "set:tog_anim"));
         perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Delayed Actions", "Smooths out multi-mod tick scheduling.", cfg.OptimizedDelayedActions, v => { cfg.OptimizedDelayedActions = v; ConfigManager.Save(); }));
+        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Optimized Delayed Actions", "Smooths out multi-mod tick scheduling.", cfg.OptimizedDelayedActions, v => { cfg.OptimizedDelayedActions = v; ConfigManager.Save(); }, focusKey: "set:tog_delay"));
         perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "SMAPI Event Profiling", "Log mod event handlers exceeding 4ms to SMAPI-latest.txt (diagnostics).", cfg.EnableEventProfiling, v => { cfg.EnableEventProfiling = v; ConfigManager.Save(); }));
+        perfCard.AddView(UiKit.ToggleRow(activity, theme, "SMAPI Event Profiling", "Log mod event handlers exceeding 4ms to SMAPI-latest.txt (diagnostics).", cfg.EnableEventProfiling, v => { cfg.EnableEventProfiling = v; ConfigManager.Save(); }, focusKey: "set:tog_prof"));
         perfCard.AddView(UiKit.Divider(activity, theme));
-        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Performance Metrics Logging", "Record frame time & memory snapshots every 60s.", cfg.PerformanceLogging, v => { cfg.PerformanceLogging = v; ConfigManager.Save(); }));
+        perfCard.AddView(UiKit.ToggleRow(activity, theme, "Performance Metrics Logging", "Record frame time & memory snapshots every 60s.", cfg.PerformanceLogging, v => { cfg.PerformanceLogging = v; ConfigManager.Save(); }, focusKey: "set:tog_perf"));
         root.AddView(perfCard);
         UiKit.AnimateRiseUp(perfCard, animIdx++);
 
@@ -279,11 +260,7 @@ public static class SettingsView
     {
         for (int i = 0; i < themes.Count; i += 2)
         {
-            var row = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-            var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-            rLp.BottomMargin = UiKit.Dp(activity, 8);
-            row.LayoutParameters = rLp;
-
+            var row = UiKit.GridRow(activity, bottomMarginDp: 4);
             for (int col = 0; col < 2; col++)
             {
                 int idx = i + col;
@@ -297,32 +274,29 @@ public static class SettingsView
 
                 var t = themes[idx];
                 bool selected = t.Id.Equals(activeId, StringComparison.OrdinalIgnoreCase);
+                var focusKey = $"theme:{t.Id}";
 
-                var tile = new LinearLayout(activity) { Orientation = Orientation.Vertical };
-                int pad = UiKit.Dp(activity, 12);
-                tile.SetPadding(pad, pad, pad, pad);
-                UiKit.AttachInteractiveLift(tile, activeTheme, radiusDp: 12f, elevatedSurface: selected);
-                if (selected)
+                var tile = new LinearLayout(activity)
                 {
-                    tile.Background = UiKit.RippleRoundedBox(
-                        activeTheme.Parse(activeTheme.SurfaceElevated),
-                        Color.Argb(50, 229, 162, 67),
-                        UiKit.Dp(activity, 12),
-                        activeTheme.Parse(activeTheme.Primary),
-                        Math.Max(2, UiKit.Dp(activity, 1.8f)));
-                }
+                    Orientation = Orientation.Vertical,
+                    DescendantFocusability = DescendantFocusability.BlockDescendants
+                };
+                int pad = UiKit.Dp(activity, 13);
+                tile.SetPadding(pad, pad, pad, pad);
+                UiKit.AttachInteractiveLift(tile, activeTheme, radiusDp: 13f, elevatedSurface: selected, highlightedBorder: selected);
+                UiKit.SetFocusKey(tile, focusKey);
 
                 var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f);
-                if (col == 0) tLp.RightMargin = UiKit.Dp(activity, 8);
+                if (col == 0) tLp.RightMargin = UiKit.Dp(activity, 10);
                 tile.LayoutParameters = tLp;
 
-                // Mini palette preview dots (Background, Surface, Primary, Secondary)
+                // Mini palette preview dots
                 var swatchRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
                 swatchRow.SetGravity(GravityFlags.CenterVertical);
                 foreach (var hex in new[] { t.Background, t.SurfaceElevated, t.Primary, t.Secondary })
                 {
                     var dot = new View(activity);
-                    dot.Background = UiKit.RoundedBox(t.Parse(hex), UiKit.Dp(activity, 8), activeTheme.Parse(activeTheme.Border), 1);
+                    dot.Background = UiKit.RoundedBox(t.Parse(hex), UiKit.Dp(activity, 8), activeTheme.Parse(activeTheme.Border), 2);
                     var dLp = new LinearLayout.LayoutParams(UiKit.Dp(activity, 16), UiKit.Dp(activity, 16));
                     dLp.RightMargin = UiKit.Dp(activity, 5);
                     dot.LayoutParameters = dLp;
@@ -339,23 +313,25 @@ public static class SettingsView
                 }
                 tile.AddView(swatchRow);
 
-                var nameTv = UiKit.TitleText(activity, activeTheme, t.Name, 13.5f);
+                var nameTv = UiKit.TitleText(activity, activeTheme, t.Name, 14f);
                 nameTv.SetPadding(0, UiKit.Dp(activity, 8), 0, UiKit.Dp(activity, 2));
                 tile.AddView(nameTv);
 
                 var descTv = UiKit.BodyText(activity, activeTheme, t.Description, 11f, muted: true);
                 descTv.SetMaxLines(2);
+                descTv.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
                 tile.AddView(descTv);
 
                 tile.Click += (_, _) =>
                 {
                     ConfigManager.Current.ActiveThemeId = t.Id;
                     ConfigManager.Save();
-                    activity.RebuildShellUi();
+                    // Preserve exact scrollY & keep focus right on this theme tile — ZERO teleporting!
+                    activity.RebuildShellUi(preserveState: true, explicitFocusKey: focusKey);
                 };
 
                 row.AddView(tile);
-                UiKit.AnimateRiseUp(tile, idx, stepDelayMs: 24, travelDp: 16f);
+                UiKit.AnimateRiseUp(tile, idx, stepDelayMs: 22, travelDp: 14f);
             }
 
             container.AddView(row);

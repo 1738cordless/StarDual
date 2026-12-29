@@ -54,7 +54,9 @@ public sealed class SteamDownloadService
         "xTile.dll",
         "BmFont.dll",
         "Lidgren.Network.dll",
-        "MonoGame.Framework.dll",
+        "System.Data.HashFunction.xxHash.dll",
+        "System.Data.HashFunction.Interfaces.dll",
+        "System.Data.HashFunction.Core.dll",
         "Stardew Valley.deps.json"
     };
 

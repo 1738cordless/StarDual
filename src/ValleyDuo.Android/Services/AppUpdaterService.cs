@@ -335,9 +335,14 @@ public static class AppUpdaterService
     }
 
     /// <summary>
-    /// Launches Android's system package installer for a verified local APK using FileProvider.
+    /// Installs a verified local APK cleanly via Android's native PackageInstaller Session API.
+    /// NEVER sends ACTION_VIEW, so third-party file explorers can never hijack the update!
     /// </summary>
-    public static void LaunchApkInstaller(Activity activity, string apkPath)
+    public static async Task InstallApkViaSessionAsync(
+        Activity activity,
+        string apkPath,
+        Action<string>? onStatus = null,
+        Action<string>? onError = null)
     {
         if (!File.Exists(apkPath))
             throw new FileNotFoundException("Update APK not found.", apkPath);
@@ -348,14 +353,99 @@ public static class AppUpdaterService
             return;
         }
 
-        var javaFile = new Java.IO.File(apkPath);
-        var contentUri = FileProvider.GetUriForFile(activity, AppPaths.FileProviderAuthority, javaFile);
+        var pm = activity.PackageManager ?? throw new InvalidOperationException("PackageManager unavailable.");
+        var installer = pm.PackageInstaller;
+        var fileInfo = new FileInfo(apkPath);
 
-        var intent = new Intent(Intent.ActionView);
-        intent.SetDataAndType(contentUri, "application/vnd.android.package-archive");
-        intent.AddFlags(ActivityFlags.GrantReadUriPermission);
-        intent.AddFlags(ActivityFlags.NewTask);
-        activity.StartActivity(intent);
+        var sessionParams = new PackageInstaller.SessionParams(PackageInstallMode.FullInstall);
+        sessionParams.SetSize(fileInfo.Length);
+        sessionParams.SetAppPackageName(activity.PackageName);
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.S)
+        {
+            sessionParams.SetRequireUserAction((int)PackageInstallUserAction.NotRequired);
+        }
+
+        onStatus?.Invoke("Preparing system installer...");
+        int sessionId = installer.CreateSession(sessionParams);
+        using var session = installer.OpenSession(sessionId);
+
+        await Task.Run(() =>
+        {
+            using var dst = session.OpenWrite("valleyduo-update.apk", 0, fileInfo.Length);
+            using var src = File.OpenRead(apkPath);
+            src.CopyTo(dst);
+            session.Fsync(dst);
+        });
+
+        string action = $"{activity.PackageName}.ACTION_INSTALL_RESULT_{sessionId}";
+        var receiver = new SessionInstallReceiver(activity, action, onError);
+        var filter = new IntentFilter(action);
+        if (Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu)
+            activity.RegisterReceiver(receiver, filter, ReceiverFlags.NotExported);
+        else
+            activity.RegisterReceiver(receiver, filter);
+
+        var callbackIntent = new Intent(action);
+        callbackIntent.SetPackage(activity.PackageName);
+        var flags = PendingIntentFlags.UpdateCurrent |
+                    (Build.VERSION.SdkInt >= BuildVersionCodes.S ? PendingIntentFlags.Mutable : 0);
+        var pending = PendingIntent.GetBroadcast(activity, sessionId, callbackIntent, flags)!;
+
+        onStatus?.Invoke("Opening system update confirmation...");
+        session.Commit(pending.IntentSender);
+    }
+
+    private sealed class SessionInstallReceiver : BroadcastReceiver
+    {
+        private readonly Activity _activity;
+        private readonly string _action;
+        private readonly Action<string>? _onError;
+
+        public SessionInstallReceiver(Activity activity, string action, Action<string>? onError)
+        {
+            _activity = activity;
+            _action = action;
+            _onError = onError;
+        }
+
+        public override void OnReceive(Context? context, Intent? intent)
+        {
+            if (intent == null || intent.Action != _action) return;
+
+            int status = intent.GetIntExtra(PackageInstaller.ExtraStatus, (int)PackageInstallStatus.Failure);
+            string msg = intent.GetStringExtra(PackageInstaller.ExtraStatusMessage) ?? "";
+
+            if (status == (int)PackageInstallStatus.PendingUserAction)
+            {
+                var confirmIntent = Build.VERSION.SdkInt >= BuildVersionCodes.Tiramisu
+                    ? intent.GetParcelableExtra(Intent.ExtraIntent, Java.Lang.Class.FromType(typeof(Intent))) as Intent
+                    : intent.GetParcelableExtra(Intent.ExtraIntent) as Intent;
+
+                if (confirmIntent != null)
+                {
+                    confirmIntent.AddFlags(ActivityFlags.NewTask);
+                    _activity.RunOnUiThread(() =>
+                    {
+                        try { _activity.StartActivity(confirmIntent); }
+                        catch (Exception ex) { _onError?.Invoke($"Could not open system installer: {ex.Message}"); }
+                    });
+                }
+                return;
+            }
+
+            try { _activity.UnregisterReceiver(this); } catch { }
+
+            if (status == (int)PackageInstallStatus.Success)
+            {
+                _activity.RunOnUiThread(() =>
+                    Android.Widget.Toast.MakeText(_activity, "Valley Duo updated!", Android.Widget.ToastLength.Short)?.Show());
+            }
+            else if (status != (int)PackageInstallStatus.FailureAborted)
+            {
+                _activity.RunOnUiThread(() =>
+                    _onError?.Invoke(string.IsNullOrWhiteSpace(msg) ? $"Install failed (code {status})." : msg));
+            }
+        }
     }
 
     public static async Task DownloadFileWithProgressAsync(

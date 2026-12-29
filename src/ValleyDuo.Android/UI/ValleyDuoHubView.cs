@@ -58,10 +58,8 @@ public static class ValleyDuoHubView
         pillRow.AddView(statePill);
         statusCard.AddView(pillRow);
 
-        var btnRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        brLp.TopMargin = UiKit.Dp(activity, 12);
-        btnRow.LayoutParameters = brLp;
+        var btnRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)btnRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 10);
 
         btnRow.AddView(UiKit.PrimaryButton(activity, theme, modEnabled ? "Disable Companion" : "Enable Companion", () =>
         {
@@ -75,15 +73,15 @@ public static class ValleyDuoHubView
                 var vd = mods.Find(m => m.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase));
                 if (vd != null) ModManagerService.ToggleModEnabled(vd);
             }
-            activity.RefreshCurrentTab();
-        }));
+            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:toggle_mod");
+        }, focusKey: "duo:toggle_mod"));
 
         var repairBtn = UiKit.SecondaryButton(activity, theme, "Repair Bundled Mod", () =>
         {
             SetupService.InstallBundledValleyDuoMod(activity.Assets!, preserveConfig: true);
             activity.ShowToast("Bundled Valley Duo v1.4.0 restored (settings preserved).");
-            activity.RefreshCurrentTab();
-        });
+            activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:repair");
+        }, icon: UiIconKind.Refresh, focusKey: "duo:repair");
         var rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
         rLp.LeftMargin = UiKit.Dp(activity, 8);
         repairBtn.LayoutParameters = rLp;
@@ -114,10 +112,8 @@ public static class ValleyDuoHubView
         root.AddView(UiKit.SectionHeader(activity, theme, "Second Screen Colours"));
         var colCard = UiKit.Card(activity, theme, 16);
         colCard.AddView(UiKit.BodyText(activity, theme, "Choose how the bottom screen matches your interface & recolour mods (only affects Display 2):", 12.5f));
-        var colourRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var crLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        crLp.TopMargin = UiKit.Dp(activity, 10);
-        colourRow.LayoutParameters = crLp;
+        var colourRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)colourRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 8);
 
         foreach (var (val, label) in new[]
         {
@@ -128,14 +124,15 @@ public static class ValleyDuoHubView
         })
         {
             bool sel = string.Equals(cfg.Colours, val, StringComparison.OrdinalIgnoreCase);
+            var fk = $"duo:col_{val}";
             var btn = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => { })
+                ? UiKit.PrimaryButton(activity, theme, label, () => { }, focusKey: fk)
                 : UiKit.SecondaryButton(activity, theme, label, () =>
                 {
                     cfg.Colours = val;
                     ConfigManager.SaveModConfig(cfg);
-                    activity.RefreshCurrentTab();
-                });
+                    activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk);
+                }, focusKey: fk);
             var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
             lp.RightMargin = UiKit.Dp(activity, 6);
             btn.LayoutParameters = lp;
@@ -151,10 +148,8 @@ public static class ValleyDuoHubView
         root.AddView(UiKit.SectionHeader(activity, theme, "Handheld Bumper Controls (LB / RB)"));
         var bmpCard = UiKit.Card(activity, theme, 16);
         bmpCard.AddView(UiKit.BodyText(activity, theme, "Controls what tapping or holding LB/RB does during gameplay (menus always keep normal bumper focus):", 12.5f));
-        var bmpRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var bmrLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        bmrLp.TopMargin = UiKit.Dp(activity, 10);
-        bmpRow.LayoutParameters = bmrLp;
+        var bmpRow = UiKit.GridRow(activity, bottomMarginDp: 2);
+        ((LinearLayout.LayoutParams)bmpRow.LayoutParameters!).TopMargin = UiKit.Dp(activity, 8);
 
         foreach (var (val, label) in new[]
         {
@@ -164,14 +159,15 @@ public static class ValleyDuoHubView
         })
         {
             bool sel = string.Equals(cfg.Bumpers, val, StringComparison.OrdinalIgnoreCase);
+            var fk = $"duo:bmp_{val}";
             var btn = sel
-                ? UiKit.PrimaryButton(activity, theme, label, () => { })
+                ? UiKit.PrimaryButton(activity, theme, label, () => { }, focusKey: fk)
                 : UiKit.SecondaryButton(activity, theme, label, () =>
                 {
                     cfg.Bumpers = val;
                     ConfigManager.SaveModConfig(cfg);
-                    activity.RefreshCurrentTab();
-                });
+                    activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk);
+                }, focusKey: fk);
             var lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
             lp.RightMargin = UiKit.Dp(activity, 6);
             btn.LayoutParameters = lp;

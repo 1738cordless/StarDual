@@ -22,21 +22,18 @@ public static class SavesAndLogsView
     {
         var scroll = UiKit.ScrollContainer(activity, theme, out var root);
 
-        var segRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        segLp.BottomMargin = UiKit.Dp(activity, 12);
-        segRow.LayoutParameters = segLp;
+        var segRow = UiKit.GridRow(activity, bottomMarginDp: 8);
 
         var savesBtn = !ShowingLogs
-            ? UiKit.PrimaryButton(activity, theme, "Saves & Steam Cloud", () => { ShowingLogs = false; activity.RefreshCurrentTab(); })
-            : UiKit.SecondaryButton(activity, theme, "Saves & Steam Cloud", () => { ShowingLogs = false; activity.RefreshCurrentTab(); });
+            ? UiKit.PrimaryButton(activity, theme, "Saves & Steam Cloud", () => { ShowingLogs = false; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "sav:tab_saves"); }, icon: UiIconKind.Saves, focusKey: "sav:tab_saves")
+            : UiKit.SecondaryButton(activity, theme, "Saves & Steam Cloud", () => { ShowingLogs = false; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "sav:tab_saves"); }, icon: UiIconKind.Saves, focusKey: "sav:tab_saves");
         savesBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
 
         var logsBtn = ShowingLogs
-            ? UiKit.PrimaryButton(activity, theme, "SMAPI Log", () => { ShowingLogs = true; activity.RefreshCurrentTab(); })
-            : UiKit.SecondaryButton(activity, theme, "SMAPI Log", () => { ShowingLogs = true; activity.RefreshCurrentTab(); });
+            ? UiKit.PrimaryButton(activity, theme, "SMAPI Log", () => { ShowingLogs = true; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "sav:tab_logs"); }, icon: UiIconKind.Log, focusKey: "sav:tab_logs")
+            : UiKit.SecondaryButton(activity, theme, "SMAPI Log", () => { ShowingLogs = true; activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: "sav:tab_logs"); }, icon: UiIconKind.Log, focusKey: "sav:tab_logs");
         var lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        lLp.LeftMargin = UiKit.Dp(activity, 8);
+        lLp.LeftMargin = UiKit.Dp(activity, 10);
         logsBtn.LayoutParameters = lLp;
 
         segRow.AddView(savesBtn);
@@ -420,11 +417,8 @@ public static class SavesAndLogsView
             }
         }
 
-        // Filter chips
-        var chipRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        var cLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-        cLp.BottomMargin = UiKit.Dp(activity, 10);
-        chipRow.LayoutParameters = cLp;
+        // Focus-aware Filter Chips
+        var chipRow = UiKit.GridRow(activity, bottomMarginDp: 8);
 
         foreach (var (id, label) in new[]
         {
@@ -434,16 +428,17 @@ public static class SavesAndLogsView
         })
         {
             bool sel = _logFilter == id;
-            var pill = UiKit.Pill(
-                activity,
-                label,
-                sel ? theme.Parse(theme.Primary) : theme.Parse(theme.SurfaceElevated),
-                sel ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextSecondary));
+            var fk = $"log:filter_{id}";
+            var chip = sel
+                ? UiKit.PrimaryButton(activity, theme, label, () => { _logFilter = id; activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk); }, focusKey: fk)
+                : UiKit.SecondaryButton(activity, theme, label, () => { _logFilter = id; activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: fk); }, focusKey: fk);
+            chip.TextSize = 11.5f;
+            chip.SetMinimumHeight(UiKit.Dp(activity, 34));
+            chip.SetPadding(UiKit.Dp(activity, 12), UiKit.Dp(activity, 6), UiKit.Dp(activity, 12), UiKit.Dp(activity, 6));
             var plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
             plp.RightMargin = UiKit.Dp(activity, 8);
-            pill.LayoutParameters = plp;
-            pill.Click += (_, _) => { _logFilter = id; activity.RefreshCurrentTab(); };
-            chipRow.AddView(pill);
+            chip.LayoutParameters = plp;
+            chipRow.AddView(chip);
         }
         root.AddView(chipRow);
 

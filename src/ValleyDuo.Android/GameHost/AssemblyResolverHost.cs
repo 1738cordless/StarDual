@@ -25,6 +25,15 @@ public static class AssemblyResolverHost
         "System.Net.Http.Formatting"
     };
 
+    // Stardew Valley 1.6.15 compiles against System.Data.HashFunction.xxHash v1.8.2.2 (incompatible with v2.0.0!),
+    // so these MUST load from GameFiles/ rather than being blocked as BCL System.* assemblies.
+    private static readonly HashSet<string> AllowedGameSystemAssemblies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "System.Data.HashFunction.xxHash",
+        "System.Data.HashFunction.Interfaces",
+        "System.Data.HashFunction.Core"
+    };
+
     private static bool _installed;
 
     public static void Install(Context context)
@@ -45,9 +54,6 @@ public static class AssemblyResolverHost
         PinApkAssembly("Newtonsoft.Json", typeof(Newtonsoft.Json.JsonConvert).Assembly);
         PinApkAssembly("NVorbis", typeof(NVorbis.VorbisReader).Assembly);
         PinApkAssembly("DeepCloner", typeof(Force.DeepCloner.DeepClonerExtensions).Assembly);
-        PinApkAssembly("System.Data.HashFunction.xxHash", typeof(System.Data.HashFunction.xxHash.xxHashFactory).Assembly);
-        PinApkAssembly("System.Data.HashFunction.Interfaces", typeof(System.Data.HashFunction.IHashFunction).Assembly);
-        try { PinApkAssembly("System.Data.HashFunction.Core", Assembly.Load("System.Data.HashFunction.Core")); } catch { }
 
         // Pre-index already loaded APK/BCL assemblies
         foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
@@ -115,8 +121,9 @@ public static class AssemblyResolverHost
             if (fromSmapi != null) return fromSmapi;
         }
 
-        // NEVER load System.*, Microsoft.*, mscorlib, netstandard, or already-pinned APK libraries from Desktop GameFiles!
-        if (!isProtectedSystem)
+        // NEVER load Windows BCL System.*, Microsoft.*, mscorlib, netstandard from Desktop GameFiles —
+        // EXCEPT Stardew Valley's own System.Data.HashFunction.* v1.8.2.2 libraries!
+        if (!isProtectedSystem || AllowedGameSystemAssemblies.Contains(name))
         {
             var fromGame = TryLoadFromDir(AppPaths.GameFiles, name);
             if (fromGame != null) return fromGame;
