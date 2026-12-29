@@ -30,6 +30,8 @@ public static class HostPatches
     private static MethodInfo? _setMousePosMethod;
     private static FieldInfo? _game1Field;
     private static PropertyInfo? _isMainInstanceProp;
+    private static FieldInfo? _optionsField;
+    private static PropertyInfo? _zoomProp;
     private static Action? _pushUiMode;
     private static Action? _popUiMode;
 
@@ -125,6 +127,10 @@ public static class HostPatches
             TouchBridge.CanSplit = IsSplittableMenuActive;
             TouchBridge.GameSize = GetGameSize;
             TouchBridge.SetRealScrollWheel = SetRealScrollWheel;
+            _optionsField = game1Type?.GetField("options", BindingFlags.Public | BindingFlags.Static);
+            _zoomProp = _optionsField?.FieldType.GetProperty("desiredBaseZoomLevel", BindingFlags.Public | BindingFlags.Instance);
+            TouchBridge.GetZoom = GetZoom;
+            TouchBridge.SetZoom = zoom => _zoomProp?.SetValue(_optionsField?.GetValue(null), zoom); // the game redoes its picture on the next tick
             var updateStates = sdvAsm.GetType("StardewValley.InputState")?.GetMethod("UpdateStates", BindingFlags.Public | BindingFlags.Instance);
             if (updateStates != null)
                 _harmony.Patch(updateStates, prefix: new HarmonyMethod(typeof(HostPatches), nameof(Prefix_UpdateStates)));
@@ -251,6 +257,16 @@ public static class HostPatches
             return page?.GetType().Name is "InventoryPage" or "CraftingPage";
         }
         return type.Name is "ItemGrabMenu" or "ShopMenu" or "InventoryPage" or "MenuWithInventory";
+    }
+
+    private static float? GetZoom()
+    {
+        var menu = _activeMenuProp?.GetValue(null);
+        // Placing a building or an animal shows the farm, though a menu is open.
+        if (menu != null && !(menu.GetType().Name is "CarpenterMenu" or "PurchaseAnimalsMenu"
+            && AccessTools.Field(menu.GetType(), "onFarm")?.GetValue(menu) is true))
+            return null;
+        return _optionsField?.GetValue(null) is { } options ? _zoomProp?.GetValue(options) as float? : null;
     }
 
     private static Action? StaticAction(Type? type, string name)

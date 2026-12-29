@@ -32,7 +32,6 @@ public sealed class VirtualJoypadOverlayView : View
     // The finger that acts as the mouse, and the pinch that can take over from it
     private int _pointerId = -1;
     private bool _pinching;
-    private float _pinchStartDist;
     private bool _loggedTouch;
 
     /// <summary>Detects built-in handheld gamepads (Retroid Pocket Duo, Odin, etc.) or Bluetooth/USB controllers immediately.</summary>
@@ -179,9 +178,12 @@ public sealed class VirtualJoypadOverlayView : View
             return HandleAdjustTouch((int)action, x, y);
 
         // The first finger of a new touch: nothing from an earlier one can still be down.
-        if (action == MotionEventActions.Down) ForgetPointer();
+        if (action == MotionEventActions.Down) LetGo();
         TouchBridge.SetViewSize(Width, Height);
         TouchBridge.HoldSlop = 16f * (Resources?.DisplayMetrics?.Density ?? 2.5f);
+
+        // Hidden while a finger was on it, because a controller was plugged in: that finger can't let go any more.
+        if (!ShouldDrawJoypad && (_stickPointerId >= 0 || _buttonPointers.Count > 0)) ReleaseJoypad();
 
         // Check Virtual Joypad hit-testing if joypad is visible
         if (ShouldDrawJoypad && HandleJoypadTouch(e, (int)action, pointerId, x, y))
@@ -212,8 +214,11 @@ public sealed class VirtualJoypadOverlayView : View
                 }
                 if (ConfigManager.Current.EnablePinchZoom && e.PointerCount == 2 && _stickPointerId < 0 && _buttonPointers.Count == 0)
                 {
+                    // The first finger was a click until now.
+                    TouchBridge.Cancel();
+                    _pointerId = -1;
                     _pinching = true;
-                    _pinchStartDist = Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1));
+                    TouchBridge.PinchStart(Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1)));
                     PinchZoom.Instance.Pinching = true;
                     return true;
                 }
@@ -223,13 +228,7 @@ public sealed class VirtualJoypadOverlayView : View
                 if (_pinching)
                 {
                     if (e.PointerCount < 2) return true;
-                    float dist = Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1));
-                    float delta = dist - _pinchStartDist;
-                    if (Math.Abs(delta) > 25f)
-                    {
-                        TouchBridge.Scroll(delta > 0 ? 120 : -120);
-                        _pinchStartDist = dist;
-                    }
+                    TouchBridge.Pinch(Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1)));
                     return true;
                 }
                 int at = _pointerId >= 0 ? e.FindPointerIndex(_pointerId) : -1;
@@ -259,8 +258,25 @@ public sealed class VirtualJoypadOverlayView : View
         return false;
     }
 
-    /// <summary>Lets go of everything the finger was holding, for when Android takes the touch away or the game is paused.</summary>
-    public void ForgetPointer()
+    /// <summary>Lets go of everything, the Virtual Joypad too, for when Android takes the touch away or the game is paused.</summary>
+    public void LetGo()
+    {
+        ForgetPointer();
+        if (_stickPointerId >= 0 || _buttonPointers.Count > 0) ReleaseJoypad();
+    }
+
+    private void ReleaseJoypad()
+    {
+        _stickPointerId = -1;
+        _stickOffsetX = _stickOffsetY = 0f;
+        VirtualJoypad.Instance.joystickHeld = false;
+        VirtualGamePad.LeftStick = Microsoft.Xna.Framework.Vector2.Zero;
+        _buttonPointers.Clear();
+        SyncButtons();
+        Invalidate();
+    }
+
+    private void ForgetPointer()
     {
         if (_pointerId >= 0) TouchBridge.Cancel();
         _pointerId = -1;

@@ -99,6 +99,7 @@ public class MainActivity : AppCompatActivity
         }
 
         FreezeLog.Start("Launcher");
+        KeepAliveService.AppOpened();
         ConfigManager.Load();
         ApplyImmersiveFullscreen();
         _secondScreen = new LauncherSecondScreen(this);

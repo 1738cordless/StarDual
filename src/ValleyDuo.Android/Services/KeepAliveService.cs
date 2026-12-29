@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -27,6 +28,12 @@ public sealed class KeepAliveService : Service
 
     public static bool IsRunning { get; private set; }
     private static int _activeDownloadRefs;
+    private static volatile bool _appClosed;
+    private static volatile KeepAliveService? _instance;
+    private volatile int _lastStartId;
+
+    /// <summary>The launcher is on screen again, so "Keep App Running" counts again.</summary>
+    public static void AppOpened() => _appClosed = false;
 
     public static void StartOrUpdate(Context context, string statusText = "Valley Duo is running in the background")
     {
@@ -34,10 +41,10 @@ public sealed class KeepAliveService : Service
         {
             var intent = new Intent(context, typeof(KeepAliveService));
             intent.PutExtra(ExtraStatus, statusText);
-            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
-                context.StartForegroundService(intent);
-            else
-                context.StartService(intent);
+            // Starting it as a foreground service is a promise that Android crashes the app over if it is stopped early or
+            // comes up late. That is only needed when the app isn't on screen.
+            try { context.StartService(intent); }
+            catch (Java.Lang.IllegalStateException) when (Build.VERSION.SdkInt >= BuildVersionCodes.O) { context.StartForegroundService(intent); }
         }
         catch (Exception ex)
         {
@@ -60,7 +67,7 @@ public sealed class KeepAliveService : Service
 
     public static void SyncWithConfig(Context context)
     {
-        if (_activeDownloadRefs > 0 || ConfigManager.Current.KeepAppRunning)
+        if (IsWanted)
         {
             StartOrUpdate(context, _activeDownloadRefs > 0
                 ? "Download active — keeping Valley Duo awake"
@@ -68,13 +75,16 @@ public sealed class KeepAliveService : Service
         }
         else
         {
-            Stop(context);
+            Stop();
         }
     }
 
-    public static void Stop(Context context)
+    private static bool IsWanted => Volatile.Read(ref _activeDownloadRefs) > 0 || (ConfigManager.Current.KeepAppRunning && !_appClosed);
+
+    /// <summary>Ends the service, but not if another start is on its way: that one looks at <see cref="IsWanted"/> itself.</summary>
+    private static void Stop()
     {
-        try { context.StopService(new Intent(context, typeof(KeepAliveService))); }
+        try { if (_instance is { } service) service.StopSelfResult(service._lastStartId); }
         catch { }
     }
 
@@ -86,10 +96,12 @@ public sealed class KeepAliveService : Service
         EnsureChannel();
         AcquireLocks();
         IsRunning = true;
+        _instance = this;
     }
 
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
+        _lastStartId = startId;
         var status = intent?.GetStringExtra(ExtraStatus) ?? "Valley Duo is active";
         var notif = BuildNotification(status);
         try
@@ -103,15 +115,26 @@ public sealed class KeepAliveService : Service
         {
             Android.Util.Log.Warn("ValleyDuo.KeepAlive", $"StartForeground warning: {ex.Message}");
         }
-        return StartCommandResult.Sticky;
+        if (!IsWanted) Stop();
+        // If Android ends the app, whatever this kept awake is gone too, so there is nothing to come back for.
+        return StartCommandResult.NotSticky;
     }
 
     /// <summary>Android 15 and later allow this kind of service six hours a day, then crash the app if it doesn't stop.</summary>
     public override void OnTimeout(int startId, ForegroundService fgsType) => StopSelf();
 
+    /// <summary>The app was swiped away: stop using battery, unless something is still downloading.</summary>
+    public override void OnTaskRemoved(Intent? rootIntent)
+    {
+        base.OnTaskRemoved(rootIntent);
+        _appClosed = true; // or the launcher, closing after this, would start it again
+        if (!IsWanted) Stop();
+    }
+
     public override void OnDestroy()
     {
         IsRunning = false;
+        _instance = null;
         ReleaseLocks();
         base.OnDestroy();
     }

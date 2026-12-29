@@ -177,7 +177,7 @@ public class GameActivity : AndroidGameActivity
     {
         _resumed = false;
         // The finger's "up" goes to whatever covers the game now, so don't wait for it.
-        _joypadOverlay?.ForgetPointer();
+        _joypadOverlay?.LetGo();
         Haptics.Stop();
         TriggerBridge.Reset();
         base.OnPause();
@@ -400,7 +400,7 @@ public class GameActivity : AndroidGameActivity
                 }
             }
 
-            if ((progress >= 0.99f || message.Contains("Starting game", StringComparison.OrdinalIgnoreCase)) && _isLoadingVisible)
+            if (progress >= 0.99f && _isLoadingVisible)
             {
                 _isLoadingVisible = false;
                 var overlay = _loadingOverlay;
@@ -422,6 +422,17 @@ public class GameActivity : AndroidGameActivity
             }
         });
         return Task.CompletedTask;
+    }
+
+    /// <summary>The launcher shows this file as a problem for as long as it is there.</summary>
+    private static void ForgetLastCrash()
+    {
+        try
+        {
+            var crash = Path.Combine(AppPaths.Logs, "last-crash.txt");
+            if (File.Exists(crash)) File.Move(crash, Path.Combine(AppPaths.Logs, "previous-crash.txt"), overwrite: true);
+        }
+        catch { }
     }
 
     private void RefreshLoadingProblems()
@@ -633,7 +644,12 @@ public class GameActivity : AndroidGameActivity
             Action<SurfaceView> waitForSurface = WaitForSurfaceReady;
             sCoreType.GetField("WaitForSurfaceHandler", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, waitForSurface);
 
-            Func<string, float, int, int, Task> progressHandler = UpdateLoadingOverlayAsync;
+            Func<string, float, int, int, Task> progressHandler = (message, progress, errors, warnings) =>
+            {
+                // SMAPI says this once the title screen has been drawn, so the game does start.
+                if (progress >= 0.99f) Task.Run(ForgetLastCrash);
+                return UpdateLoadingOverlayAsync(message, progress, errors, warnings);
+            };
             sCoreType.GetField("LoadingProgressHandler", BindingFlags.Public | BindingFlags.Static)?.SetValue(null, progressHandler);
         }
 
@@ -654,15 +670,21 @@ public class GameActivity : AndroidGameActivity
             {
                 HostPatches.ApplyAfterModsInitialized();
                 // SMAPI calls this in the middle of a game tick, so the game must not wait for the log.
-                // Read it before the fade starts, so the fade's length can allow for any problems found.
+                // Read it before the title screen shows, so the fade's length can allow for any problems found.
                 Task.Run(async () =>
                 {
                     try
                     {
+                        _ = UpdateLoadingOverlayAsync("Opening the title screen...", 0f, 0, 0);
                         await Task.Delay(150);
                         ShowLoadingProblems(LogService.ReadLatestLog(1));
                     }
-                    finally { _ = UpdateLoadingOverlayAsync("Ready!", 1.0f, 0, 0); }
+                    finally
+                    {
+                        // SMAPI ends the loading screen when the title screen shows. If a mod changed that screen, it never does.
+                        await Task.Delay(TimeSpan.FromSeconds(60));
+                        _ = UpdateLoadingOverlayAsync("Ready!", 1.0f, 0, 0);
+                    }
                 });
             }));
 
@@ -810,15 +832,7 @@ public class GameActivity : AndroidGameActivity
 
         if (e != null && e.KeyCode == Keycode.Back && ConfigManager.Current.BackButtonClosesMenu)
         {
-            // Cinderbox 0.8.1 fix: Back button / predictive back gesture sends Escape to SDV instead of closing the app!
-            if (e.Action == KeyEventActions.Down)
-            {
-                Keyboard.BackButtonEscapeActive = true;
-            }
-            else if (e.Action == KeyEventActions.Up)
-            {
-                Keyboard.BackButtonEscapeActive = false;
-            }
+            if (e.Action == KeyEventActions.Down && e.RepeatCount == 0) PressEscape();
             return true;
         }
 
@@ -857,13 +871,18 @@ public class GameActivity : AndroidGameActivity
 
     public override void OnBackPressed()
     {
-        if (ConfigManager.Current.BackButtonClosesMenu)
-        {
-            Keyboard.BackButtonEscapeActive = true;
-            Task.Delay(60).ContinueWith(_ => Keyboard.BackButtonEscapeActive = false);
-            return;
-        }
-        base.OnBackPressed();
+        if (ConfigManager.Current.BackButtonClosesMenu) PressEscape();
+        else base.OnBackPressed();
+    }
+
+    /// <summary>Android's Back becomes the Escape key: it closes the open menu, or opens the game's own menu. The key stays
+    /// down for a moment, because a back swipe presses and lets go at once and the game looks only once per tick.</summary>
+    private void PressEscape()
+    {
+        var view = _gameView;
+        if (_isLoadingVisible || view == null) return;
+        view.OnKeyDown(Keycode.Escape, new KeyEvent(KeyEventActions.Down, Keycode.Escape));
+        view.PostDelayed(() => view.OnKeyUp(Keycode.Escape, new KeyEvent(KeyEventActions.Up, Keycode.Escape)), 80);
     }
 
     protected override void OnDestroy()
