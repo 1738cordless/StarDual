@@ -47,6 +47,7 @@ public sealed class LauncherConfig
     public bool EnablePinchZoom { get; set; } = true;
     public bool BackButtonClosesMenu { get; set; } = true;
     public bool HapticFeedback { get; set; } = true;
+    public bool? ShowPlacementGrid { get; set; } = null; // null: off with a controller, on for touch
     public bool EnableFullscreenCutout { get; set; } = true;
 
     public VirtualControlPosition JoystickPos { get; set; } = new() { NormalizedX = 0.12f, NormalizedY = 0.76f, Scale = 1.0f };

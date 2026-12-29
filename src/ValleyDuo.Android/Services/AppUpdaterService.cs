@@ -44,7 +44,7 @@ public sealed class UpdateDownloadProgress
 }
 
 /// <summary>
-/// Bulletproof in-app updater targeting https://github.com/1738cordless/StarDual
+/// Bulletproof in-app updater targeting https://github.com/1738cordless/ValleyDuo
 /// as well as SMAPI-For-Cinderbox and cinderbox-essentials.
 /// Guarantees zero package conflicts by verifying the downloaded APK's PackageName == com.cordless.valleyduo
 /// and SHA-256 digest (when provided) before launching Android's package installer via FileProvider.
@@ -52,7 +52,7 @@ public sealed class UpdateDownloadProgress
 public static class AppUpdaterService
 {
     public const string AppRepoOwner = "1738cordless";
-    public const string AppRepoName = "StarDual";
+    public const string AppRepoName = "ValleyDuo";
     public const string SmapiRepoOwner = "Ekyso";
     public const string SmapiRepoName = "SMAPI-For-Cinderbox";
     public const string PackRepoOwner = "Ekyso";

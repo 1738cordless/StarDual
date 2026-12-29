@@ -2,9 +2,7 @@ using System;
 using System.Collections.Generic;
 using Android.Content;
 using Android.Graphics;
-using Android.OS;
 using Android.Views;
-using Cinderbox.Game.Input;
 using Cinderbox.Game.Mobile;
 using Microsoft.Xna.Framework.Input;
 using ValleyDuo.Services;
@@ -12,9 +10,9 @@ using ValleyDuo.Services;
 namespace ValleyDuo.GameHost;
 
 /// <summary>
-/// Unified Android touch-to-mouse, hold-to-split, pinch-zoom, and customizable Virtual Joypad overlay
-/// mounted above the MonoGame surface. Writes directly to MonoGame's VirtualMouse & VirtualGamePad
-/// and syncs with CinderboxCompatBridge so CinderTap, SoManyButtons, and Cinderbox Essentials work natively.
+/// Watches every touch on the game's screen from above the MonoGame surface. Fingers on the Virtual Joypad drive
+/// MonoGame's VirtualGamePad; the first finger anywhere else goes to <see cref="TouchBridge"/>, which clicks for it;
+/// two fingers pinch to zoom.
 /// Auto-hides virtual controls whenever a physical handheld gamepad is detected.
 /// </summary>
 public sealed class VirtualJoypadOverlayView : View
@@ -26,22 +24,16 @@ public sealed class VirtualJoypadOverlayView : View
     private readonly Paint _btnStrokePaint = new(PaintFlags.AntiAlias);
     private readonly Paint _labelPaint = new(PaintFlags.AntiAlias);
 
-    private readonly Handler _uiHandler = new(Looper.MainLooper!);
-
     // Touch state
     private int _stickPointerId = -1;
     private float _stickOffsetX, _stickOffsetY;
     private readonly Dictionary<int, string> _buttonPointers = new();
 
-    // Touch-to-mouse & Hold-to-split tracking (Cinderbox 0.8.1 same-slot guard!)
-    private int _mousePointerId = -1;
-    private float _mouseDownX, _mouseDownY;
-    private long _directTouchDownMs;
-    private bool _holdSplitTriggered;
-    private Java.Lang.Runnable? _holdSplitRunnable;
+    // The finger that acts as the mouse, and the pinch that can take over from it
+    private int _pointerId = -1;
+    private bool _pinching;
     private float _pinchStartDist;
-
-    public bool IsTouchMouseDown => _mousePointerId >= 0;
+    private bool _loggedTouch;
 
     /// <summary>Detects built-in handheld gamepads (Retroid Pocket Duo, Odin, etc.) or Bluetooth/USB controllers immediately.</summary>
     public static bool HasPhysicalGamepadAttached()
@@ -161,19 +153,22 @@ public sealed class VirtualJoypadOverlayView : View
         => (pos.NormalizedX * Width, pos.NormalizedY * Height, baseRadius * Math.Clamp(pos.Scale, 0.5f, 1.8f));
 
     /// <summary>
-    /// Called from GameActivity.DispatchTouchEvent so we observe EVERY DOWN/MOVE/UP/POINTER event
-    /// reliably without ever breaking underlying MonoGameAndroidGameView touch delivery.
-    /// Returns true ONLY when the Virtual Joypad (or Adjust Mode) consumed the event.
+    /// Called from GameActivity.DispatchTouchEvent, so it sees every event whichever view is underneath.
+    /// Returns true when the event is used up (Virtual Joypad, pinch, adjusting controls).
     /// </summary>
     public bool ProcessDispatchTouchEvent(MotionEvent? e)
     {
         if (e == null || Width <= 0 || Height <= 0) return false;
+        if (!_loggedTouch) { _loggedTouch = true; LogTouch(e); }
 
-        // Forward physical mouse touches directly to MonoGame
-        if (e.Source.HasFlag(InputSourceType.Mouse))
+        // A real mouse is MonoGame's to handle. Ask the same way it does, touchscreen first: some panels report
+        // themselves as touchscreen AND mouse, and if we call that a mouse while MonoGame calls it a touch, nobody
+        // passes it on and the screen is dead.
+        bool isTouch = (e.Source & InputSourceType.Touchscreen) == InputSourceType.Touchscreen;
+        if (!isTouch && ((e.Source & InputSourceType.Mouse) == InputSourceType.Mouse || e.GetToolType(0) == MotionEventToolType.Mouse))
             return false;
 
-        int action = (int)e.ActionMasked;
+        var action = e.ActionMasked;
         int idx = e.ActionIndex;
         int pointerId = e.GetPointerId(idx);
         float x = e.GetX(idx);
@@ -181,68 +176,109 @@ public sealed class VirtualJoypadOverlayView : View
 
         // Adjust mode: let user drag joystick or buttons
         if (IsAdjustMode)
-            return HandleAdjustTouch(action, x, y);
+            return HandleAdjustTouch((int)action, x, y);
 
-        // Queue direct touch events for the MonoGame Game Thread (exact Cinderbox signature & thread safety!)
-        // Used by SoManyToolbars (Rearrange HUD) and SoManyElements!
-        int sx = (int)MathF.Round(x);
-        int sy = (int)MathF.Round(y);
-        if (action == (int)MotionEventActions.Down)
-        {
-            _directTouchDownMs = SystemClock.UptimeMillis();
-            DirectTouchEvents.EnqueueBegan(sx, sy);
-        }
-        else if (action == (int)MotionEventActions.Move)
-        {
-            int elapsed = (int)Math.Max(0, SystemClock.UptimeMillis() - _directTouchDownMs);
-            DirectTouchEvents.EnqueueHeld(sx, sy, elapsed);
-        }
-        else if (action == (int)MotionEventActions.Up || action == (int)MotionEventActions.Cancel)
-        {
-            int elapsed = (int)Math.Max(0, SystemClock.UptimeMillis() - _directTouchDownMs);
-            DirectTouchEvents.EnqueueEnded(sx, sy, elapsed);
-        }
-
-        // Two-finger pinch detection for CarpenterTouch / ZoomRange
-        if (ConfigManager.Current.EnablePinchZoom && e.PointerCount == 2 && _stickPointerId < 0 && _buttonPointers.Count == 0)
-        {
-            float dist = Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1));
-            if (action == (int)MotionEventActions.PointerDown)
-            {
-                _pinchStartDist = dist;
-                PinchZoom.Instance.Pinching = true;
-                CancelHoldSplit();
-                return true;
-            }
-            if (action == (int)MotionEventActions.Move && PinchZoom.Instance.Pinching)
-            {
-                float delta = dist - _pinchStartDist;
-                if (Math.Abs(delta) > 25f)
-                {
-                    VirtualMouse.ScrollWheelValue += delta > 0 ? 120 : -120;
-                    _pinchStartDist = dist;
-                }
-                return true;
-            }
-        }
-        if (e.PointerCount < 2 && PinchZoom.Instance.Pinching)
-            PinchZoom.Instance.Pinching = false;
+        // The first finger of a new touch: nothing from an earlier one can still be down.
+        if (action == MotionEventActions.Down) ForgetPointer();
+        TouchBridge.SetViewSize(Width, Height);
+        TouchBridge.HoldSlop = 16f * (Resources?.DisplayMetrics?.Density ?? 2.5f);
 
         // Check Virtual Joypad hit-testing if joypad is visible
-        if (ShouldDrawJoypad)
+        if (ShouldDrawJoypad && HandleJoypadTouch(e, (int)action, pointerId, x, y))
         {
-            bool handledByJoypad = HandleJoypadTouch(e, action, pointerId, x, y);
-            if (handledByJoypad)
-            {
-                Invalidate();
-                return true;
-            }
+            Invalidate();
+            // One move event carries all fingers: the one that is the mouse may have moved as well.
+            if (action != MotionEventActions.Move && action != MotionEventActions.Cancel) return true;
+            RoutePointer(e, action, pointerId, x, y);
+            return true;
         }
 
-        // Route cleanly to VirtualMouse (supports CinderTap, menus, shops, chests, hold-to-split!)
-        // Returns false so MonoGameAndroidGameView also receives raw touch events for every MOVE/UP!
-        HandleTouchToMouse(action, pointerId, x, y);
+        return RoutePointer(e, action, pointerId, x, y);
+    }
+
+    private bool RoutePointer(MotionEvent e, MotionEventActions action, int pointerId, float x, float y)
+    {
+        switch (action)
+        {
+            case MotionEventActions.Down:
+            case MotionEventActions.PointerDown:
+                if (_pinching) return true;
+                if (_pointerId < 0)
+                {
+                    // Also the second finger down, when the first is on the Virtual Joypad.
+                    _pointerId = pointerId;
+                    TouchBridge.Down(x, y);
+                    return false;
+                }
+                if (ConfigManager.Current.EnablePinchZoom && e.PointerCount == 2 && _stickPointerId < 0 && _buttonPointers.Count == 0)
+                {
+                    _pinching = true;
+                    _pinchStartDist = Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1));
+                    PinchZoom.Instance.Pinching = true;
+                    return true;
+                }
+                return false;
+
+            case MotionEventActions.Move:
+                if (_pinching)
+                {
+                    if (e.PointerCount < 2) return true;
+                    float dist = Distance(e.GetX(0), e.GetY(0), e.GetX(1), e.GetY(1));
+                    float delta = dist - _pinchStartDist;
+                    if (Math.Abs(delta) > 25f)
+                    {
+                        TouchBridge.Scroll(delta > 0 ? 120 : -120);
+                        _pinchStartDist = dist;
+                    }
+                    return true;
+                }
+                int at = _pointerId >= 0 ? e.FindPointerIndex(_pointerId) : -1;
+                if (at >= 0) TouchBridge.Move(e.GetX(at), e.GetY(at));
+                return false;
+
+            case MotionEventActions.Up:
+            case MotionEventActions.PointerUp:
+                if (_pinching)
+                {
+                    // The fingers of a pinch never lift together. Whichever goes first ends it, and the one left
+                    // behind does nothing more, so the cursor can't jump to it.
+                    ForgetPointer();
+                    return true;
+                }
+                if (pointerId == _pointerId)
+                {
+                    _pointerId = -1;
+                    TouchBridge.Up(x, y);
+                }
+                return false;
+
+            case MotionEventActions.Cancel:
+                ForgetPointer();
+                return false;
+        }
         return false;
+    }
+
+    /// <summary>Lets go of everything the finger was holding, for when Android takes the touch away or the game is paused.</summary>
+    public void ForgetPointer()
+    {
+        if (_pointerId >= 0) TouchBridge.Cancel();
+        _pointerId = -1;
+        _pinching = false;
+        PinchZoom.Instance.Pinching = false;
+    }
+
+    /// <summary>Notes how this device reports touches, once per session: the first thing to look at if a screen won't respond.</summary>
+    private void LogTouch(MotionEvent e)
+    {
+        try
+        {
+            string line = $"{DateTime.Now:O} {Android.OS.Build.Manufacturer} {Android.OS.Build.Model}: source=0x{(int)e.Source:X} tool={e.GetToolType(0)} " +
+                $"at {e.GetX():0},{e.GetY():0} of {Width}x{Height}, display {Display?.DisplayId}, controls {ConfigManager.Current.ControlStyle}";
+            Android.Util.Log.Info("ValleyDuo.Touch", line);
+            System.IO.File.WriteAllText(System.IO.Path.Combine(AppPaths.Logs, "touch-info.txt"), line);
+        }
+        catch { }
     }
 
     public override bool OnTouchEvent(MotionEvent? e) => false;
@@ -367,89 +403,6 @@ public sealed class VirtualJoypadOverlayView : View
     private void UpdateVirtualGamePadActiveFlag()
     {
         VirtualGamePad.IsActive = _stickPointerId >= 0 || _buttonPointers.Count > 0;
-    }
-
-    private void HandleTouchToMouse(int action, int pointerId, float x, float y)
-    {
-        int ix = (int)x;
-        int iy = (int)y;
-        float density = Resources?.DisplayMetrics?.Density ?? 2.5f;
-
-        if (action == (int)MotionEventActions.Down && _mousePointerId < 0)
-        {
-            _mousePointerId = pointerId;
-            _mouseDownX = x;
-            _mouseDownY = y;
-            _holdSplitTriggered = false;
-            MenuHoldDriver.IsSplitActive = false;
-
-            VirtualMouse.IsActive = true;
-            VirtualMouse.IsUITouchActive = true;
-            VirtualMouse.X = ix;
-            VirtualMouse.Y = iy;
-            VirtualMouse.LeftButton = ButtonState.Pressed;
-            VirtualMouse.RightButton = ButtonState.Released;
-            try { Mouse.SetPosition(ix, iy); } catch { }
-
-            // Hold-to-split ONLY inside Stardew inventory/chest/shop menus — NEVER in Rearrange HUD or general dragging!
-            if (ConfigManager.Current.EnableHoldToSplit && HostPatches.IsInventoryMenuActive())
-            {
-                CancelHoldSplit();
-                _holdSplitRunnable = new Java.Lang.Runnable(() =>
-                {
-                    if (_mousePointerId == pointerId && HostPatches.IsInventoryMenuActive())
-                    {
-                        _holdSplitTriggered = true;
-                        MenuHoldDriver.IsSplitActive = true;
-                        VirtualMouse.LeftButton = ButtonState.Released;
-                        VirtualMouse.RightButton = ButtonState.Pressed;
-                    }
-                });
-                _uiHandler.PostDelayed(_holdSplitRunnable, 380);
-            }
-        }
-        else if (action == (int)MotionEventActions.Move && pointerId == _mousePointerId)
-        {
-            VirtualMouse.X = ix;
-            VirtualMouse.Y = iy;
-            try { Mouse.SetPosition(ix, iy); } catch { }
-            // If finger moved outside the starting slot (>16dp), cancel hold-to-split!
-            if (!_holdSplitTriggered && Distance(x, y, _mouseDownX, _mouseDownY) > 16f * density)
-                CancelHoldSplit();
-        }
-        else if ((action == (int)MotionEventActions.Up || action == (int)MotionEventActions.Cancel) && pointerId == _mousePointerId)
-        {
-            CancelHoldSplit();
-            _mousePointerId = -1;
-            _holdSplitTriggered = false;
-            MenuHoldDriver.IsSplitActive = false;
-            VirtualMouse.X = ix;
-            VirtualMouse.Y = iy;
-            VirtualMouse.LeftButton = ButtonState.Released;
-            VirtualMouse.RightButton = ButtonState.Released;
-            VirtualMouse.IsUITouchActive = false;
-            try { Mouse.SetPosition(ix, iy); } catch { }
-        }
-    }
-
-    public void YieldToPhysicalController()
-    {
-        if (_mousePointerId < 0 && VirtualMouse.IsActive)
-        {
-            // Sync underlying MonoGame Mouse position BEFORE releasing VirtualMouse so cursor NEVER teleports!
-            try { Mouse.SetPosition(VirtualMouse.X, VirtualMouse.Y); } catch { }
-            VirtualMouse.IsActive = false;
-            VirtualMouse.IsUITouchActive = false;
-        }
-    }
-
-    private void CancelHoldSplit()
-    {
-        if (_holdSplitRunnable != null)
-        {
-            _uiHandler.RemoveCallbacks(_holdSplitRunnable);
-            _holdSplitRunnable = null;
-        }
     }
 
     private bool HandleAdjustTouch(int action, float x, float y)

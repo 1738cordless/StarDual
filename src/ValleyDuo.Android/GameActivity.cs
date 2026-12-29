@@ -79,6 +79,9 @@ public class GameActivity : AndroidGameActivity
             }
         }
 
+        // Before SMAPI starts, because that is when CinderTap reads its settings.
+        CinderTapSettings.Apply();
+
         TitleContainer.ExternalContentRoot = AppPaths.GameContent;
         AssemblyResolverHost.Install(this);
 
@@ -152,6 +155,13 @@ public class GameActivity : AndroidGameActivity
         _gameView?.RequestFocus();
     }
 
+    protected override void OnPause()
+    {
+        // The finger's "up" goes to whatever covers the game now, so don't wait for it.
+        _joypadOverlay?.ForgetPointer();
+        base.OnPause();
+    }
+
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
@@ -203,7 +213,7 @@ public class GameActivity : AndroidGameActivity
 
         // ALWAYS mount the touch/joypad bridge overlay (even in ControllerOnly mode!).
         // In ControllerOnly mode it draws ZERO virtual controls on screen, while keeping touchscreen taps,
-        // CinderTap, Pinch-to-Zoom, Hold-to-Split, and Rearrange HUD (DirectTouchEvents / SoManyToolbars) 100% working!
+        // CinderTap, Pinch-to-Zoom, Hold-to-Split, and Rearrange HUD working (see TouchBridge).
         _joypadOverlay = new VirtualJoypadOverlayView(this)
         {
             Focusable = false,
@@ -697,10 +707,10 @@ public class GameActivity : AndroidGameActivity
             return true;
         }
 
-        // Detect physical gamepad automatically so Virtual Joypad auto-hides & VirtualMouse yields cleanly
+        // Detect physical gamepad automatically so Virtual Joypad auto-hides. The cursor needs no help here: TouchBridge
+        // hands it back by itself when the controller moves it.
         if (e != null && (e.Source.HasFlag(InputSourceType.Gamepad) || e.Source.HasFlag(InputSourceType.Joystick)))
         {
-            _joypadOverlay?.YieldToPhysicalController();
             if (!VirtualJoypadOverlayView.PhysicalGamepadDetected)
             {
                 VirtualJoypadOverlayView.PhysicalGamepadDetected = true;
@@ -715,20 +725,6 @@ public class GameActivity : AndroidGameActivity
     {
         if (e != null && (e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad)))
         {
-            // CRITICAL: Only yield VirtualMouse to the physical controller when a stick/hat/trigger
-            // ACTUALLY moves past deadzone! Hall-effect handhelds (Retroid Pocket Duo) fire resting
-            // stick noise (~0.005) at 120Hz — yielding on resting noise fights touch drags in Rearrange HUD!
-            bool activeStickInput =
-                Math.Abs(e.GetAxisValue(Axis.X)) > 0.25f ||
-                Math.Abs(e.GetAxisValue(Axis.Y)) > 0.25f ||
-                Math.Abs(e.GetAxisValue(Axis.Z)) > 0.25f ||
-                Math.Abs(e.GetAxisValue(Axis.Rz)) > 0.25f ||
-                Math.Abs(e.GetAxisValue(Axis.HatX)) > 0.5f ||
-                Math.Abs(e.GetAxisValue(Axis.HatY)) > 0.5f;
-
-            if (activeStickInput)
-                _joypadOverlay?.YieldToPhysicalController();
-
             if (!VirtualJoypadOverlayView.PhysicalGamepadDetected)
             {
                 VirtualJoypadOverlayView.PhysicalGamepadDetected = true;

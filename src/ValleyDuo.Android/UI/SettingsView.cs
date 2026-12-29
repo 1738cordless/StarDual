@@ -262,6 +262,8 @@ public static class SettingsView
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joypad Opacity", 0.2f, 1.0f, cfg.JoypadOpacity, v => $"{(int)(v * 100)}%", v => { cfg.JoypadOpacity = v; ConfigManager.Save(); }, focusKey: "set:sl_opac"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Placement Grid", "Marks every tile where the seed, chest or other item you're holding can go. Applies the next time you start the game.", CinderTapSettings.GridOn(cfg), v => { cfg.ShowPlacementGrid = v; ConfigManager.Save(); }, focusKey: "set:tog_grid"));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Hold-to-Split & Attach/Detach Bait", "Long-press an inventory slot to split stacks or attach bait/tackle (same-slot guarded).", cfg.EnableHoldToSplit, v => { cfg.EnableHoldToSplit = v; ConfigManager.Save(); }, focusKey: "set:tog_split"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Pinch-to-Zoom", "Use two-finger pinch gestures to adjust zoom and Carpenter build view.", cfg.EnablePinchZoom, v => { cfg.EnablePinchZoom = v; ConfigManager.Save(); }, focusKey: "set:tog_pinch"));

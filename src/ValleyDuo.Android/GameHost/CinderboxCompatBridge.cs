@@ -22,39 +22,28 @@ namespace Cinderbox.Game.Input
 {
     public static class MenuHoldDriver
     {
-        public static bool IsSplitActive { get; set; }
+        internal static bool Active { get; set; }
+
+        /// <summary>A method, not a property: the Essentials look it up with GetMethod("IsSplitActive").</summary>
+        public static bool IsSplitActive() => Active;
     }
 
     public static class DirectTouchEvents
     {
-        // Exact Cinderbox.Game.Input.DirectTouchEvents signatures verified against SoManyElements & SoManyToolbars!
-        // Queued from Android UI thread and drained cleanly on the MonoGame Game Thread inside UpdateControlInput!
+        // Signatures as SoManyElements binds them. Raised by TouchBridge on the game thread, on every tick a finger is
+        // down (also when it isn't moving), with or without a menu open.
         public static event Action<int, int>? Began;
         public static event Action<int, int, int>? Held;
         public static event Action<int, int, int>? Ended;
 
-        private readonly record struct QueuedTouch(int Kind, int X, int Y, int ElapsedMs); // 0=Began, 1=Held, 2=Ended
-        private static readonly ConcurrentQueue<QueuedTouch> Queue = new();
+        internal static void RaiseBegan(int screenX, int screenY) => Raise(() => Began?.Invoke(screenX, screenY));
+        internal static void RaiseHeld(int screenX, int screenY, int elapsedMs) => Raise(() => Held?.Invoke(screenX, screenY, elapsedMs));
+        internal static void RaiseEnded(int screenX, int screenY, int elapsedMs) => Raise(() => Ended?.Invoke(screenX, screenY, elapsedMs));
 
-        internal static void EnqueueBegan(int screenX, int screenY) => Queue.Enqueue(new(0, screenX, screenY, 0));
-        internal static void EnqueueHeld(int screenX, int screenY, int elapsedMs) => Queue.Enqueue(new(1, screenX, screenY, elapsedMs));
-        internal static void EnqueueEnded(int screenX, int screenY, int elapsedMs) => Queue.Enqueue(new(2, screenX, screenY, elapsedMs));
-
-        internal static void DrainOnGameThread()
+        private static void Raise(Action raise)
         {
-            while (Queue.TryDequeue(out var ev))
-            {
-                try
-                {
-                    switch (ev.Kind)
-                    {
-                        case 0: Began?.Invoke(ev.X, ev.Y); break;
-                        case 1: Held?.Invoke(ev.X, ev.Y, ev.ElapsedMs); break;
-                        case 2: Ended?.Invoke(ev.X, ev.Y, ev.ElapsedMs); break;
-                    }
-                }
-                catch { }
-            }
+            try { raise(); }
+            catch (Exception ex) { ValleyDuo.GameHost.HostLog.Once("DirectTouchEvents", ex); }
         }
     }
 
@@ -94,7 +83,8 @@ namespace Cinderbox.Game.Mobile.Hooks
             }
         }
 
-        // Exact signature used by SoManyElements & SoManyToolbars
+        // SoManyElements finds this one by name alone, so there must be exactly one method called this: with a second
+        // overload GetMethod throws and the handler is never registered.
         public static void AddSimplePostScreenMenusHandler(Func<bool> handler)
         {
             if (handler == null) return;
@@ -105,7 +95,7 @@ namespace Cinderbox.Game.Mobile.Hooks
             }
         }
 
-        public static void AddSimplePostScreenMenusHandler(Action<SpriteBatch> handler)
+        public static void AddPostScreenMenusDrawHandler(Action<SpriteBatch> handler)
         {
             if (handler == null) return;
             lock (Sync)
@@ -121,18 +111,21 @@ namespace Cinderbox.Game.Mobile.Hooks
             lock (Sync) snapshot = PreInputHandlers.ToArray();
             foreach (var h in snapshot)
             {
-                try { if (h()) return true; } catch { }
+                try { if (h()) return true; }
+                catch (Exception ex) { ValleyDuo.GameHost.HostLog.Once("MobileInputHook", ex); }
             }
             return false;
         }
 
+        /// <summary>True when a mod has taken the current touch for itself, so it must not become a mouse click too.</summary>
         internal static bool InvokePostScreenMenusInput()
         {
             Func<bool>[] snapshot;
             lock (Sync) snapshot = PostScreenMenusBoolHandlers.ToArray();
             foreach (var h in snapshot)
             {
-                try { if (h()) return true; } catch { }
+                try { if (h()) return true; }
+                catch (Exception ex) { ValleyDuo.GameHost.HostLog.Once("MobileInputHook", ex); }
             }
             return false;
         }
@@ -161,7 +154,7 @@ namespace Cinderbox.Game.Mobile
     {
         public static VirtualJoypad Instance { get; } = new();
 
-        private readonly ConcurrentDictionary<string, Rectangle> _exclusionZones = new();
+        private static readonly ConcurrentDictionary<string, Rectangle> ExclusionZones = new();
 
         public bool TouchingJoystickOrButton => joystickHeld || buttonAHeld || buttonBHeld;
         public bool joystickHeld;
@@ -177,21 +170,23 @@ namespace Cinderbox.Game.Mobile
         public float _buttonBIdleAlpha = 0.65f;
         public float _buttonBPressedAlpha = 0.95f;
 
-        public void SetUIExclusionZone(string id, Rectangle bounds)
+        // Static, because SoManyElements invokes these without an instance. As instance methods every call threw, and
+        // SoManyToolbars makes one per slot each time a toolbar moves: that is every frame while dragging one.
+        public static void SetUIExclusionZone(string id, Rectangle bounds, bool directTouch)
         {
             if (!string.IsNullOrEmpty(id))
-                _exclusionZones[id] = bounds;
+                ExclusionZones[id] = bounds;
         }
 
-        public void RemoveUIExclusionZone(string id)
+        public static void RemoveUIExclusionZone(string id)
         {
             if (!string.IsNullOrEmpty(id))
-                _exclusionZones.TryRemove(id, out _);
+                ExclusionZones.TryRemove(id, out _);
         }
 
-        public bool IsPointInExclusionZone(int x, int y)
+        public static bool IsPointInExclusionZone(int x, int y)
         {
-            foreach (var rect in _exclusionZones.Values)
+            foreach (var rect in ExclusionZones.Values)
             {
                 if (rect.Contains(x, y)) return true;
             }

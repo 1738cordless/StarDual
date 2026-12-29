@@ -58,8 +58,10 @@ public class MainActivity : AppCompatActivity
     private bool _bootstrapped;
     private bool _updatePopupShownThisSession;
 
-    // Precision analog joystick navigator (hysteresis + cardinal cone + snap-back guard)
-    private readonly UiKit.StickNavigator _stickNav = new();
+    // Left stick and D-pad navigation
+    private readonly UiKit.StickNavigator _stickNav;
+
+    public MainActivity() => _stickNav = new UiKit.StickNavigator(() => HasWindowFocus);
 
     private string CurrentTabName => _currentTab switch
     {
@@ -315,7 +317,7 @@ public class MainActivity : AppCompatActivity
 
     public override bool DispatchGenericMotionEvent(MotionEvent? e)
     {
-        if (e != null && _stickNav.Process(e, dir => MoveFocusCleanly(dir)))
+        if (e != null && _stickNav.Process(e, dir => { if (!UiKit.NudgeSlider(CurrentFocus, dir)) MoveFocusCleanly(dir); }))
             return true;
         return base.DispatchGenericMotionEvent(e);
     }

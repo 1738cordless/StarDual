@@ -14,7 +14,7 @@ A native **.NET 10 Android** launcher for **Desktop Stardew Valley (1.6.15)** wi
   - Unified touch-to-mouse, same-slot guarded hold-to-split & bait attach/detach, pinch-to-zoom, customizable Virtual Joypad (auto-hides when a physical controller connects), and Back-button-closes-menu fix.
 - **Built-in Steam Downloader & Steam Cloud Save Sync**: Sign in once with Steam (2FA / Steam Guard / Mobile Approval) to download PC Stardew Valley files (AppID `413150`) AND sync your saves bi-directionally with Steam Cloud (with timestamp conflict detection and automatic pre-sync backups).
 - **Mod Browser & Manager**: Browse Nexus Mods (Curated Essentials, Trending, Recently Updated, New, Search by Name/ID), install `.zip`/`.7z`/`.rar` archives with smart config preservation, toggle mods on/off, detect missing dependencies, and view instant mod updates from SMAPI logs.
-- **Bulletproof In-App Updater**: Checks `https://github.com/1738cordless/StarDual/releases` on launch and on demand, verifies SHA-256 integrity and `com.cordless.valleyduo` package ID before installing via Android `FileProvider` — zero package conflicts.
+- **Bulletproof In-App Updater**: Checks `https://github.com/1738cordless/ValleyDuo/releases` on launch and on demand, verifies SHA-256 integrity and `com.cordless.valleyduo` package ID before installing via Android `FileProvider` — zero package conflicts.
 - **Isolated `:game` Process**: Cleanly frees all MonoGame GL contexts, OpenAL audio streams, and SMAPI statics on exit, dropping straight back into the launcher without stuck music or force-closing.
 
 ## Directory Layout on Android

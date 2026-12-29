@@ -587,96 +587,114 @@ public static class UiKit
     }
 
     /// <summary>
-    /// Precision handheld Left Analog Stick navigator with:
-    /// - ALWAYS consumes Joystick/Gamepad MotionEvents (prevents Android ViewRootImpl's
-    ///   SyntheticJoystickHandler from injecting duplicate rapid-fire D-pad KeyEvents!)
-    /// - Asymmetric hysteresis (engage 0.65 / release 0.35) to stop jitter
-    /// - 1.40x cardinal dominance cone to prevent accidental diagonal jumps
-    /// - 150ms Hall-effect snap-back guard + 170ms global minimum step cooldown
-    /// - Calm console hold-to-repeat cadence (430ms initial hold, 250ms repeat)
+    /// Moves the focus with the left stick and the D-pad.
+    ///
+    /// Most handhelds (Retroid, AYN, Odin...) report the D-pad as an axis pair, AXIS_HAT_X/Y, in the very same motion
+    /// events as the sticks. Android normally turns unhandled ones into D-pad key presses; this class handles them all,
+    /// to keep Android from adding its own rapid-fire steps for the stick, so it has to move the focus for the D-pad too.
+    /// D-pads that send real key presses go through DispatchKeyEvent instead and never get here.
+    ///
+    /// The stick gets hysteresis (engages at 0.65, lets go at 0.35), a cone around each direction against accidental
+    /// diagonals, a guard against springs snapping back, and a pause between steps. The D-pad is a switch and needs none.
     /// </summary>
     public sealed class StickNavigator
     {
+        private readonly Android.OS.Handler _repeat = new(Android.OS.Looper.MainLooper!);
+        private readonly Func<bool> _hasFocus;
+        private Action<FocusSearchDirection>? _onMove;
+        private int _holdId;
+
         private FocusSearchDirection _heldDir;
+        private bool _heldByDpad;
         private FocusSearchDirection _lastReleasedDir;
         private long _lastNavMs;
         private long _lastNeutralMs;
-        private bool _firstRepeatDone;
 
+        /// <param name="hasFocus">Whether the window this belongs to still gets input. Once it doesn't, letting go of
+        /// the D-pad is reported to another window, so holding must stop by itself.</param>
+        public StickNavigator(Func<bool> hasFocus) => _hasFocus = hasFocus;
+
+        /// <summary>Always true for stick and D-pad events, also in the middle: see above.</summary>
         public bool Process(MotionEvent e, Action<FocusSearchDirection> onMove)
         {
             bool isStickSource = e.Source.HasFlag(InputSourceType.Joystick) || e.Source.HasFlag(InputSourceType.Gamepad);
             if (!isStickSource)
                 return false;
+            _onMove = onMove;
 
-            float ax = e.GetAxisValue(Axis.X);
-            float ay = e.GetAxisValue(Axis.Y);
-            float absX = MathF.Abs(ax);
-            float absY = MathF.Abs(ay);
-            float mag = MathF.Max(absX, absY);
-
-            FocusSearchDirection dir = 0;
-            if (_heldDir != 0)
+            var dpad = DpadDirection(e.GetAxisValue(Axis.HatX), e.GetAxisValue(Axis.HatY));
+            if (dpad != 0)
             {
-                if (mag >= 0.35f)
-                {
-                    if (absX > absY * 1.40f)
-                        dir = ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
-                    else if (absY > absX * 1.40f)
-                        dir = ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
-                    else
-                        dir = _heldDir;
-                }
+                if (dpad != _heldDir || !_heldByDpad) Step(dpad, byDpad: true);
+                return true;
             }
-            else if (mag >= 0.65f)
-            {
-                if (absX > absY * 1.40f)
-                    dir = ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
-                else if (absY > absX * 1.40f)
-                    dir = ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
-            }
+            if (_heldByDpad) LetGo();
 
-            long now = Android.OS.SystemClock.UptimeMillis();
-
+            var dir = StickDirection(e.GetAxisValue(Axis.X), e.GetAxisValue(Axis.Y));
             if (dir == 0)
             {
                 if (_heldDir != 0)
                 {
                     _lastReleasedDir = _heldDir;
-                    _lastNeutralMs = now;
+                    _lastNeutralMs = Android.OS.SystemClock.UptimeMillis();
+                    LetGo();
                 }
-                _heldDir = 0;
-                _firstRepeatDone = false;
-                // CRITICAL: Return true even at neutral so Android's SyntheticJoystickHandler
-                // NEVER fires duplicate synthetic D-pad KeyEvents on top of our navigator!
                 return true;
             }
+            if (dir == _heldDir) return true;
 
-            // Hall-effect snap-back guard: ignore opposite-direction spike within 150ms of release
-            if (_heldDir == 0 && (now - _lastNeutralMs) <= 150 && IsOpposite(dir, _lastReleasedDir))
-                return true;
-
-            if (dir != _heldDir)
-            {
-                // Minimum 170ms cooldown between direction changes so thumb rolling never double-skips
-                if (now - _lastNavMs < 170)
-                    return true;
-
-                _heldDir = dir;
-                _lastNavMs = now;
-                _firstRepeatDone = false;
-                onMove(dir);
-                return true;
-            }
-
-            long interval = _firstRepeatDone ? 250 : 430;
-            if (now - _lastNavMs >= interval)
-            {
-                _lastNavMs = now;
-                _firstRepeatDone = true;
-                onMove(dir);
-            }
+            long now = Android.OS.SystemClock.UptimeMillis();
+            // The spring can throw the stick past the middle when it's let go.
+            if (_heldDir == 0 && now - _lastNeutralMs <= 150 && IsOpposite(dir, _lastReleasedDir)) return true;
+            // Rolling the thumb around passes through other directions on the way.
+            if (now - _lastNavMs < 170) return true;
+            Step(dir, byDpad: false);
             return true;
+        }
+
+        private static FocusSearchDirection DpadDirection(float hx, float hy)
+        {
+            // A corner press counts as up or down, the way the pages run.
+            if (hy < -0.5f) return FocusSearchDirection.Up;
+            if (hy > 0.5f) return FocusSearchDirection.Down;
+            if (hx < -0.5f) return FocusSearchDirection.Left;
+            if (hx > 0.5f) return FocusSearchDirection.Right;
+            return 0;
+        }
+
+        private FocusSearchDirection StickDirection(float ax, float ay)
+        {
+            float absX = MathF.Abs(ax), absY = MathF.Abs(ay);
+            if (MathF.Max(absX, absY) < (_heldDir != 0 ? 0.35f : 0.65f)) return 0;
+            if (absX > absY * 1.40f) return ax < 0f ? FocusSearchDirection.Left : FocusSearchDirection.Right;
+            if (absY > absX * 1.40f) return ay < 0f ? FocusSearchDirection.Up : FocusSearchDirection.Down;
+            return _heldDir;
+        }
+
+        private void Step(FocusSearchDirection dir, bool byDpad)
+        {
+            _heldDir = dir;
+            _heldByDpad = byDpad;
+            _lastNavMs = Android.OS.SystemClock.UptimeMillis();
+            _onMove?.Invoke(dir);
+            // Holding still sends no more events (a D-pad never does, a steady stick may not), so count the time here.
+            Repeat(++_holdId, byDpad ? 380 : 430);
+        }
+
+        private void Repeat(int hold, long afterMs) => _repeat.PostDelayed(() =>
+        {
+            if (hold != _holdId) return;
+            if (!_hasFocus()) { LetGo(); return; }
+            _lastNavMs = Android.OS.SystemClock.UptimeMillis();
+            _onMove?.Invoke(_heldDir);
+            Repeat(hold, _heldByDpad ? 150 : 250);
+        }, afterMs);
+
+        private void LetGo()
+        {
+            _holdId++;
+            _heldDir = 0;
+            _heldByDpad = false;
         }
 
         private static bool IsOpposite(FocusSearchDirection a, FocusSearchDirection b)
@@ -725,6 +743,16 @@ public static class UiKit
     }
 
     // ==================== PRECISION 2D CONSOLE FOCUS ENGINE (D-PAD + ANALOG STICK) ====================
+
+    /// <summary>Left and right move a focused slider. Key presses reach it by themselves; the stick and D-pad axes don't.</summary>
+    public static bool NudgeSlider(View? focused, FocusSearchDirection dir)
+    {
+        if (focused is not SeekBar bar || dir is not (FocusSearchDirection.Left or FocusSearchDirection.Right)) return false;
+        var key = dir == FocusSearchDirection.Left ? Keycode.DpadLeft : Keycode.DpadRight;
+        bar.OnKeyDown(key, new KeyEvent(KeyEventActions.Down, key));
+        bar.OnKeyUp(key, new KeyEvent(KeyEventActions.Up, key));
+        return true;
+    }
 
     public static bool MoveFocusSpatial(View? root, View? currentFocus, FocusSearchDirection dir, ScrollView? scrollView = null)
     {
@@ -935,12 +963,13 @@ public static class UiKit
         private readonly bool _cancelable;
         private View? _navRoot;
         private ScrollView? _navScroll;
-        private readonly StickNavigator _stickNav = new();
+        private readonly StickNavigator _stickNav;
 
         public ConsoleModalDialog(Activity activity, bool cancelable)
             : base(activity, Resource.Style.ValleyDuoModalTheme)
         {
             _cancelable = cancelable;
+            _stickNav = new StickNavigator(() => IsShowing && Window?.DecorView?.HasWindowFocus == true);
         }
 
         public void BindNavigation(View navRoot, ScrollView navScroll)
@@ -1000,7 +1029,7 @@ public static class UiKit
 
         public override bool DispatchGenericMotionEvent(MotionEvent ev)
         {
-            if (_stickNav.Process(ev, dir => MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll)))
+            if (_stickNav.Process(ev, dir => { if (!NudgeSlider(CurrentFocus, dir)) MoveFocusSpatial(_navRoot, CurrentFocus, dir, _navScroll); }))
                 return true;
             return base.DispatchGenericMotionEvent(ev);
         }

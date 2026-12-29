@@ -6,6 +6,7 @@ using Cinderbox.Game.Mobile.Hooks;
 using HarmonyLib;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
 using ValleyDuo.Services;
 
 namespace ValleyDuo.GameHost;
@@ -27,6 +28,10 @@ public static class HostPatches
     private static MethodInfo? _getMouseXMethod;
     private static MethodInfo? _getMouseYMethod;
     private static MethodInfo? _setMousePosMethod;
+    private static FieldInfo? _game1Field;
+    private static PropertyInfo? _isMainInstanceProp;
+    private static Action? _pushUiMode;
+    private static Action? _popUiMode;
 
     public static void ApplyBeforeSmapiStart()
     {
@@ -110,6 +115,21 @@ public static class HostPatches
                     updateControlInput,
                     prefix: new HarmonyMethod(typeof(HostPatches), nameof(Prefix_UpdateControlInput)));
             }
+
+            // 4b. Play back top-screen touches right before the game reads the mouse. InputState.UpdateStates runs at the
+            // start of every tick, on the title screen and in menus too, unlike UpdateControlInput above.
+            _game1Field = game1Type?.GetField("game1", BindingFlags.Public | BindingFlags.Static);
+            _isMainInstanceProp = game1Type?.GetProperty("IsMainInstance", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            _pushUiMode = StaticAction(game1Type, "PushUIMode");
+            _popUiMode = StaticAction(game1Type, "PopUIMode");
+            TouchBridge.CanSplit = IsSplittableMenuActive;
+            TouchBridge.GameSize = GetGameSize;
+            TouchBridge.SetRealScrollWheel = SetRealScrollWheel;
+            var updateStates = sdvAsm.GetType("StardewValley.InputState")?.GetMethod("UpdateStates", BindingFlags.Public | BindingFlags.Instance);
+            if (updateStates != null)
+                _harmony.Patch(updateStates, prefix: new HarmonyMethod(typeof(HostPatches), nameof(Prefix_UpdateStates)));
+            else
+                Android.Util.Log.Error("ValleyDuo.HostPatches", "InputState.UpdateStates not found: the top screen won't respond to touch.");
 
             // 5. Patch Game1.drawHUD for PostScreenMenusHook & VirtualJoypad.DrawControls (SoManyButtons HD skins)
             var drawMethod = game1Type?.GetMethod("drawHUD", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
@@ -195,26 +215,71 @@ public static class HostPatches
         return false;
     }
 
-    /// <summary>True ONLY when Stardew is showing an inventory/chest/shop menu where Hold-to-Split makes sense.</summary>
-    public static bool IsInventoryMenuActive()
+    /// <summary>True only while a menu with item stacks is open, where holding splits a stack. The pause menu counts on
+    /// its inventory and crafting tabs alone: on the others a slow press would turn into a right click, which lets go
+    /// of sliders and scroll bars.</summary>
+    private static bool IsSplittableMenuActive()
     {
+        if (!ConfigManager.Current.EnableHoldToSplit) return false;
+        var menu = _activeMenuProp?.GetValue(null);
+        if (menu == null) return false;
+        var type = menu.GetType();
+        if (type.Name == "GameMenu")
+        {
+            var page = type.GetMethod("GetCurrentPage", Type.EmptyTypes)?.Invoke(menu, null);
+            return page?.GetType().Name is "InventoryPage" or "CraftingPage";
+        }
+        return type.Name is "ItemGrabMenu" or "ShopMenu" or "InventoryPage" or "MenuWithInventory";
+    }
+
+    private static Action? StaticAction(Type? type, string name)
+        => type?.GetMethod(name, BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null) is MethodInfo m
+            ? (Action)Delegate.CreateDelegate(typeof(Action), m)
+            : null;
+
+    private static readonly FieldInfo? PrimaryWindowField = typeof(Mouse).GetField("PrimaryWindow", BindingFlags.NonPublic | BindingFlags.Static);
+    private static readonly FieldInfo? WindowMouseStateField = typeof(GameWindow).GetField("MouseState", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+    private static readonly MethodInfo? SetScrollWheelMethod = typeof(MouseState).GetProperty("ScrollWheelValue")?.GetSetMethod(nonPublic: true);
+
+    private static (int Width, int Height) GetGameSize()
+    {
+        if (PrimaryWindowField?.GetValue(null) is not GameWindow window) return (0, 0);
+        var bounds = window.ClientBounds;
+        return (bounds.Width, bounds.Height);
+    }
+
+    private static void SetRealScrollWheel(int value)
+    {
+        if (PrimaryWindowField?.GetValue(null) is not GameWindow window || WindowMouseStateField == null || SetScrollWheelMethod == null) return;
+        object state = WindowMouseStateField.GetValue(window)!;
+        SetScrollWheelMethod.Invoke(state, new object[] { value });
+        WindowMouseStateField.SetValue(window, state);
+    }
+
+    private static void Prefix_UpdateStates()
+    {
+        if (!TouchBridge.HasWork) return;
+        bool inMenu = false;
         try
         {
-            var menu = _activeMenuProp?.GetValue(null);
-            if (menu == null) return false;
-            var name = menu.GetType().Name;
-            return name is "GameMenu" or "ItemGrabMenu" or "ShopMenu" or "InventoryPage" or "MenuWithInventory";
+            // In split-screen co-op every player's game calls this; the touch screen belongs to the first.
+            var game = _game1Field?.GetValue(null);
+            if (game != null && _isMainInstanceProp?.GetValue(game) is false) return;
+
+            // Mods answer a touch straight away, and their menu controls ask the game where the mouse is. Inside a menu
+            // that has to be in menu coordinates, as it is when the game itself passes on a click.
+            inMenu = _activeMenuProp?.GetValue(null) != null && _pushUiMode != null && _popUiMode != null;
+            if (inMenu) _pushUiMode!();
+            TouchBridge.Pump();
         }
-        catch { return false; }
+        catch (Exception ex) { HostLog.Once("TouchBridge", ex); }
+        finally { if (inMenu) _popUiMode!(); }
     }
 
     private static bool Prefix_UpdateControlInput()
     {
         try
         {
-            // Drain queued DirectTouchEvents cleanly on the MonoGame Game Thread before PreInput hooks run!
-            Cinderbox.Game.Input.DirectTouchEvents.DrainOnGameThread();
-
             // Move Android MonoGame's initial (0, 0) top-left cursor to screen center once on TitleMenu startup
             if (!_centeredStartupCursor && _activeMenuProp != null && _getMouseXMethod != null && _getMouseYMethod != null && _setMousePosMethod != null)
             {
@@ -245,9 +310,9 @@ public static class HostPatches
                 }
             }
 
+            // The other hook, InvokePostScreenMenusInput, is TouchBridge's business. It must not skip this method: while a
+            // finger holds one of SoManyToolbars' key buttons, this is what acts on that key.
             if (MobileInputHook.InvokePreInput())
-                return false;
-            if (MobileInputHook.InvokePostScreenMenusInput())
                 return false;
         }
         catch { }
@@ -270,5 +335,18 @@ public static class HostPatches
             }
         }
         catch { }
+    }
+}
+
+/// <summary>Writes each different problem to logcat once, so a bug that repeats every tick can't flood it.</summary>
+internal static class HostLog
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Seen = new();
+
+    internal static void Once(string where, Exception ex)
+    {
+        var root = ex is TargetInvocationException { InnerException: not null } ? ex.InnerException! : ex;
+        if (Seen.TryAdd($"{where}|{root.GetType().Name}|{root.Message}", true))
+            Android.Util.Log.Warn("ValleyDuo.Host", $"{where}: {ex}");
     }
 }
