@@ -54,8 +54,8 @@ public sealed class Renderer
         Render(screen);
         double took = clock.Elapsed.TotalMilliseconds - now;
         cost = cost == 0 ? took : cost * 0.9 + took * 0.1;
-        // At most about a sixth of the game's time goes to the second screen.
-        nextAt = now + Math.Min(200, cost * 6);
+        // At most about a sixth of the game's time goes to the second screen, or a third while the map is being moved.
+        nextAt = now + Math.Min(200, cost * (shell.Lively ? 3 : 6));
         if (config.Diagnostics) Note(took);
     }
 

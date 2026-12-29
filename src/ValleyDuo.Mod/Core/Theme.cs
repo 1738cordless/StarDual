@@ -107,8 +107,12 @@ public static class Theme
         (shadow, deepShadow) = (Game1.textShadowColor, Game1.textShadowDarkerColor);
     }
 
+    /// <summary>Goes up each time the colours or the map's art are read again.</summary>
+    public static int Built { get; private set; }
+
     static void Build(string mode, Season season)
     {
+        Built++;
         Drop();
         Plainly();
         // One row across the edge of the card, from the outside in.
