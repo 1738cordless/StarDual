@@ -4,6 +4,7 @@ using System.Linq;
 using Android.Graphics;
 using Android.Views;
 using Android.Widget;
+using ValleyDuo.GameHost;
 using ValleyDuo.Services;
 
 namespace ValleyDuo.UI;
@@ -261,6 +262,10 @@ public static class SettingsView
         ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joystick Sensitivity", 0.5f, 2.0f, cfg.JoystickSensitivity, v => $"{v:F2}x", v => { cfg.JoystickSensitivity = v; ConfigManager.Save(); }, focusKey: "set:sl_sens"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Virtual Joypad Opacity", 0.2f, 1.0f, cfg.JoypadOpacity, v => $"{(int)(v * 100)}%", v => { cfg.JoypadOpacity = v; ConfigManager.Save(); }, focusKey: "set:sl_opac"));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Vibration", "Feel chops, hits, bites and menu clicks while you play. Applies the next time you start the game.", cfg.HapticFeedback, v => { cfg.HapticFeedback = v; ConfigManager.Save(); if (v) Haptics.Preview(cfg.HapticStrength); }, focusKey: "set:tog_haptic"));
+        ctrlCard.AddView(UiKit.Divider(activity, theme));
+        ctrlCard.AddView(UiKit.SliderRow(activity, theme, "Vibration Strength", 0.4f, 1.6f, cfg.HapticStrength, v => $"{(int)MathF.Round(v * 100)}%", v => { cfg.HapticStrength = v; ConfigManager.Save(); Haptics.Preview(v); }, focusKey: "set:sl_haptic"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
         ctrlCard.AddView(UiKit.ToggleRow(activity, theme, "Placement Grid", "Marks every tile where the seed, chest or other item you're holding can go. Applies the next time you start the game.", CinderTapSettings.GridOn(cfg), v => { cfg.ShowPlacementGrid = v; ConfigManager.Save(); }, focusKey: "set:tog_grid"));
         ctrlCard.AddView(UiKit.Divider(activity, theme));
