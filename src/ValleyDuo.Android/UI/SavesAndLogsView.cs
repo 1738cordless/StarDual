@@ -39,13 +39,14 @@ public static class SavesAndLogsView
     }
 
     /// <summary>A row with its own buttons on the right, for things that offer more than one action.</summary>
-    private static View ButtonRow(MainActivity activity, ValleyTheme theme, string title, string detail, Color? detailColor, params View?[] buttons)
+    private static View ButtonRow(MainActivity activity, ValleyTheme theme, string title, string detail, Color? detailColor, params Button?[] buttons)
     {
         var row = UiKit.PlainRow(activity, theme, null, title, detail, detailColor: detailColor, stacked: true);
         foreach (var button in buttons)
         {
             if (button == null) continue;
-            row.AddView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = UiKit.Dp(activity, 8) });
+            button.SetPadding(UiKit.Dp(activity, 14), 0, UiKit.Dp(activity, 14), 0);
+            row.AddView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(activity, 38)) { LeftMargin = UiKit.Dp(activity, 8) });
         }
         return row;
     }
@@ -376,13 +377,8 @@ public static class SavesAndLogsView
     private static void BuildProblemCards(MainActivity activity, ValleyTheme theme, LinearLayout root, SmapiLogSummary summary)
     {
         var counts = LogExplainer.CountText(summary.ErrorCount, summary.WarningCount);
-        var intro = UiKit.Card(activity, theme, 14, elevated: true);
-        intro.AddView(UiKit.TitleText(activity, theme, counts.Length == 0 ? "No problems found" : counts, 15.5f));
-        var when = UiKit.BodyText(activity, theme, $"From your last game on {summary.LastModified:d MMM, HH:mm}", 12f, muted: true);
-        when.SetPadding(0, UiKit.Dp(activity, 3), 0, 0);
-        intro.AddView(when);
-        root.AddView(intro);
-        UiKit.AnimateRiseUp(intro, 0);
+        SettingRows.AddRows(root, theme, SettingRows.Info(activity, theme, counts.Length == 0 ? "No problems found" : counts,
+            $"From your last game on {summary.LastModified:d MMM, HH:mm}"));
 
         int index = 1;
         foreach (var p in summary.Problems.Take(MaxProblemCards))
