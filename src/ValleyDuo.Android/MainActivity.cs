@@ -191,7 +191,7 @@ public class MainActivity : AppCompatActivity
         if (_screenOffDialog != null && _screenOffDialog.IsShowing) return;
 
         // Hold foreground WakeLock + WifiLock so Android 16 never sleeps downloads while screens are blacked out
-        KeepAliveService.AcquireDownloadHold(this, "Screens off — Valley Duo task running");
+        KeepAliveService.AcquireDownloadHold(this, "The screens are off. Valley Duo is still working.");
         _secondScreen?.SetBlackout(true);
 
         var dlg = new Dialog(this, Android.Resource.Style.ThemeTranslucentNoTitleBarFullScreen);
@@ -204,7 +204,7 @@ public class MainActivity : AppCompatActivity
 
         var hint = new TextView(this)
         {
-            Text = "Both screens off — task keeps running\nDouble-tap or press B to wake",
+            Text = "Both screens are off. Valley Duo keeps working.\nDouble-tap or press B to wake them.",
             TextSize = 13f,
             Gravity = GravityFlags.Center
         };
@@ -830,32 +830,32 @@ public class MainActivity : AppCompatActivity
         var opts = new[]
         {
             new ActionMenuOption(
-                "Controller + Touch (Recommended for Handhelds)",
-                "Clean fullscreen with zero on-screen joypad — full gamepad support plus tap-to-interact & HUD drag anytime",
+                "Controller (best for handhelds)",
+                "Buttons and sticks. Touch still works.",
                 () => Pick("ControllerOnly", false),
                 Highlight: true,
                 Icon: UiIconKind.Gamepad),
             new ActionMenuOption(
-                "Tap to Move (CinderTap)",
-                "Direct touchscreen tap-to-walk and tap-to-interact",
+                "Tap to move",
+                "Tap where you want to walk, and tap things to use them.",
                 () => Pick("TapToMove", false),
                 Icon: UiIconKind.Play),
             new ActionMenuOption(
-                "Hybrid (Tap + Virtual Joypad)",
-                "Touch interaction alongside an on-screen analog stick & buttons",
+                "Tap and pad",
+                "Tap to walk, with a stick and buttons on the screen as well.",
                 () => Pick("Hybrid", true),
                 Icon: UiIconKind.DualScreen),
             new ActionMenuOption(
-                "Virtual Joypad",
-                "Full on-screen virtual stick and A/B/X/Y touch buttons",
+                "On-screen pad",
+                "A stick and buttons drawn on the screen.",
                 () => Pick("VirtualJoypad", true),
                 Icon: UiIconKind.Gamepad)
         };
 
         UiKit.ShowActionMenu(
             this,
-            "Choose Your Control Style",
-            "You can change this anytime later in Settings → Controls",
+            "How do you want to play?",
+            "You can change this later in Settings, under Controls",
             opts);
     }
 
@@ -888,7 +888,7 @@ public class MainActivity : AppCompatActivity
         _shellRoot?.Animate()?.Alpha(1f).SetDuration(260).Start();
     }
 
-    // ==================== Built-in SteamGridDB Artwork Scraper Modal ====================
+    // ==================== Artwork from SteamGridDB ====================
 
     public void OpenSteamGridDbModal()
     {
@@ -896,8 +896,8 @@ public class MainActivity : AppCompatActivity
         string activeKind = "heroes";
         LinearLayout? gridHost = null;
         TextView? statusTv = null;
-        Button? heroTabBtn = null;
-        Button? logoTabBtn = null;
+        TextView? heroTab = null;
+        TextView? logoTab = null;
         EditText? tokenEt = null;
         CancellationTokenSource? loadCts = null;
 
@@ -911,12 +911,12 @@ public class MainActivity : AppCompatActivity
             string key = (tokenEt?.Text ?? ApiKeyStore.SteamGridDb).Trim();
             if (string.IsNullOrWhiteSpace(key))
             {
-                if (statusTv != null) statusTv.Text = "Enter and save your free SteamGridDB API token above to browse Hero Backgrounds and Marquees.";
+                if (statusTv != null) statusTv.Text = "Add your free key above to see the artwork.";
                 gridHost?.RemoveAllViews();
                 return;
             }
 
-            if (statusTv != null) statusTv.Text = kind == "heroes" ? "Fetching Stardew Valley Hero Backgrounds..." : "Fetching Stardew Valley Marquee Logos...";
+            if (statusTv != null) statusTv.Text = kind == "heroes" ? "Looking for banners..." : "Looking for logos...";
             gridHost?.RemoveAllViews();
 
             try
@@ -928,16 +928,16 @@ public class MainActivity : AppCompatActivity
 
                 if (items.Count == 0)
                 {
-                    if (statusTv != null) statusTv.Text = "No artwork returned by SteamGridDB.";
+                    if (statusTv != null) statusTv.Text = "SteamGridDB has nothing to show here.";
                     return;
                 }
 
                 if (statusTv != null)
-                    statusTv.Text = $"Showing {items.Count} {(kind == "heroes" ? "Hero Backgrounds" : "Marquee Logos")} — tap any tile to apply immediately.";
+                    statusTv.Text = kind == "heroes" ? "Pick a banner to use it on the home screen." : "Pick a logo to use it on the home screen.";
 
                 for (int i = 0; i < items.Count; i += 2)
                 {
-                    var row = UiKit.GridRow(this, bottomMarginDp: 4);
+                    var row = UiKit.GridRow(this, bottomMarginDp: 10);
                     for (int c = 0; c < 2; c++)
                     {
                         int idx = i + c;
@@ -951,31 +951,33 @@ public class MainActivity : AppCompatActivity
 
                         var item = items[idx];
                         var tile = new LinearLayout(this) { Orientation = Orientation.Vertical };
-                        int tp = UiKit.Dp(this, 8);
+                        int tp = UiKit.Dp(this, 6);
                         tile.SetPadding(tp, tp, tp, tp);
                         UiKit.AttachInteractiveLift(tile, theme, elevatedSurface: true);
                         var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
                         if (c == 0) tLp.RightMargin = UiKit.Dp(this, 10);
                         tile.LayoutParameters = tLp;
 
+                        // Logos are drawn to sit on a picture, and are often white, so they get a dark surface in any theme.
                         var imgFrame = new FrameLayout(this) { ClipToOutline = true };
-                        imgFrame.Background = UiKit.RoundedBox(Color.ParseColor("#0B0C10"), UiKit.Dp(this, 8));
+                        imgFrame.Background = UiKit.RoundedBox(kind == "logos" ? Color.Argb(120, 0, 0, 0) : UiKit.Glass(theme, 0.08f), UiKit.Dp(this, UiKit.Corner));
                         var img = new ImageView(this);
                         img.SetScaleType(kind == "heroes" ? ImageView.ScaleType.CenterCrop : ImageView.ScaleType.CenterInside);
-                        if (kind == "logos") img.SetPadding(UiKit.Dp(this, 10), UiKit.Dp(this, 10), UiKit.Dp(this, 10), UiKit.Dp(this, 10));
-                        imgFrame.AddView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, UiKit.Dp(this, 92)));
-                        tile.AddView(imgFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, UiKit.Dp(this, 92)));
+                        int imgPad = kind == "logos" ? UiKit.Dp(this, 14) : 0;
+                        img.SetPadding(imgPad, imgPad, imgPad, imgPad);
+                        imgFrame.AddView(img, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+                        tile.AddView(imgFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, UiKit.Dp(this, 124)));
 
-                        var meta = UiKit.BodyText(this, theme,
-                            $"{item.Width}×{item.Height}" + (string.IsNullOrEmpty(item.Author) ? "" : $"  •  {item.Author}"),
-                            10.5f, muted: true);
-                        meta.SetSingleLine(true);
-                        meta.SetPadding(0, UiKit.Dp(this, 6), 0, 0);
-                        tile.AddView(meta);
+                        var caption = UiKit.BodyText(this, theme,
+                            string.IsNullOrEmpty(item.Author) ? $"{item.Width} × {item.Height}" : $"By {item.Author}", 11f, muted: true);
+                        caption.SetSingleLine(true);
+                        caption.Ellipsize = Android.Text.TextUtils.TruncateAt.End;
+                        caption.SetPadding(UiKit.Dp(this, 6), UiKit.Dp(this, 6), UiKit.Dp(this, 6), UiKit.Dp(this, 2));
+                        tile.AddView(caption);
 
                         tile.Click += async (_, _) =>
                         {
-                            var (pDlg, _, _, _) = UiKit.ShowProgressModal(this, "Saving Artwork", kind == "heroes" ? "Downloading Hero Background..." : "Downloading Marquee Logo...");
+                            var (pDlg, _, _, _) = UiKit.ShowProgressModal(this, "Saving artwork", kind == "heroes" ? "Downloading the banner..." : "Downloading the logo...");
                             try
                             {
                                 if (kind == "heroes")
@@ -983,14 +985,14 @@ public class MainActivity : AppCompatActivity
                                 else
                                     await SteamGridDbService.SaveMarqueeFromUrlAsync(item.Url);
                                 pDlg.Dismiss();
-                                ShowToast(kind == "heroes" ? "Hero Background updated!" : "Marquee Logo updated!");
+                                ShowToast(kind == "heroes" ? "Banner changed." : "Logo changed.");
                                 RefreshCurrentTab(preserveState: true);
                                 RefreshLauncherSecondScreen();
                             }
                             catch (Exception ex)
                             {
                                 pDlg.Dismiss();
-                                UiKit.ShowMessageModal(this, "Download Failed", ex.Message);
+                                UiKit.ShowMessageModal(this, "Couldn't download the artwork", ex.Message);
                             }
                         };
 
@@ -1015,108 +1017,95 @@ public class MainActivity : AppCompatActivity
             catch (System.OperationCanceledException) { }
             catch (Exception ex)
             {
-                if (statusTv != null) statusTv.Text = $"Error: {ex.Message}";
+                if (statusTv != null) statusTv.Text = $"Couldn't load the artwork. {ex.Message}";
             }
         }
 
         var dlg = UiKit.ShowModal(
             this,
-            "SteamGridDB Artwork Scraper",
-            "Scrape a custom Marquee Logo & Hero Background for Stardew Valley",
+            "Banner and logo",
+            "Artwork by the community at SteamGridDB",
             (body, modalDlg) =>
             {
-                body.AddView(UiKit.BodyText(this, theme, "Paste your free API key from steamgriddb.com/profile/preferences/api:", 12f, muted: true));
-                tokenEt = UiKit.InputBox(this, theme, "SteamGridDB API Token", ApiKeyStore.SteamGridDb, password: true);
-                var etLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-                etLp.TopMargin = UiKit.Dp(this, 6);
-                tokenEt.LayoutParameters = etLp;
-                body.AddView(tokenEt);
+                var metrics = Resources!.DisplayMetrics!;
+                bool wide = metrics.WidthPixels > metrics.HeightPixels;
 
-                var keyBtnRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-                keyBtnRow.SetClipChildren(false);
-                keyBtnRow.SetClipToPadding(false);
-                var kbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-                kbLp.TopMargin = UiKit.Dp(this, 8);
-                kbLp.BottomMargin = UiKit.Dp(this, 10);
-                keyBtnRow.LayoutParameters = kbLp;
+                LinearLayout ButtonRow(int topDp, int bottomDp)
+                {
+                    var row = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                    row.SetGravity(GravityFlags.CenterVertical);
+                    row.SetClipChildren(false);
+                    row.SetClipToPadding(false);
+                    row.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent)
+                    {
+                        TopMargin = UiKit.Dp(this, topDp),
+                        BottomMargin = UiKit.Dp(this, bottomDp)
+                    };
+                    return row;
+                }
 
-                keyBtnRow.AddView(UiKit.PrimaryButton(this, theme, "Save Token", () =>
+                LinearLayout.LayoutParams Beside(int leftDp) => new(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { LeftMargin = UiKit.Dp(this, leftDp) };
+
+                // The key and its buttons share a line, to leave the room to the artwork. A tall screen is too narrow for that.
+                var keyRow = ButtonRow(0, wide ? 12 : 8);
+                tokenEt = UiKit.InputBox(this, theme, "Your free SteamGridDB key", ApiKeyStore.SteamGridDb, password: true);
+                keyRow.AddView(tokenEt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+                body.AddView(keyRow);
+                var keyButtons = keyRow;
+                if (!wide)
+                {
+                    keyButtons = ButtonRow(0, 8);
+                    body.AddView(keyButtons);
+                }
+
+                keyButtons.AddView(UiKit.SecondaryButton(this, theme, "Save key", () =>
                 {
                     bool saved = ApiKeyStore.Save(steamGridDb: (tokenEt.Text ?? "").Trim());
                     ConfigManager.Current.SteamGridDbGameId = 0;
                     ConfigManager.Save();
-                    ShowToast(saved ? "SteamGridDB token saved!" : "The token works now, but couldn't be saved for next time.");
+                    ShowToast(saved ? "Key saved." : "The key works now, but couldn't be saved for next time.");
                     _ = LoadArtworkGridAsync(activeKind);
-                }));
+                }), Beside(wide ? 10 : 0));
+                keyButtons.AddView(UiKit.SecondaryButton(this, theme, "Get a key", () => OpenExternalUrl("https://www.steamgriddb.com/profile/preferences/api")), Beside(8));
 
-                var autoBtn = UiKit.SecondaryButton(this, theme, "Auto-Scrape Best", async () =>
+                var tabRow = ButtonRow(0, 4);
+                void OpenTab(string kind)
+                {
+                    activeKind = kind;
+                    if (heroTab != null) UiKit.StyleTab(heroTab, theme, kind == "heroes");
+                    if (logoTab != null) UiKit.StyleTab(logoTab, theme, kind == "logos");
+                    _ = LoadArtworkGridAsync(kind);
+                }
+
+                heroTab = UiKit.Tab(this, theme, "Banners", true, () => OpenTab("heroes"), "art:tab_banners");
+                logoTab = UiKit.Tab(this, theme, "Logos", false, () => OpenTab("logos"), "art:tab_logos");
+                tabRow.AddView(heroTab);
+                tabRow.AddView(logoTab);
+                tabRow.AddView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                tabRow.AddView(UiKit.SecondaryButton(this, theme, "Pick for me", async () =>
                 {
                     var key = (tokenEt.Text ?? "").Trim();
-                    if (string.IsNullOrEmpty(key)) { ShowToast("Enter your SteamGridDB API token first."); return; }
+                    if (string.IsNullOrEmpty(key)) { ShowToast("Add your SteamGridDB key first."); return; }
                     ApiKeyStore.Save(steamGridDb: key);
-                    var (pDlg, _, _, _) = UiKit.ShowProgressModal(this, "Auto-Scraping Artwork", "Fetching top-rated Hero Background & Marquee Logo...");
+                    var (pDlg, _, _, _) = UiKit.ShowProgressModal(this, "Picking artwork", "Getting a banner and a logo...");
                     try
                     {
                         await SteamGridDbService.AutoScrapeBestAsync(key);
                         pDlg.Dismiss();
-                        ShowToast("Hero Background & Marquee Logo applied!");
+                        ShowToast("Banner and logo changed.");
                         RefreshCurrentTab(preserveState: true);
                         RefreshLauncherSecondScreen();
                     }
                     catch (Exception ex)
                     {
                         pDlg.Dismiss();
-                        UiKit.ShowMessageModal(this, "Auto-Scrape Failed", ex.Message);
+                        UiKit.ShowMessageModal(this, "Couldn't get the artwork", ex.Message);
                     }
-                }, icon: UiIconKind.Star);
-                var aLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-                aLp.LeftMargin = UiKit.Dp(this, 8);
-                autoBtn.LayoutParameters = aLp;
-                keyBtnRow.AddView(autoBtn);
-
-                var getKeyBtn = UiKit.SecondaryButton(this, theme, "Get Token", () => OpenExternalUrl("https://www.steamgriddb.com/profile/preferences/api"));
-                var gkLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-                gkLp.LeftMargin = UiKit.Dp(this, 8);
-                getKeyBtn.LayoutParameters = gkLp;
-                keyBtnRow.AddView(getKeyBtn);
-                body.AddView(keyBtnRow);
-
-                body.AddView(UiKit.Divider(this, theme));
-
-                var tabRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
-                tabRow.SetClipChildren(false);
-                tabRow.SetClipToPadding(false);
-                var trLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-                trLp.TopMargin = UiKit.Dp(this, 6);
-                trLp.BottomMargin = UiKit.Dp(this, 8);
-                tabRow.LayoutParameters = trLp;
-
-                void StyleTabs()
-                {
-                    if (heroTabBtn == null || logoTabBtn == null) return;
-                    bool isHero = activeKind == "heroes";
-                    heroTabBtn.Background = isHero
-                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
-                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
-                    heroTabBtn.SetTextColor(isHero ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
-                    logoTabBtn.Background = !isHero
-                        ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
-                        : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
-                    logoTabBtn.SetTextColor(!isHero ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
-                }
-
-                heroTabBtn = UiKit.PrimaryButton(this, theme, "Hero Backgrounds", () => { activeKind = "heroes"; StyleTabs(); _ = LoadArtworkGridAsync("heroes"); });
-                heroTabBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                logoTabBtn = UiKit.SecondaryButton(this, theme, "Marquee Logos", () => { activeKind = "logos"; StyleTabs(); _ = LoadArtworkGridAsync("logos"); });
-                var lLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                lLp.LeftMargin = UiKit.Dp(this, 8);
-                logoTabBtn.LayoutParameters = lLp;
-                tabRow.AddView(heroTabBtn);
-                tabRow.AddView(logoTabBtn);
+                }));
                 body.AddView(tabRow);
 
                 statusTv = UiKit.BodyText(this, theme, "", 12f, muted: true);
-                statusTv.SetPadding(0, 0, 0, UiKit.Dp(this, 8));
+                statusTv.SetPadding(UiKit.Dp(this, 16), 0, UiKit.Dp(this, 16), UiKit.Dp(this, 10));
                 body.AddView(statusTv);
 
                 gridHost = new LinearLayout(this) { Orientation = Orientation.Vertical };
@@ -1124,21 +1113,20 @@ public class MainActivity : AppCompatActivity
                 gridHost.SetClipToPadding(false);
                 body.AddView(gridHost);
 
-                StyleTabs();
                 _ = LoadArtworkGridAsync("heroes");
             },
             new[]
             {
-                new ModalAction("Reset Artwork", () =>
+                new ModalAction("Use the original artwork", () =>
                 {
                     SteamGridDbService.ClearArtwork();
-                    ShowToast("Artwork reset to default.");
+                    ShowToast("The original artwork is back.");
                     RefreshCurrentTab(preserveState: true);
                     RefreshLauncherSecondScreen();
                 }, Danger: true),
                 new ModalAction("Done", () => { }, Primary: true)
             },
-            maxWidthDp: 560);
+            maxWidthDp: 700);
 
         dlg.DismissEvent += (_, _) =>
         {
@@ -1156,66 +1144,66 @@ public class MainActivity : AppCompatActivity
         if (status.HasCinderboxData)
         {
             options.Add(new ActionMenuOption(
-                "One-Tap Import from Cinderbox",
-                "Copy PC GameFiles & saves cleanly into /ValleyDuo/desktop/",
+                "Import from Cinderbox",
+                "Copies your game files, saves or mods. Nothing changes in Cinderbox.",
                 PromptImportFromCinderbox,
                 Highlight: true,
                 Icon: UiIconKind.Folder));
         }
         options.Add(new ActionMenuOption(
-            "Download PC Stardew Valley via Steam",
-            "Sign in with QR code or password and pull verified 1.6.15 PC files",
+            "Download the game with Steam",
+            "Sign in with a QR code or your password. You need to own the game on Steam.",
             () => OpenSteamGameDownloadFlow(),
             Highlight: !status.HasCinderboxData,
             Icon: UiIconKind.Saves));
         options.Add(new ActionMenuOption(
-            "Import PC GameFiles from Local Folder / microSD",
-            "Point to a folder containing 'Stardew Valley.dll' and 'Content/'",
+            "Copy from a folder or microSD card",
+            "If you already have the PC version on this device",
             PromptImportGameFilesFolder,
             Icon: UiIconKind.Folder));
         options.Add(new ActionMenuOption(
-            "Extract / Repair SMAPI + Essential Pack + Valley Duo Mod",
-            "Re-unpack core runtime, touch fixes, and the bundled dual-screen mod",
+            "Install or repair the built-in mods",
+            "SMAPI, which runs your mods, the controls and touch fixes, and the dual screen mod",
             () => RunCoreExtraction(force: true),
             Icon: UiIconKind.Refresh));
 
-        UiKit.ShowActionMenu(this, "Valley Duo Guided Setup", "Choose how you want to set up Desktop Stardew Valley", options);
+        UiKit.ShowActionMenu(this, "Set up Stardew Valley", "Valley Duo plays the PC version. Where should it come from?", options);
     }
 
     public async void RunCoreExtraction(bool force)
     {
-        var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Preparing Valley Duo Runtime", "Extracting SMAPI, Essential Controls Pack & Valley Duo mod...");
+        var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Getting things ready", "Installing SMAPI and the built-in mods...");
         try
         {
             var prog = new Progress<string>(msg => RunOnUiThread(() => msgTv.Text = msg));
             await SetupService.EnsureCoreRuntimeExtractedAsync(this, prog, forceReinstall: force);
             dlg.Dismiss();
-            ShowToast("Runtime, Essential Pack, and Valley Duo mod ready!");
+            ShowToast("SMAPI and the built-in mods are ready.");
             RefreshCurrentTab(preserveState: true);
         }
         catch (Exception ex)
         {
             dlg.Dismiss();
-            UiKit.ShowMessageModal(this, "Extraction Failed", ex.Message);
+            UiKit.ShowMessageModal(this, "Couldn't install the built-in mods", ex.Message);
         }
     }
 
     public async void RunInstallEssentialPack()
     {
-        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Essential Controls Pack", "Installing CinderTap, LetMeRemap, UI Info Suite 2 Redux, SoManyMods & Essentials...");
+        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Controls and touch fixes", "Installing CinderTap, LetMeRemap, UI Info Suite 2 Redux, SoManyMods and Essentials...");
         try
         {
             await Task.Run(() => SetupService.InstallBundledEssentialPack(Assets!));
             ConfigManager.Current.InstalledPackVersion = "pack-v11";
             ConfigManager.Save();
             dlg.Dismiss();
-            ShowToast("Essential Controls & Touch Fixes Pack installed!");
+            ShowToast("Controls and touch fixes installed.");
             RefreshCurrentTab(preserveState: true);
         }
         catch (Exception ex)
         {
             dlg.Dismiss();
-            UiKit.ShowMessageModal(this, "Install Failed", ex.Message);
+            UiKit.ShowMessageModal(this, "Couldn't install the controls", ex.Message);
         }
     }
 
@@ -1229,59 +1217,53 @@ public class MainActivity : AppCompatActivity
         UiKit.ShowModal(
             this,
             "Import from Cinderbox",
-            "Copies safely into /ValleyDuo/desktop/ without touching Cinderbox",
+            "Makes a copy. Nothing changes in Cinderbox.",
             (body, dlg) =>
             {
-                body.AddView(UiKit.BodyText(this, theme, "Quick One-Tap Imports:", 12f, muted: true));
-                var quickRow = UiKit.GridRow(this, bottomMarginDp: 8);
-                ((LinearLayout.LayoutParams)quickRow.LayoutParameters!).TopMargin = UiKit.Dp(this, 6);
+                var quickRow = new LinearLayout(this) { Orientation = Orientation.Horizontal, Focusable = false };
+                quickRow.SetClipChildren(false);
+                quickRow.SetClipToPadding(false);
+                quickRow.SetPadding(UiKit.Dp(this, 14), 0, UiKit.Dp(this, 14), 0);
 
                 if (AppPaths.HasCinderboxMods)
                 {
-                    var mBtn = UiKit.PrimaryButton(this, theme, "Mods Only", () =>
+                    quickRow.AddView(UiKit.SecondaryButton(this, theme, "Only mods", () =>
                     {
                         dlg.Dismiss();
-                        RunCinderboxImportDirect(false, false, true, "Importing Cinderbox Mods");
-                    }, icon: UiIconKind.Mods);
-                    var mLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                    mLp.RightMargin = UiKit.Dp(this, 8);
-                    mBtn.LayoutParameters = mLp;
-                    quickRow.AddView(mBtn);
+                        RunCinderboxImportDirect(false, false, true, "Importing your mods");
+                    }, icon: UiIconKind.Mods), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent) { RightMargin = UiKit.Dp(this, 8) });
                 }
 
                 if (AppPaths.HasCinderboxSaves)
                 {
-                    var sBtn = UiKit.PrimaryButton(this, theme, "Saves Only", () =>
+                    quickRow.AddView(UiKit.SecondaryButton(this, theme, "Only saves", () =>
                     {
                         dlg.Dismiss();
-                        RunCinderboxImportDirect(false, true, false, "Importing Cinderbox Saves");
-                    }, icon: UiIconKind.Saves);
-                    var sLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                    sBtn.LayoutParameters = sLp;
-                    quickRow.AddView(sBtn);
+                        RunCinderboxImportDirect(false, true, false, "Importing your saves");
+                    }, icon: UiIconKind.Saves));
                 }
 
-                if (quickRow.ChildCount > 0)
+                bool quick = quickRow.ChildCount > 0;
+                if (quick)
                 {
+                    body.AddView(SettingRows.GroupTitle(this, theme, "Import one thing right away", first: true));
                     body.AddView(quickRow);
-                    body.AddView(UiKit.Divider(this, theme));
                 }
 
-                body.AddView(UiKit.BodyText(this, theme, "Or pick custom items to import:", 12f, muted: true));
-                body.AddView(UiKit.ToggleRow(this, theme, "PC Stardew Valley GameFiles", "Copies Stardew Valley.dll and Content/.", impGame, v => impGame = v));
-                body.AddView(UiKit.Divider(this, theme));
-                body.AddView(UiKit.ToggleRow(this, theme, "Save Files Only", "Existing Valley Duo saves are never overwritten.", impSaves, v => impSaves = v));
-                body.AddView(UiKit.Divider(this, theme));
-                body.AddView(UiKit.ToggleRow(this, theme, "Installed Mods Only", "Skips legacy Stardual so bundled Valley Duo stays clean.", impMods, v => impMods = v));
+                body.AddView(SettingRows.GroupTitle(this, theme, quick ? "Or choose what to import" : "Choose what to import", first: !quick));
+                SettingRows.AddRows(body, theme,
+                    UiKit.ToggleRow(this, theme, "Game files", "The PC version of Stardew Valley", impGame, v => impGame = v),
+                    UiKit.ToggleRow(this, theme, "Saves", "Saves you already have in Valley Duo are never overwritten", impSaves, v => impSaves = v),
+                    UiKit.ToggleRow(this, theme, "Mods", "Leaves out Stardual, because Valley Duo has its own dual screen mod", impMods, v => impMods = v));
             },
             new[]
             {
                 new ModalAction("Cancel", () => { }),
-                new ModalAction("Import Selected", () =>
+                new ModalAction("Import", () =>
                 {
                     if (!impGame && !impSaves && !impMods)
                     {
-                        ShowToast("Select at least one item to import.");
+                        ShowToast("Choose at least one thing to import.");
                         return;
                     }
                     RunCinderboxImportDirect(impGame, impSaves, impMods, "Importing from Cinderbox");
@@ -1293,45 +1275,45 @@ public class MainActivity : AppCompatActivity
     {
         UiKit.ShowConfirmModal(
             this,
-            "Import Mods from Cinderbox?",
-            "Copies ONLY your installed mods from /StardewValley/desktop/Mods/ into Valley Duo (skips legacy Stardual and keeps existing mods safe).",
-            "Import Mods Only",
-            () => RunCinderboxImportDirect(false, false, true, "Importing Cinderbox Mods"));
+            "Import your mods from Cinderbox?",
+            "This copies the mods you use there. The mods you already have here stay, and Stardual is left out because Valley Duo has its own dual screen mod.",
+            "Import mods",
+            () => RunCinderboxImportDirect(false, false, true, "Importing your mods"));
     }
 
     public void PromptImportCinderboxSavesOnly()
     {
         UiKit.ShowConfirmModal(
             this,
-            "Import Saves from Cinderbox?",
-            "Copies ONLY your save folders from /StardewValley/desktop/Saves/ into Valley Duo (existing Valley Duo saves are never overwritten).",
-            "Import Saves Only",
-            () => RunCinderboxImportDirect(false, true, false, "Importing Cinderbox Saves"));
+            "Import your saves from Cinderbox?",
+            "This copies the farms you have there. Saves you already have in Valley Duo are never overwritten.",
+            "Import saves",
+            () => RunCinderboxImportDirect(false, true, false, "Importing your saves"));
     }
 
     public async void RunCinderboxImportDirect(bool includeGameFiles, bool includeSaves, bool includeMods, string title)
     {
-        var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, title, "Copying selected files into /ValleyDuo/desktop/...");
+        var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, title, "Copying the files...");
         try
         {
             var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
             var keptSaves = await SetupService.ImportFromCinderboxAsync(includeGameFiles, includeSaves, includeMods, prog);
             dlg.Dismiss();
             if (keptSaves.Count > 0)
-                UiKit.ShowMessageModal(this, "Import Finished",
+                UiKit.ShowMessageModal(this, "Import finished",
                     $"These saves were not copied, because Valley Duo already has a different save with the same name:\n\n{string.Join("\n", keptSaves)}\n\nYour Valley Duo saves were not changed.");
             else
-                ShowToast("Import from Cinderbox complete!");
+                ShowToast("Import from Cinderbox finished.");
             RefreshCurrentTab(preserveState: true);
         }
         catch (Exception ex)
         {
             dlg.Dismiss();
-            UiKit.ShowMessageModal(this, "Import Failed", ex.Message);
+            UiKit.ShowMessageModal(this, "Couldn't import the files", ex.Message);
         }
     }
 
-    // ==================== Overhauled Custom Steam Sign-In Modal (QR Code + Password) ====================
+    // ==================== Steam sign-in (QR code or password) ====================
 
     public void OpenSteamSignInDialog(Action? onSignedIn = null)
     {
@@ -1340,8 +1322,8 @@ public class MainActivity : AppCompatActivity
         string latestQrUrl = "";
         Bitmap? currentQrBmp = null;
 
-        Button? qrTabBtn = null;
-        Button? passTabBtn = null;
+        TextView? qrTab = null;
+        TextView? passTab = null;
         LinearLayout? qrPanel = null;
         LinearLayout? passPanel = null;
         ImageView? qrImage = null;
@@ -1362,7 +1344,7 @@ public class MainActivity : AppCompatActivity
 
             RunOnUiThread(() =>
             {
-                if (qrStatusTv != null) qrStatusTv.Text = "Connecting to Steam servers...";
+                if (qrStatusTv != null) qrStatusTv.Text = "Connecting to Steam...";
                 if (openSteamBtn != null) openSteamBtn.Enabled = false;
                 if (copyLinkBtn != null) copyLinkBtn.Enabled = false;
                 if (retryQrBtn != null) retryQrBtn.Visibility = ViewStates.Gone;
@@ -1385,7 +1367,7 @@ public class MainActivity : AppCompatActivity
                         if (openSteamBtn != null) openSteamBtn.Enabled = true;
                         if (copyLinkBtn != null) copyLinkBtn.Enabled = true;
                         if (qrStatusTv != null)
-                            qrStatusTv.Text = "Scan with the Steam Mobile app, or tap Open in Steam App below.";
+                            qrStatusTv.Text = "Scan the code with the Steam app on your phone. If Steam is on this device, open it here instead.";
                     }),
                     msg => RunOnUiThread(() => { if (qrStatusTv != null) qrStatusTv.Text = msg; }),
                     ct);
@@ -1393,7 +1375,7 @@ public class MainActivity : AppCompatActivity
                 RunOnUiThread(() =>
                 {
                     modalRef?.Dismiss();
-                    ShowToast($"Signed in to Steam as {res.AccountName}!");
+                    ShowToast($"Signed in to Steam as {res.AccountName}.");
                     RefreshCurrentTab(preserveState: true);
                     RefreshLauncherSecondScreen();
                     onSignedIn?.Invoke();
@@ -1404,7 +1386,7 @@ public class MainActivity : AppCompatActivity
             {
                 RunOnUiThread(() =>
                 {
-                    if (qrStatusTv != null) qrStatusTv.Text = $"Connection issue: {ex.Message}";
+                    if (qrStatusTv != null) qrStatusTv.Text = $"Couldn't connect to Steam. {ex.Message}";
                     if (retryQrBtn != null) retryQrBtn.Visibility = ViewStates.Visible;
                 });
             }
@@ -1413,7 +1395,7 @@ public class MainActivity : AppCompatActivity
         modalRef = UiKit.ShowModal(
             this,
             "Sign in to Steam",
-            "Used for PC Stardew Valley downloads & Steam Cloud saves",
+            "To download the game and sync your saves",
             (body, dlg) =>
             {
                 void SwitchMode(bool qr)
@@ -1421,18 +1403,8 @@ public class MainActivity : AppCompatActivity
                     if (qrPanel != null) qrPanel.Visibility = qr ? ViewStates.Visible : ViewStates.Gone;
                     if (passPanel != null) passPanel.Visibility = qr ? ViewStates.Gone : ViewStates.Visible;
 
-                    if (qrTabBtn != null && passTabBtn != null)
-                    {
-                        qrTabBtn.Background = qr
-                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
-                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
-                        qrTabBtn.SetTextColor(qr ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
-
-                        passTabBtn.Background = !qr
-                            ? UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(this, UiKit.Corner))
-                            : UiKit.RoundedBox(theme.Parse(theme.SurfaceElevated), UiKit.Dp(this, UiKit.Corner));
-                        passTabBtn.SetTextColor(!qr ? theme.Parse(theme.PrimaryText) : theme.Parse(theme.TextPrimary));
-                    }
+                    if (qrTab != null) UiKit.StyleTab(qrTab, theme, qr);
+                    if (passTab != null) UiKit.StyleTab(passTab, theme, !qr);
 
                     if (qr) _ = BeginQrFlowAsync();
                     else qrCts?.Cancel();
@@ -1445,16 +1417,10 @@ public class MainActivity : AppCompatActivity
                 sLp.BottomMargin = UiKit.Dp(this, 14);
                 seg.LayoutParameters = sLp;
 
-                qrTabBtn = UiKit.PrimaryButton(this, theme, "QR Code / Steam App", () => SwitchMode(true));
-                qrTabBtn.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-
-                passTabBtn = UiKit.SecondaryButton(this, theme, "Username & Password", () => SwitchMode(false));
-                var pTabLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-                pTabLp.LeftMargin = UiKit.Dp(this, 8);
-                passTabBtn.LayoutParameters = pTabLp;
-
-                seg.AddView(qrTabBtn);
-                seg.AddView(passTabBtn);
+                qrTab = UiKit.Tab(this, theme, "QR code", true, () => SwitchMode(true), "steam:tab_qr");
+                passTab = UiKit.Tab(this, theme, "Password", false, () => SwitchMode(false), "steam:tab_password");
+                seg.AddView(qrTab);
+                seg.AddView(passTab);
                 body.AddView(seg);
 
                 // QR Panel. On a short screen the code goes next to its buttons, or part of it would be cut off.
@@ -1466,7 +1432,7 @@ public class MainActivity : AppCompatActivity
                 if (sideBySide)
                 {
                     qrSide = new LinearLayout(this) { Orientation = Orientation.Vertical };
-                    qrSide.SetGravity(GravityFlags.Center);
+                    qrSide.SetGravity(GravityFlags.Start);
                     qrSide.SetClipChildren(false);
                     qrSide.SetClipToPadding(false);
                     qrPanel.SetClipChildren(false);
@@ -1474,8 +1440,8 @@ public class MainActivity : AppCompatActivity
                 }
 
                 var qrFrame = new FrameLayout(this) { ClipToOutline = true };
-                qrFrame.Background = UiKit.RoundedBox(Color.White, UiKit.Dp(this, 10));
-                int qPad = UiKit.Dp(this, 3);
+                qrFrame.Background = UiKit.RoundedBox(Color.White, UiKit.Dp(this, UiKit.Corner));
+                int qPad = UiKit.Dp(this, 6);
                 qrFrame.SetPadding(qPad, qPad, qPad, qPad);
                 qrImage = new ImageView(this);
                 qrImage.SetScaleType(ImageView.ScaleType.FitCenter);
@@ -1484,31 +1450,32 @@ public class MainActivity : AppCompatActivity
                 var qfLp = new LinearLayout.LayoutParams(qrSize + qPad * 2, qrSize + qPad * 2);
                 qfLp.BottomMargin = UiKit.Dp(this, 12);
                 qrPanel.AddView(qrFrame, qfLp);
-                if (sideBySide) qrPanel.AddView(qrSide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { LeftMargin = UiKit.Dp(this, 12) });
+                if (sideBySide) qrPanel.AddView(qrSide, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f) { LeftMargin = UiKit.Dp(this, 22) });
 
-                qrStatusTv = UiKit.BodyText(this, theme, "Connecting to Steam servers...", 12.5f);
-                qrStatusTv.Gravity = GravityFlags.Center;
-                qrStatusTv.SetPadding(UiKit.Dp(this, 8), 0, UiKit.Dp(this, 8), UiKit.Dp(this, 12));
+                qrStatusTv = UiKit.BodyText(this, theme, "Connecting to Steam...", 13.5f);
+                qrStatusTv.Gravity = sideBySide ? GravityFlags.Start : GravityFlags.CenterHorizontal;
+                qrStatusTv.SetLineSpacing(0f, 1.2f);
+                qrStatusTv.SetPadding(0, 0, 0, UiKit.Dp(this, 16));
                 qrSide.AddView(qrStatusTv);
 
                 var qrBtnRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
                 qrBtnRow.SetClipChildren(false);
                 qrBtnRow.SetClipToPadding(false);
-                qrBtnRow.SetGravity(GravityFlags.Center);
+                qrBtnRow.SetGravity(sideBySide ? GravityFlags.Start : GravityFlags.Center);
 
-                openSteamBtn = UiKit.PrimaryButton(this, theme, "Open in Steam App", () =>
+                openSteamBtn = UiKit.PrimaryButton(this, theme, "Open Steam", () =>
                 {
                     if (!string.IsNullOrEmpty(latestQrUrl)) OpenExternalUrl(latestQrUrl);
                 });
                 openSteamBtn.Enabled = false;
                 qrBtnRow.AddView(openSteamBtn);
 
-                copyLinkBtn = UiKit.SecondaryButton(this, theme, "Copy Link", () =>
+                copyLinkBtn = UiKit.SecondaryButton(this, theme, "Copy link", () =>
                 {
                     if (!string.IsNullOrEmpty(latestQrUrl))
                     {
-                        CopyToClipboard("Steam Login Link", latestQrUrl);
-                        ShowToast("Steam sign-in link copied!");
+                        CopyToClipboard("Steam sign-in link", latestQrUrl);
+                        ShowToast("Link copied.");
                     }
                 });
                 copyLinkBtn.Enabled = false;
@@ -1518,7 +1485,7 @@ public class MainActivity : AppCompatActivity
                 qrBtnRow.AddView(copyLinkBtn);
                 qrSide.AddView(qrBtnRow);
 
-                retryQrBtn = UiKit.SecondaryButton(this, theme, "Retry Connection", () => _ = BeginQrFlowAsync(), icon: UiIconKind.Refresh);
+                retryQrBtn = UiKit.SecondaryButton(this, theme, "Try again", () => _ = BeginQrFlowAsync(), icon: UiIconKind.Refresh);
                 retryQrBtn.Visibility = ViewStates.Gone;
                 var rtLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
                 rtLp.TopMargin = UiKit.Dp(this, 10);
@@ -1530,32 +1497,32 @@ public class MainActivity : AppCompatActivity
                 // Password Panel
                 passPanel = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
                 passPanel.AddView(UiKit.BodyText(this, theme,
-                    "Supports Steam Guard Email, Mobile Authenticator TOTP, and Steam Mobile App approval.", 12.5f));
+                    "Steam may ask for a code next, or ask you to approve the sign-in in its app.", 13.5f));
 
-                userEt = UiKit.InputBox(this, theme, "Steam Username", ConfigManager.Current.SteamAccountName);
+                userEt = UiKit.InputBox(this, theme, "Steam username", ConfigManager.Current.SteamAccountName);
                 var uLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                 uLp.TopMargin = UiKit.Dp(this, 10);
                 userEt.LayoutParameters = uLp;
                 passPanel.AddView(userEt);
 
-                passEt = UiKit.InputBox(this, theme, "Steam Password", "", password: true);
+                passEt = UiKit.InputBox(this, theme, "Password", "", password: true);
                 var pLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                 pLp.TopMargin = UiKit.Dp(this, 8);
                 passEt.LayoutParameters = pLp;
                 passPanel.AddView(passEt);
 
-                var signInBtn = UiKit.PrimaryButton(this, theme, "Sign In with Password", async () =>
+                var signInBtn = UiKit.PrimaryButton(this, theme, "Sign in", async () =>
                 {
                     var user = (userEt.Text ?? "").Trim();
                     var pass = passEt.Text ?? "";
                     if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(pass))
                     {
-                        ShowToast("Enter both your Steam username and password.");
+                        ShowToast("Enter your Steam username and password.");
                         return;
                     }
 
                     var cts = new CancellationTokenSource();
-                    var (progDlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Signing in to Steam", "Connecting to Steam servers...", () => cts.Cancel());
+                    var (progDlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Signing in to Steam", "Connecting to Steam...", () => cts.Cancel());
                     try
                     {
                         var res = await SteamAuthService.SignInWithCredentialsAsync(
@@ -1564,7 +1531,7 @@ public class MainActivity : AppCompatActivity
                             cts.Token);
                         progDlg.Dismiss();
                         dlg.Dismiss();
-                        ShowToast($"Signed in to Steam as {res.AccountName}!");
+                        ShowToast($"Signed in to Steam as {res.AccountName}.");
                         RefreshCurrentTab(preserveState: true);
                         RefreshLauncherSecondScreen();
                         onSignedIn?.Invoke();
@@ -1577,7 +1544,7 @@ public class MainActivity : AppCompatActivity
                     catch (Exception ex)
                     {
                         progDlg.Dismiss();
-                        UiKit.ShowMessageModal(this, "Steam Sign-In Error", ex.Message);
+                        UiKit.ShowMessageModal(this, "Couldn't sign in to Steam", ex.Message);
                     }
                 });
                 var siLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
@@ -1589,7 +1556,7 @@ public class MainActivity : AppCompatActivity
 
                 SwitchMode(true);
             },
-            maxWidthDp: 490);
+            maxWidthDp: 560);
 
         modalRef.DismissEvent += (_, _) =>
         {
@@ -1607,7 +1574,7 @@ public class MainActivity : AppCompatActivity
             return;
         }
 
-        var (checkDlg, _, _, _) = UiKit.ShowProgressModal(this, "Steam — Stardew Valley", "Fetching available PC branches...");
+        var (checkDlg, _, _, _) = UiKit.ShowProgressModal(this, "Stardew Valley on Steam", "Looking for the versions you can download...");
         try
         {
             var svc = new SteamDownloadService();
@@ -1621,32 +1588,33 @@ public class MainActivity : AppCompatActivity
             }
 
             var opts = branches.ConvertAll(b => new ActionMenuOption(
-                b.Name == "public" ? "public (Recommended)" : b.Name,
-                b.Name == "public" ? $"Latest Desktop 1.6.15  •  Build {b.BuildId}" : $"Build {b.BuildId}",
+                b.Name == "public" ? "Latest version (recommended)" : b.Name,
+                b.Name == "public" ? $"Version 1.6.15, build {b.BuildId}" : $"Build {b.BuildId}",
                 () => StartSteamDepotDownload(b.Name, forceRedownload),
                 Current: b.Name == "public"));
 
-            UiKit.ShowActionMenu(this, "Select Stardew Valley Branch", "Choose the PC depot branch to download", opts);
+            UiKit.ShowActionMenu(this, "Which version do you want?", "If you are not sure, take the latest one", opts);
         }
         catch (Exception ex)
         {
             checkDlg.Dismiss();
             StartSteamDepotDownload("public", forceRedownload);
-            ShowToast($"Branch check fallback to public: {ex.Message}");
+            ShowToast($"Couldn't look up other versions, so this is the latest one. {ex.Message}");
         }
     }
 
     private async void StartSteamDepotDownload(string branch, bool forceRedownload = false)
     {
         var cts = new CancellationTokenSource();
+        string game = branch == "public" ? "Stardew Valley" : $"Stardew Valley ({branch})";
         AskForNotifications();
-        KeepAliveService.AcquireDownloadHold(this, $"Downloading Stardew Valley ({branch})...");
+        KeepAliveService.AcquireDownloadHold(this, $"Downloading {game}...");
         Window?.AddFlags(WindowManagerFlags.KeepScreenOn);
 
         var (dlg, bar, msgTv, subTv) = UiKit.ShowProgressModal(
             this,
-            forceRedownload ? $"Re-Downloading Stardew Valley ({branch})" : $"Downloading Stardew Valley ({branch})",
-            "Connecting to Steam CDN...",
+            forceRedownload ? $"Downloading {game} again" : $"Downloading {game}",
+            "Connecting to Steam...",
             onCancel: () => cts.Cancel(),
             onScreenOff: EnterScreenOffMode);
 
@@ -1667,14 +1635,14 @@ public class MainActivity : AppCompatActivity
                         ? $"{st.SpeedBytesPerSec / (1024.0 * 1024.0):F1} MB/s"
                         : st.SpeedBytesPerSec >= 1024
                             ? $"{st.SpeedBytesPerSec / 1024.0:F0} KB/s"
-                            : "—";
-                    subTv.Text = $"{st.Percent}%  •  {mbDone:F1} / {mbTot:F1} MB  •  {speedStr}  •  {st.CompletedFiles}/{st.TotalFiles} files";
+                            : "";
+                    subTv.Text = $"{st.Percent}%, {mbDone:F0} of {mbTot:F0} MB, {(speedStr.Length > 0 ? speedStr + ", " : "")}{st.CompletedFiles} of {st.TotalFiles} files";
 
                     long now = SystemClock.UptimeMillis();
                     if (now - lastNotifMs >= 1500)
                     {
                         lastNotifMs = now;
-                        KeepAliveService.StartOrUpdate(this, $"Stardew Valley {st.Percent}% ({speedStr})");
+                        KeepAliveService.StartOrUpdate(this, speedStr.Length > 0 ? $"Stardew Valley {st.Percent}% ({speedStr})" : $"Stardew Valley {st.Percent}%");
                     }
                 }
             }));
@@ -1682,20 +1650,20 @@ public class MainActivity : AppCompatActivity
             await svc.DownloadStardewValleyAsync(branch, prog, cts.Token, forceRedownload);
             dlg.Dismiss();
             ExitScreenOffMode();
-            ShowToast("Stardew Valley PC files downloaded & verified!");
+            ShowToast("Stardew Valley is downloaded and checked.");
             RefreshCurrentTab(preserveState: true);
         }
         catch (System.OperationCanceledException)
         {
             dlg.Dismiss();
             ExitScreenOffMode();
-            ShowToast("Steam download cancelled (partial progress saved for resume).");
+            ShowToast("Download stopped. It continues from here next time.");
         }
         catch (Exception ex)
         {
             dlg.Dismiss();
             ExitScreenOffMode();
-            UiKit.ShowMessageModal(this, "Steam Download Error", ex.Message);
+            UiKit.ShowMessageModal(this, "Couldn't download the game", ex.Message);
         }
         finally
         {
@@ -1711,11 +1679,13 @@ public class MainActivity : AppCompatActivity
 
         UiKit.ShowModal(
             this,
-            "Import PC GameFiles Folder",
-            "Point to a folder containing 'Stardew Valley.dll' and 'Content/'",
+            "Copy from a folder or microSD card",
+            null,
             (body, _) =>
             {
-                body.AddView(UiKit.BodyText(this, theme, "Enter the full path on internal storage or microSD:", 12.5f));
+                var help = UiKit.BodyText(this, theme, "Type where the folder with the PC version is. It has a file called Stardew Valley.dll and a folder called Content in it.", 13.5f);
+                help.SetLineSpacing(0f, 1.25f);
+                body.AddView(help);
                 et = UiKit.InputBox(this, theme, "/storage/emulated/0/Download/Stardew Valley", "/storage/emulated/0/Download/Stardew Valley");
                 var eLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                 eLp.TopMargin = UiKit.Dp(this, 10);
@@ -1725,23 +1695,23 @@ public class MainActivity : AppCompatActivity
             new[]
             {
                 new ModalAction("Cancel", () => { }),
-                new ModalAction("Import", async () =>
+                new ModalAction("Copy", async () =>
                 {
                     var path = (et?.Text ?? "").Trim();
                     if (string.IsNullOrEmpty(path)) return;
-                    var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Importing GameFiles", "Copying PC Stardew Valley files...");
+                    var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Copying the game", "Copying the files...");
                     try
                     {
                         var prog = new Progress<string>(m => RunOnUiThread(() => msgTv.Text = m));
                         await SetupService.ImportGameFilesFromFolderAsync(path, prog);
                         dlg.Dismiss();
-                        ShowToast("PC Stardew Valley files imported!");
+                        ShowToast("The game files are copied.");
                         RefreshCurrentTab(preserveState: true);
                     }
                     catch (Exception ex)
                     {
                         dlg.Dismiss();
-                        UiKit.ShowMessageModal(this, "Import Failed", ex.Message);
+                        UiKit.ShowMessageModal(this, "Couldn't import the files", ex.Message);
                     }
                 }, Primary: true)
             });
@@ -1756,12 +1726,12 @@ public class MainActivity : AppCompatActivity
             EditText? et = null;
             UiKit.ShowModal(
                 this,
-                "Steam Guard 2FA",
-                previousWrong ? "Previous code was incorrect — please try again" : "Two-factor verification required",
+                "Steam Guard",
+                previousWrong ? "That code wasn't right. Try again." : "Steam wants to make sure it's you",
                 (body, _) =>
                 {
                     body.AddView(UiKit.BodyText(this, theme, promptMessage, 13f));
-                    et = UiKit.InputBox(this, theme, "Enter Steam Guard code...");
+                    et = UiKit.InputBox(this, theme, "Code");
                     var eLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
                     eLp.TopMargin = UiKit.Dp(this, 10);
                     et.LayoutParameters = eLp;
@@ -1770,25 +1740,25 @@ public class MainActivity : AppCompatActivity
                 new[]
                 {
                     new ModalAction("Cancel", () => tcs.TrySetCanceled()),
-                    new ModalAction("Submit", () => tcs.TrySetResult((et?.Text ?? "").Trim()), Primary: true)
+                    new ModalAction("Continue", () => tcs.TrySetResult((et?.Text ?? "").Trim()), Primary: true)
                 },
                 cancelable: false);
         });
         return tcs.Task;
     }
 
-    // ==================== In-App Updater (Native PackageInstaller Session — ZERO File Explorer!) ====================
+    // ==================== In-app updates ====================
 
     public async void CheckForAppUpdateInteractive()
     {
-        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Checking for Updates", $"Checking github.com/{AppUpdaterService.AppRepoOwner}/{AppUpdaterService.AppRepoName}...");
+        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Checking for updates", "Looking for a newer version...");
         try
         {
             var info = await AppUpdaterService.CheckAppUpdateAsync(this, ConfigManager.Current.IncludePrereleaseUpdates);
             dlg.Dismiss();
             if (!info.IsUpdateAvailable)
             {
-                ShowToast($"Valley Duo v{info.CurrentVersion} is up to date!");
+                ShowToast($"Valley Duo {info.CurrentVersion} is the latest version.");
                 return;
             }
             _pendingAppUpdate = info;
@@ -1797,7 +1767,7 @@ public class MainActivity : AppCompatActivity
         catch (Exception ex)
         {
             dlg.Dismiss();
-            ShowToast($"Update check failed: {ex.Message}");
+            ShowToast($"Couldn't check for updates. {ex.Message}");
         }
     }
 
@@ -1808,76 +1778,27 @@ public class MainActivity : AppCompatActivity
 
         UiKit.ShowModal(
             this,
-            "Update Available",
-            null,
-            (body, _) =>
-            {
-                // Strictly non-focusable version badge & notes so ONLY X, Later, and Download Now can be highlighted!
-                var pillRow = new LinearLayout(this)
-                {
-                    Orientation = Orientation.Horizontal,
-                    Focusable = false,
-                    FocusableInTouchMode = false,
-                    Clickable = false
-                };
-                UiKit.DisableSystemFocusWash(pillRow);
-                pillRow.SetGravity(GravityFlags.CenterVertical);
-                var prLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
-                prLp.BottomMargin = UiKit.Dp(this, 14);
-                pillRow.LayoutParameters = prLp;
-
-                var verBadge = UiKit.Pill(
-                    this,
-                    $"v{info.CurrentVersion}  →  v{info.LatestVersion}",
-                    theme.Parse(theme.SurfaceElevated),
-                    theme.Parse(theme.TextPrimary));
-                verBadge.Focusable = false;
-                verBadge.FocusableInTouchMode = false;
-                verBadge.Clickable = false;
-                pillRow.AddView(verBadge);
-
-                if (info.AssetSizeBytes > 0)
-                {
-                    var sizeBadge = UiKit.Pill(
-                        this,
-                        $"{info.AssetSizeBytes / (1024.0 * 1024.0):F1} MB",
-                        Color.Transparent,
-                        theme.Parse(theme.TextMuted));
-                    sizeBadge.Focusable = false;
-                    sizeBadge.FocusableInTouchMode = false;
-                    sizeBadge.Clickable = false;
-                    var sLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-                    sLp.LeftMargin = UiKit.Dp(this, 8);
-                    sizeBadge.LayoutParameters = sLp;
-                    pillRow.AddView(sizeBadge);
-                }
-                body.AddView(pillRow);
-
-                var tv = UiKit.BodyText(this, theme, cleanNotes, 13f);
-                tv.Focusable = false;
-                tv.FocusableInTouchMode = false;
-                tv.Clickable = false;
-                tv.SetLineSpacing(0f, 1.32f);
-                body.AddView(tv);
-            },
+            "Update for Valley Duo",
+            $"Version {info.LatestVersion}{(info.AssetSizeBytes > 0 ? $", {info.AssetSizeBytes / (1024.0 * 1024.0):F1} MB" : "")}. You have {info.CurrentVersion}.",
+            (body, _) => AddReleaseNotes(body, theme, cleanNotes),
             new[]
             {
                 new ModalAction("Later", () => { }),
-                new ModalAction("Download Now", async () =>
+                new ModalAction("Update", async () =>
                 {
                     if (!AppUpdaterService.CanInstallPackages(this))
                     {
                         UiKit.ShowConfirmModal(
                             this,
-                            "Allow App Installs",
-                            "Android requires permission to install updates from Valley Duo. Enable 'Allow from this source' and return to install.",
-                            "Open Settings",
+                            "Allow Valley Duo to install updates",
+                            "Android needs your permission for this. Turn on \"Allow from this source\", then come back and start the update again.",
+                            "Open settings",
                             () => AppUpdaterService.RequestInstallPermission(this));
                         return;
                     }
 
                     var cts = new CancellationTokenSource();
-                    var (dlDlg, bar, msgTv, subTv) = UiKit.ShowProgressModal(this, $"Updating to v{info.LatestVersion}", "Starting download...", () => cts.Cancel());
+                    var (dlDlg, bar, msgTv, subTv) = UiKit.ShowProgressModal(this, $"Updating to version {info.LatestVersion}", "Starting the download...", () => cts.Cancel());
 
                     try
                     {
@@ -1891,7 +1812,7 @@ public class MainActivity : AppCompatActivity
                                 double mbDone = p.BytesDownloaded / (1024.0 * 1024.0);
                                 double mbTot = p.TotalBytes / (1024.0 * 1024.0);
                                 double mbps = p.SpeedBytesPerSec / (1024.0 * 1024.0);
-                                subTv.Text = $"{p.Percent}%  •  {mbDone:F1} / {mbTot:F1} MB  •  {mbps:F1} MB/s";
+                                subTv.Text = $"{p.Percent}%, {mbDone:F1} of {mbTot:F1} MB, {mbps:F1} MB/s";
                             }
                         }));
 
@@ -1902,29 +1823,50 @@ public class MainActivity : AppCompatActivity
                             this,
                             verifiedApk,
                             onStatus: s => RunOnUiThread(() => { bar.Indeterminate = true; msgTv.Text = s; }),
-                            onError: err => RunOnUiThread(() => UiKit.ShowMessageModal(this, "Install Error", err)));
+                            onError: err => RunOnUiThread(() => UiKit.ShowMessageModal(this, "Couldn't install the update", err)));
 
                         dlDlg.Dismiss();
                     }
                     catch (System.OperationCanceledException)
                     {
                         dlDlg.Dismiss();
-                        ShowToast("Update download cancelled.");
+                        ShowToast("Update cancelled.");
                     }
                     catch (Exception ex)
                     {
                         dlDlg.Dismiss();
-                        UiKit.ShowMessageModal(this, "Update Error", ex.Message);
+                        UiKit.ShowMessageModal(this, "Couldn't update Valley Duo", ex.Message);
                     }
                 }, Primary: true)
             },
-            maxWidthDp: 460);
+            maxWidthDp: 540);
+    }
+
+    /// <summary>The notes under their own small titles. Nothing in them can take the focus.</summary>
+    private void AddReleaseNotes(LinearLayout body, ValleyTheme theme, string notes)
+    {
+        foreach (var block in notes.Split("\n\n"))
+        {
+            var text = block.Trim();
+            int end = text.IndexOf('\n');
+            if (end > 0 && !text.StartsWith('•') && text[end + 1] == '•')
+            {
+                var title = UiKit.TitleText(this, theme, text[..end], 14f);
+                title.SetPadding(0, UiKit.Dp(this, body.ChildCount > 0 ? 16 : 0), 0, UiKit.Dp(this, 4));
+                body.AddView(title);
+                text = text[(end + 1)..];
+            }
+            var tv = UiKit.BodyText(this, theme, text, 13.5f);
+            tv.SetLineSpacing(0f, 1.32f);
+            if (end < 0 && body.ChildCount > 0) tv.SetPadding(0, UiKit.Dp(this, 16), 0, 0);
+            body.AddView(tv);
+        }
     }
 
     private static string FormatCleanReleaseNotes(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw))
-            return "Includes the latest stability fixes, UI polish, and dual-screen companion improvements.";
+            return "There are no notes for this version.";
 
         var lines = new List<string>();
         foreach (var line in raw.Split('\n'))
@@ -1952,90 +1894,90 @@ public class MainActivity : AppCompatActivity
         string text = string.Join("\n", lines).Trim();
         if (text.Length > 620) text = text.Substring(0, 620).TrimEnd() + "…";
         return string.IsNullOrEmpty(text)
-            ? "Includes the latest stability fixes, UI polish, and dual-screen companion improvements."
+            ? "There are no notes for this version."
             : text;
     }
 
     public async void CheckAndUpdateSmapiInteractive()
     {
-        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Checking SMAPI", "Checking Ekyso/SMAPI-For-Cinderbox...");
+        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Checking for updates", "Looking for a newer SMAPI...");
         try
         {
             var info = await AppUpdaterService.CheckSmapiUpdateAsync();
             dlg.Dismiss();
             if (!info.IsUpdateAvailable)
             {
-                ShowToast($"SMAPI v{info.CurrentVersion} is already up to date!");
+                ShowToast($"SMAPI {info.CurrentVersion} is the latest version.");
                 return;
             }
             UiKit.ShowConfirmModal(
                 this,
-                $"Update SMAPI to v{info.LatestVersion}?",
-                $"Current: v{info.CurrentVersion}\n\n{info.Changelog}",
-                "Update SMAPI",
+                $"Update SMAPI to {info.LatestVersion}?",
+                $"SMAPI runs your mods. You have version {info.CurrentVersion}.\n\n{FormatCleanReleaseNotes(info.Changelog)}",
+                "Update",
                 async () =>
                 {
                     using var cts = new CancellationTokenSource();
-                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating SMAPI", "Downloading smapi-internal.zip...", () => cts.Cancel());
+                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating SMAPI", "Starting the download...", () => cts.Cancel());
                     try
                     {
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
                         {
                             bar.Indeterminate = p.Percent <= 0;
                             bar.Progress = p.Percent;
-                            msgTv.Text = $"Downloading SMAPI... {p.Percent}%";
+                            msgTv.Text = $"Downloading, {p.Percent}%";
                         }));
                         await SetupService.InstallSmapiFromOnlineAsync(info, prog, cts.Token);
                         dl.Dismiss();
-                        ShowToast($"SMAPI updated to v{info.LatestVersion}!");
+                        ShowToast($"SMAPI is now version {info.LatestVersion}.");
                         RefreshCurrentTab(preserveState: true);
                     }
                     catch (System.OperationCanceledException) { dl.Dismiss(); ShowToast("SMAPI update cancelled."); }
-                    catch (Exception ex) { dl.Dismiss(); UiKit.ShowMessageModal(this, "SMAPI Update Failed", ex.Message); }
+                    catch (Exception ex) { dl.Dismiss(); UiKit.ShowMessageModal(this, "Couldn't update SMAPI", ex.Message); }
                 });
         }
-        catch (Exception ex) { dlg.Dismiss(); ShowToast($"Check failed: {ex.Message}"); }
+        catch (Exception ex) { dlg.Dismiss(); ShowToast($"Couldn't check for updates. {ex.Message}"); }
     }
 
     public async void CheckAndUpdateEssentialPackInteractive()
     {
-        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Checking Essential Pack", "Checking Ekyso/cinderbox-essentials...");
+        var (dlg, _, _, _) = UiKit.ShowProgressModal(this, "Checking for updates", "Looking for newer controls and touch fixes...");
         try
         {
             var info = await AppUpdaterService.CheckEssentialPackUpdateAsync();
             dlg.Dismiss();
             if (!info.IsUpdateAvailable)
             {
-                ShowToast($"Essential Controls Pack ({info.CurrentVersion}) is up to date!");
+                ShowToast("Your controls and touch fixes are the latest version.");
                 return;
             }
             UiKit.ShowConfirmModal(
                 this,
-                $"Update Essential Pack to {info.LatestVersion}?",
-                $"Current: {info.CurrentVersion}\n\n{info.Changelog}",
-                "Update Pack",
+                "Update the controls and touch fixes?",
+                $"Version {info.LatestVersion.Replace("pack-v", "")} is out. You have {info.CurrentVersion.Replace("pack-v", "")}.\n\n{FormatCleanReleaseNotes(info.Changelog)}",
+                "Update",
                 async () =>
                 {
                     using var cts = new CancellationTokenSource();
-                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating Essential Pack", "Downloading cinderbox-pack.zip...", () => cts.Cancel());
+                    var (dl, bar, msgTv, _) = UiKit.ShowProgressModal(this, "Updating the controls", "Starting the download...", () => cts.Cancel());
                     try
                     {
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
                         {
                             bar.Indeterminate = p.Percent <= 0;
                             bar.Progress = p.Percent;
-                            msgTv.Text = $"Downloading Essential Pack... {p.Percent}%";
+                            msgTv.Text = $"Downloading, {p.Percent}%";
                         }));
                         await SetupService.InstallEssentialPackFromOnlineAsync(info, prog, cts.Token);
                         dl.Dismiss();
-                        ShowToast($"Essential Pack updated to {info.LatestVersion}!");
+                        ShowToast("Controls and touch fixes updated.");
                         RefreshCurrentTab(preserveState: true);
                     }
-                    catch (System.OperationCanceledException) { dl.Dismiss(); ShowToast("Essential Pack update cancelled."); }
-                    catch (Exception ex) { dl.Dismiss(); UiKit.ShowMessageModal(this, "Pack Update Failed", ex.Message); }
+                    catch (System.OperationCanceledException) { dl.Dismiss(); ShowToast("Update cancelled."); }
+                    catch (Exception ex) { dl.Dismiss(); UiKit.ShowMessageModal(this, "Couldn't update the controls", ex.Message); }
                 });
         }
-        catch (Exception ex) { dlg.Dismiss(); ShowToast($"Check failed: {ex.Message}"); }
+        catch (Exception ex) { dlg.Dismiss(); ShowToast($"Couldn't check for updates. {ex.Message}"); }
     }
 
     // ==================== Local Mod Picker, Share & Permissions ====================
@@ -2070,7 +2012,7 @@ public class MainActivity : AppCompatActivity
 
             if (uris.Count == 0) return;
 
-            var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Installing Mods", $"Installing {uris.Count} archive(s)...");
+            var (dlg, _, msgTv, _) = UiKit.ShowProgressModal(this, "Installing mods", uris.Count == 1 ? "Installing 1 file..." : $"Installing {uris.Count} files...");
             try
             {
                 int totalInstalled = 0;
@@ -2093,15 +2035,16 @@ public class MainActivity : AppCompatActivity
                 }
                 dlg.Dismiss();
                 RefreshCurrentTab(preserveState: true);
+                var installed = totalInstalled == 1 ? "Installed 1 mod" : $"Installed {totalInstalled} mods";
                 if (problems.Count > 0)
-                    UiKit.ShowMessageModal(this, totalInstalled > 0 ? $"Installed {totalInstalled} mod(s)" : "Nothing was installed", string.Join("\n\n", problems));
+                    UiKit.ShowMessageModal(this, totalInstalled > 0 ? installed : "Nothing was installed", string.Join("\n\n", problems));
                 else
-                    ShowToast($"Installed {totalInstalled} mod(s)!");
+                    ShowToast($"{installed}.");
             }
             catch (Exception ex)
             {
                 dlg.Dismiss();
-                UiKit.ShowMessageModal(this, "Mod Install Failed", ex.Message);
+                UiKit.ShowMessageModal(this, "Couldn't install the mods", ex.Message);
             }
         }
     }
@@ -2125,7 +2068,7 @@ public class MainActivity : AppCompatActivity
     {
         if (!File.Exists(AppPaths.SmapiLatestLog))
         {
-            ShowToast("No SMAPI log to share yet.");
+            ShowToast("There is no game log to share yet.");
             return;
         }
         try
@@ -2137,15 +2080,15 @@ public class MainActivity : AppCompatActivity
             intent.SetType("text/plain");
             intent.PutExtra(Intent.ExtraStream, uri);
             intent.AddFlags(ActivityFlags.GrantReadUriPermission);
-            StartActivity(Intent.CreateChooser(intent, "Share SMAPI Log"));
+            StartActivity(Intent.CreateChooser(intent, "Share the game log"));
         }
-        catch (Exception ex) { ShowToast($"Share failed: {ex.Message}"); }
+        catch (Exception ex) { ShowToast($"Couldn't share the log. {ex.Message}"); }
     }
 
     public void OpenExternalUrl(string url)
     {
         try { StartActivity(new Intent(Intent.ActionView, Android.Net.Uri.Parse(url))); }
-        catch (Exception ex) { ShowToast($"Could not open link: {ex.Message}"); }
+        catch (Exception ex) { ShowToast($"Couldn't open the link. {ex.Message}"); }
     }
 
     public void CopyToClipboard(string label, string text)
@@ -2168,17 +2111,19 @@ public class MainActivity : AppCompatActivity
         if (_storagePrompt is { IsShowing: true }) return;
         _storagePrompt = UiKit.ShowModal(
             this,
-            "Storage Access Needed",
-            "Required for Desktop Stardew Valley files, mods & saves",
+            "Allow access to your files",
+            null,
             (body, _) =>
             {
-                body.AddView(UiKit.BodyText(this, ThemeService.Active,
-                    $"Valley Duo stores Desktop Stardew Valley files, mods, and saves in /storage/emulated/0/{AppPaths.RootFolderName}/ so you can manage them easily even on Android 16.",
-                    13.5f));
+                var text = UiKit.BodyText(this, ThemeService.Active,
+                    $"Valley Duo keeps the game, your mods and your saves in a folder called {AppPaths.RootFolderName} on this device, so you can always get to them yourself. Android needs your permission for that.",
+                    13.5f);
+                text.SetLineSpacing(0f, 1.25f);
+                body.AddView(text);
             },
             new[]
             {
-                new ModalAction("Grant Access", () =>
+                new ModalAction("Allow", () =>
                 {
                     if (Build.VERSION.SdkInt >= BuildVersionCodes.R)
                     {
