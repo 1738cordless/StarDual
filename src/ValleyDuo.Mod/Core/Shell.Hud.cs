@@ -44,12 +44,6 @@ public sealed partial class Shell
         int drift = Context.IsWorldReady ? Utility.ConvertTimeToMinutes(Game1.timeOfDay) : 0;
         for (int x = -(drift % 1024); x < W; x += 1024)
             b.Draw(clouds, new Vector2(x + 300, 120), new Rectangle(0, 0, 512, 337), Color.White * (wet ? 0.35f : 0.8f) * (1f - night * 0.8f), 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-        if (night > 0f)
-        {
-            b.Draw(c, full, new Rectangle(639, 858, 1, 184), Color.White * night);
-            for (int x = 0; x < W; x += 638 * 2) b.Draw(c, new Vector2(x, 0), new Rectangle(0, 1453, 638, 195), Color.White * night * 0.8f, 0f, Vector2.Zero, 2f, SpriteEffects.None, 0f);
-        }
-        if (Theme.Now == "night") Ui.Fill(b, full, Color.Black * 0.5f);
         // The seasonal hills, or straight from the game's sheet if those couldn't be made.
         var hills = Theme.Hills ?? c;
         int top = Theme.Hills != null ? 0 : 737;
@@ -58,6 +52,9 @@ public sealed partial class Shell
         int hillY = H - 470;
         b.Draw(hills, new Vector2(-120, hillY - 60), new Rectangle(0, top + 149, 639, 148), hill, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
         b.Draw(hills, new Vector2(0, hillY), new Rectangle(0, top, 639, 148), hill, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
+        // Evening turns all of it into the sky of the game's own end-of-day screen.
+        if (night > 0f) Evening(b, night, wet, drift * 4f);
+        if (Theme.Now == "night") Ui.Fill(b, full, Color.Black * 0.5f);
     }
 
     // ---------- clock, gold, bars ----------

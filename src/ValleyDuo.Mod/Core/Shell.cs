@@ -128,6 +128,7 @@ public sealed partial class Shell
         if (!Context.IsWorldReady)
             return Game1.activeClickableMenu is TitleMenu ? title : Game1.activeClickableMenu is SaveGameMenu ? saving : loading;
         if (MenuView() is View v) return v;
+        if (GoingToBed) return choices;
         if ((Game1.eventUp && !Festival) || Game1.farmEvent != null) return cutscene;
         return pages[page];
     }
@@ -272,6 +273,22 @@ public sealed partial class Shell
         {
             b.End();
             layerScale = before;
+            Begin(b);
+        }
+    }
+
+    /// <summary>Runs a draw with everything moved over, for the game's sprites that only know their place on the top screen.</summary>
+    public void Moved(SpriteBatch b, int dx, int dy, Action draw)
+    {
+        var before = matrix;
+        b.End();
+        matrix = Matrix.CreateTranslation(dx, dy, 0f) * before;
+        Begin(b);
+        try { draw(); }
+        finally
+        {
+            b.End();
+            matrix = before;
             Begin(b);
         }
     }
