@@ -154,45 +154,121 @@ public sealed class ShippedView : View
     }
 }
 
-/// <summary>A new level: the banner, what it brings, and the two professions as big buttons when there's a choice.</summary>
+/// <summary>A new level, looking like the one on the top screen: black behind it, the banner with its sparkles, and the
+/// game's own box and colours. The buttons are bigger, for a finger.</summary>
 public sealed class LevelUpView : View
 {
     public override bool Full => true;
     public override int Interval => 2;
     static LevelUpMenu Menu => Game1.activeClickableMenu as LevelUpMenu;
+    static readonly Rectangle Banner = new(363, 87, 58, 22);
+    const int HeadH = 132, Pad = 44;
 
-    public override void Draw(SpriteBatch b, Rectangle r)
+    T Get<T>(string field) => S.Helper.Reflection.GetField<T>(Menu, field).GetValue();
+
+    // The top screen isn't recoloured, so this isn't either.
+    public override void Draw(SpriteBatch b, Rectangle r) => Theme.Untouched(() => DrawMenu(b, r));
+
+    void DrawMenu(SpriteBatch b, Rectangle r)
     {
+        Ui.Fill(b, r, Color.Black);
         var menu = Menu;
-        if (menu == null) return;
-        S.NightSky(b);
-        int cx = r.Center.X, y = Math.Max(20, r.Height / 2 - 400);
-        Ui.Cursor(b, new Rectangle(363, 87, 58, 22), cx - 174, y, 6);
-        b.Draw(Game1.buffsIcons, new Vector2(cx - 32, y + 148), S.Helper.Reflection.GetField<Rectangle>(menu, "sourceRectForLevelIcon").GetValue(), Color.White, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-        Ui.Title(b, S.Helper.Reflection.GetField<string>(menu, "title").GetValue() ?? "", cx, y + 226, SpriteText.color_White);
-        bool ready = menu.isActive && menu.informationUp && menu.readyToClose();
-        if (!menu.isProfessionChooser)
+        // The top screen waits a moment in the dark as well.
+        if (menu == null || Get<int>("timerBeforeStart") > 0) return;
+        bool ready = menu.isActive && menu.informationUp && menu.readyToClose(), choosing = menu.isProfessionChooser;
+        var extra = Get<List<string>>("extraInfoForLevel");
+        var recipes = Get<List<CraftingRecipe>>("newCraftingRecipes");
+        int w = Math.Min(1080, r.Width - 80), body = 330;
+        if (!choosing)
         {
-            var extra = S.Helper.Reflection.GetField<List<string>>(menu, "extraInfoForLevel").GetValue();
-            int line = y + 300;
-            foreach (string s in extra) { Ui.Outlined(b, Ui.Fit(s, r.Width - 80), cx - Math.Min(Ui.Size(s).X, r.Width - 80) / 2, line, Color.White); line += 52; }
-            Big.Button(S, b, new Rectangle(cx - 260, Math.Max(line + 30, y + 460), 520, 130), "Continue", ready, () => { if (Menu is { isActive: true, isProfessionChooser: false } m && m.readyToClose()) m.okButtonClicked(); });
+            body = extra.Count * 52;
+            foreach (var recipe in recipes) body += RecipeH(recipe);
+        }
+        int most = r.Height - 24 * 2 - 140 - (choosing ? 0 : 160), h = Math.Min(most, HeadH + body + Pad + 12);
+        int all = 140 + h + (choosing ? 0 : 160), cx = r.Center.X, y = Math.Max(24, (r.Height - all) / 2 + 20);
+        if (y + all > r.Height - 12) y = Math.Max(12, r.Height - 12 - all);
+
+        // The top screen's own sparkles, around the banner as they are up there, one and a half times the size.
+        S.Moved(b, (int)(cx - (menu.xPositionOnScreen + menu.width / 2) * 1.5f), (int)(y - (menu.yPositionOnScreen - 20) * 1.5f), () => S.Scaled(b, 1.5f, () =>
+        {
+            foreach (var star in Get<TemporaryAnimatedSpriteList>("littleStars")) star.draw(b, localPosition: true);
+        }));
+        Ui.Cursor(b, Banner, cx - 174, y, 6);
+        if (!menu.informationUp) return;
+
+        var box = new Rectangle(cx - w / 2, y + 140, w, h);
+        Frame(b, box);
+        var icon = Get<Rectangle>("sourceRectForLevelIcon");
+        Ui.Icon(b, Game1.buffsIcons, icon, box.X + Pad, box.Y + 38, 4);
+        Ui.Icon(b, Game1.buffsIcons, icon, box.Right - Pad - 64, box.Y + 38, 4);
+        string title = Get<string>("title") ?? "";
+        var ink = Game1.textColor;
+        if (choosing)
+        {
+            Ui.Centered(b, title, new Rectangle(box.X + 120, box.Y + 32, w - 240, 48), ink);
+            Ui.Centered(b, Game1.content.LoadString("Strings\\UI:LevelUp_ChooseProfession"), new Rectangle(box.X + 120, box.Y + 78, w - 240, 36), ink, Ui.Small);
+            DrawChoice(b, box, ready);
             return;
         }
-        var choices = S.Helper.Reflection.GetField<List<int>>(menu, "professionsToChoose").GetValue();
-        int w = Math.Min(560, (r.Width - 80) / 2);
+        Ui.Centered(b, title, new Rectangle(box.X + 120, box.Y + 46, w - 240, 48), ink);
+        int line = box.Y + HeadH;
+        foreach (string s in extra)
+        {
+            Ui.Centered(b, s, new Rectangle(box.X + Pad, line, w - Pad * 2, 48), ink, Ui.Size(s).X <= w - Pad * 2 ? Ui.Big : Ui.Small);
+            line += 52;
+        }
+        foreach (var recipe in recipes)
+        {
+            int rowH = RecipeH(recipe);
+            if (line + rowH > box.Bottom - 28) break;
+            string kind = Game1.content.LoadString("Strings\\UI:LearnedRecipe_" + (recipe.isCookingRecipe ? "cooking" : "crafting"));
+            string text = Game1.content.LoadString("Strings\\UI:LevelUp_NewRecipe", kind, recipe.DisplayName);
+            int room = w - Pad * 2 - 80;
+            var font = Ui.Size(text).X <= room ? Ui.Big : Ui.Small;
+            text = Ui.Fit(text, room, font);
+            float tw = Ui.Size(text, font).X, x = cx - (tw + 80) / 2;
+            Ui.Text(b, text, x, line + (rowH - Ui.Size(text, font).Y) / 2 + 3, ink, font);
+            var data = recipe.GetItemData(useFirst: true);
+            Ui.Icon(b, data.GetTexture(), data.GetSourceRect(), x + tw + 16, line + 4, recipe.bigCraftable ? 3 : 4);
+            line += rowH;
+        }
+        Big.Button(S, b, new Rectangle(cx - 260, box.Bottom + 24, 520, 120), "Continue", ready, () => { if (Menu is { isActive: true, isProfessionChooser: false } m && m.readyToClose()) m.okButtonClicked(); });
+    }
+
+    static int RecipeH(CraftingRecipe recipe) => recipe.bigCraftable ? 104 : 72;
+
+    /// <summary>The two professions side by side, split by the box's own wooden bars.</summary>
+    void DrawChoice(SpriteBatch b, Rectangle box, bool ready)
+    {
+        var choices = Get<List<int>>("professionsToChoose");
+        int top = box.Y + 112, mid = box.Center.X;
+        void Tile(int i, Rectangle to) => b.Draw(Game1.menuTexture, to, Game1.getSourceRectForStandardTileSheet(Game1.menuTexture, i), Color.White);
+        Tile(4, new Rectangle(box.X, top, 64, 64)); Tile(6, new Rectangle(box.X + 64, top, box.Width - 128, 64)); Tile(7, new Rectangle(box.Right - 64, top, 64, 64));
+        Tile(59, new Rectangle(mid - 32, top, 64, 64)); Tile(63, new Rectangle(mid - 32, top + 64, 64, box.Bottom - top - 128)); Tile(62, new Rectangle(mid - 32, box.Bottom - 64, 64, 64));
         for (int k = 0; k < Math.Min(choices.Count, 2); k++)
         {
             int id = choices[k];
-            var c = new Rectangle(cx + (k == 0 ? -w - 12 : 12), y + 310, w, 420);
-            Ui.Card(b, c);
-            Ui.Cursor(b, new Rectangle(id % 6 * 16, 624 + id / 6 * 16, 16, 16), c.Center.X - 40, c.Y + 32, 5);
-            Ui.Title(b, LevelUpMenu.getProfessionTitleFromNumber(id), c.Center.X, c.Y + 126, Theme.Quill);
+            var c = new Rectangle(k == 0 ? box.X + 32 : mid + 16, top + 48, box.Width / 2 - 48, box.Bottom - top - 80);
+            // Green while the top screen's cursor is on it, like up there.
+            var ink = Get<Color>(k == 0 ? "leftProfessionColor" : "rightProfessionColor");
+            Ui.Cursor(b, new Rectangle(id % 6 * 16, 624 + id / 6 * 16, 16, 16), c.X + 20, c.Y + 14, 5);
+            Ui.Name(b, LevelUpMenu.getProfessionTitleFromNumber(id), c.X + 116, c.Y + 54, c.Width - 128, ink);
             var about = LevelUpMenu.getProfessionDescription(id);
-            Ui.Wrap(b, about.Count > 1 ? string.Join(" ", about.GetRange(1, about.Count - 1)) : "", c.X + 32, c.Y + 196, c.Width - 60, 3, Ui.Faint);
-            Ui.Centered(b, "Tap to choose", new Rectangle(c.X, c.Bottom - 72, c.Width, 48), ready ? Ui.Good : Ui.Off);
+            Ui.Wrap(b, about.Count > 1 ? string.Join(" ", about.GetRange(1, about.Count - 1)) : "", c.X + 20, c.Y + 110, c.Width - 36, 4, ink, Ui.Small);
+            Ui.Centered(b, "Tap to choose", new Rectangle(c.X, c.Bottom - 48, c.Width, 40), ready ? Color.Green : ink * 0.5f, Ui.Small);
             S.Hot(c, () => Choose(id));
         }
+    }
+
+    /// <summary>The game's thick wooden dialogue box, tile for tile.</summary>
+    static void Frame(SpriteBatch b, Rectangle r)
+    {
+        void Tile(int x, int y, Rectangle to) => b.Draw(Game1.menuTexture, to, new Rectangle(x, y, 64, 64), Color.White);
+        Tile(64, 128, new Rectangle(r.X + 28, r.Y + 28, r.Width - 64, r.Height - 64));
+        Tile(0, 0, new Rectangle(r.X, r.Y, 64, 64)); Tile(192, 0, new Rectangle(r.Right - 64, r.Y, 64, 64));
+        Tile(192, 192, new Rectangle(r.Right - 64, r.Bottom - 64, 64, 64)); Tile(0, 192, new Rectangle(r.X, r.Bottom - 64, 64, 64));
+        Tile(128, 0, new Rectangle(r.X + 64, r.Y, r.Width - 128, 64)); Tile(128, 192, new Rectangle(r.X + 64, r.Bottom - 64, r.Width - 128, 64));
+        Tile(0, 128, new Rectangle(r.X, r.Y + 64, 64, r.Height - 128)); Tile(192, 128, new Rectangle(r.Right - 64, r.Y + 64, 64, r.Height - 128));
     }
 
     /// <summary>The menu ignores clicks and reads the pad itself, so these are its own steps for picking one.</summary>

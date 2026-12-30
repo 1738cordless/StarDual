@@ -33,15 +33,21 @@ public abstract class BagMenuView : View
 
     protected static void ClickSlot(IClickableMenu menu, InventoryMenu grid, int index) => Click(menu, Slot(grid, index));
 
-    /// <summary>The bag's back rows at the bottom of the panel, right above the toolbar. Returns where they start.</summary>
+    /// <summary>The bag's back rows at the bottom of the panel, right above the toolbar. While the toolbar is on
+    /// the top screen its row is here too, so everything you carry can still be tapped. Returns where they start.</summary>
     protected int BackRows(SpriteBatch b, Rectangle r, string label)
     {
         int size = Math.Min(72, r.Width / 12), more = Math.Max(0, Game1.player.MaxItems - 12);
-        int x = r.X + (r.Width - size * 12) / 2, full = (more + 11) / 12 * size, shown = Math.Min(full, size * 2), y = r.Bottom - shown;
+        int x = r.X + (r.Width - size * 12) / 2, full = (more + 11) / 12 * size, shown = Math.Min(full, size * 2), top = r.Bottom - shown, y = top;
+        if (!S.HasToolbar)
+        {
+            y -= size + (more > 0 ? 8 : 0);
+            S.BagGrid(b, x, y, size, 0, 12);
+        }
         if (more > 0)
         {
-            if (full > shown) S.List(b, back, new Rectangle(x, y, size * 12, shown), full, off => S.BagGrid(b, x, y - off, size, 12, more));
-            else S.BagGrid(b, x, y, size, 12, more);
+            if (full > shown) S.List(b, back, new Rectangle(x, top, size * 12, shown), full, off => S.BagGrid(b, x, top - off, size, 12, more));
+            else S.BagGrid(b, x, top, size, 12, more);
         }
         Ui.Text(b, Ui.Fit(label, r.Width - 8, Ui.Small), x + 4, y - 32, Ui.Faint, Ui.Small);
         return y - 36;

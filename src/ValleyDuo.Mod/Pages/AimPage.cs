@@ -57,14 +57,17 @@ public sealed class AimPage : View, IForget
             S.Button(b, new Rectangle(r.Right - 220, r.Bottom - 92, 208, 80), "Rotate", () => { f.rotate(); Game1.playSound("dwop"); });
     }
 
+    // Tools only swing where the finger lets go, so a swipe can still be told apart before anything happens.
+    public override bool SharesSwipes => true;
+
     public override bool Touch(TouchKind kind, int x, int y)
     {
+        if (kind == TouchKind.Cancel) { if (pressing) target = null; pressing = false; return true; }
         if (!box.Contains(x, y)) return kind != TouchKind.Down && pressing && Done(kind);
         if (Game1.player.ActiveObject is Furniture { rotations.Value: > 1 } && x > box.Right - 220 && y > box.Bottom - 92 && !pressing) return false;
         if (!S.Free) return false;
         if (kind == TouchKind.Up) { if (pressing) { pressing = false; Use(target ?? TileAt(x, y)); } return true; }
-        if (kind == TouchKind.Cancel) { pressing = false; return true; }
-        // Slide to line it up; it happens where you let go.
+        // Slide to line it up; it happens where you let go. A quick slide sideways turns the page instead.
         pressing = true;
         target = TileAt(x, y);
         return true;

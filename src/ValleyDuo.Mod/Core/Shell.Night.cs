@@ -12,6 +12,11 @@ namespace ValleyDuo;
 public sealed partial class Shell
 {
     bool nightfall;
+    IClickableMenu nightMenu;
+
+    /// <summary>You just said yes to going to bed. The evening sky behind the question stays and goes dark; without this
+    /// the page would flash up again first.</summary>
+    bool GoingToBed => Game1.newDay && Game1.activeClickableMenu == null && current == choices;
     /// <summary>How much black lies over the picture: 0 none, 1 all of it.</summary>
     float veil;
     /// <summary>What <see cref="veil"/> loses per tick when nothing else sets the pace.</summary>
@@ -27,11 +32,15 @@ public sealed partial class Shell
     void TickVeil(View before)
     {
         float was = veil;
+        // Each level and the day's earnings come up out of the dark, instead of jumping into place.
+        var menu = current == levelUp || current == shipped ? Game1.activeClickableMenu : null;
+        bool newMenu = menu != null && menu != nightMenu;
+        nightMenu = menu;
         if (!Context.IsWorldReady || current == saving) { nightfall &= Context.IsWorldReady; veil = 0f; }
         else
         {
             // A loaded farm fades in from the black loading screen.
-            if (before == loading) veil = 1f;
+            if (before == loading || newMenu) veil = 1f;
             if (Game1.newDay || Game1.showingEndOfNightStuff || Game1.farmEvent != null) nightfall = true;
             else if (!Game1.globalFade && !Game1.fadeToBlack) nightfall = false;
 
@@ -49,18 +58,36 @@ public sealed partial class Shell
     static readonly Rectangle RainCloud = new(643, 1142, 61, 53);
 
     /// <summary>The sky of the game's end-of-day screen, layer for layer: stars on a clear night, and three rows of
-    /// clouds drifting at their own speeds after a rainy day.</summary>
+    /// clouds drifting at their own speeds after a rainy day. Always in the game's real colours, like the top screen.</summary>
     /// <param name="seen">How far it has faded in.</param>
     /// <param name="drift">How far the clouds have come; by default they follow the clock.</param>
     public void NightSky(SpriteBatch b, float seen = 1f, float? drift = null)
     {
+        bool rain = Context.IsWorldReady && Game1.wasRainingYesterday;
+        Ui.Fill(b, new Rectangle(0, 0, W, H), Color.Black);
+        NightLayers(b, seen, rain, rain && Utility.isGreenRainDay(Game1.dayOfMonth - 1, Game1.season), Context.IsWorldReady && Game1.dayOfMonth == 28,
+            drift ?? (float)(Game1.currentGameTime.TotalGameTime.TotalMilliseconds * 0.03 % 48800));
+    }
+
+    /// <summary>The same sky over the day's, as far as it has got dark.</summary>
+    void Evening(SpriteBatch b, float night, bool wet, float drift) => NightLayers(b, night, wet, wet && Game1.isGreenRain, false, drift);
+
+    void NightLayers(SpriteBatch b, float seen, bool rain, bool green, bool moon, float x0) => Theme.Untouched(() =>
+    {
         var c = Game1.mouseCursors;
         var full = new Rectangle(0, 0, W, H);
-        bool winter = Game1.season == Season.Winter, rain = Context.IsWorldReady && Game1.wasRainingYesterday;
-        bool green = rain && Utility.isGreenRainDay(Game1.dayOfMonth - 1, Game1.season);
-        float x0 = drift ?? (float)(Game1.currentGameTime.TotalGameTime.TotalMilliseconds * 0.03 % 48800);
-        Ui.Fill(b, full, Color.Black);
+        bool winter = Game1.season == Season.Winter;
 
+        void Sky(bool leaf, Color tint)
+        {
+            var strip = leaf ? Theme.GreenDusk : Theme.Dusk;
+            if (strip == null || strip.IsDisposed) { b.Draw(c, full, new Rectangle(leaf ? 640 : 639, 858, 1, 184), tint); return; }
+            // Stretched this far its steps show as stripes, unless they're smoothed.
+            b.End();
+            b.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, null, null, null, matrix);
+            try { b.Draw(strip, full, tint); }
+            finally { b.End(); Begin(b); }
+        }
         void Clouds(float x, int y, Color tint)
         {
             const int step = 244;
@@ -73,15 +100,15 @@ public sealed partial class Shell
 
         if (rain)
         {
-            b.Draw(c, full, new Rectangle(green ? 640 : 639, 858, 1, 184), (winter ? Color.LightSlateGray : green ? Color.LightGreen : Color.SlateGray) * seen);
-            if (green) b.Draw(c, full, new Rectangle(640, 858, 1, 184), Color.DimGray * 0.8f * seen);
+            Sky(green, (winter ? Color.LightSlateGray : green ? Color.LightGreen : Color.SlateGray) * seen);
+            if (green) Sky(true, Color.DimGray * 0.8f * seen);
             Clouds(x0 / 2f, 32, Color.DarkSlateGray);
         }
         else
         {
-            b.Draw(c, full, new Rectangle(639, 858, 1, 184), Color.White * seen);
+            Sky(false, Color.White * seen);
             for (int x = 0; x < W; x += 639 * 4) b.Draw(c, new Vector2(x, 0), new Rectangle(0, 1453, 639, 195), Color.White * seen, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-            if (Context.IsWorldReady && Game1.dayOfMonth == 28) b.Draw(c, new Vector2(W - 176, 4), new Rectangle(642, 835, 43, 43), Color.White * seen, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
+            if (moon) b.Draw(c, new Vector2(W - 176, 4), new Rectangle(642, 835, 43, 43), Color.White * seen, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
         }
         var (far, near) = winter ? (Color.White * 0.25f, Color.White * 0.5f) : rain ? (new Color(30, 62, 50), new Color(30, 62, 50)) : (new Color(0, 20, 40), new Color(0, 32, 20));
         Hills(192, 48, far * Math.Max(0f, seen - (rain ? 0.5f : 0.35f)), SpriteEffects.FlipHorizontally);
@@ -91,13 +118,15 @@ public sealed partial class Shell
         Clouds(x0, -32, Color.SlateGray * 0.85f);
         Clouds(x0 * 1.5f, -128, Color.LightSlateGray);
         if (green) Ui.Fill(b, full, Color.Green * 0.1f * seen);
-    }
+    });
 
     /// <summary>The top screen's own small moving things: smoke from the chimney, birds, a shooting star.</summary>
     public void NightLife(SpriteBatch b, ShippingMenu menu)
     {
         int lower = H - Game1.uiViewport.Height;
-        foreach (var sprite in menu.animations)
-            sprite.draw(b, localPosition: true, yOffset: sprite.position.Y > Game1.uiViewport.Height / 2 ? lower : 0);
+        // What belongs to the sky keeps its distance from the top, what belongs to the hills from the bottom.
+        bool Low(TemporaryAnimatedSprite sprite) => sprite.position.Y > Game1.uiViewport.Height / 2;
+        foreach (var sprite in menu.animations) if (!Low(sprite)) sprite.draw(b, localPosition: true);
+        Moved(b, 0, lower, () => { foreach (var sprite in menu.animations) if (Low(sprite)) sprite.draw(b, localPosition: true); });
     }
 }
