@@ -20,6 +20,7 @@ public class GlideScrollView : ScrollView, Choreographer.IFrameCallback
     private float _at, _speed; // Pixels, and pixels per second
     private long _lastFrame;
     private int _settleId;
+    private View? _first, _second;
 
     public GlideScrollView(Context ctx) : base(ctx) { }
 
@@ -29,6 +30,28 @@ public class GlideScrollView : ScrollView, Choreographer.IFrameCallback
 
     /// <summary>Where the scrolling comes to rest: the target while gliding, otherwise the current position.</summary>
     public int RestingY => _gliding ? _target : ScrollY;
+
+    /// <summary>For a page made of a first page that fills the screen and a second one under it. Both get their height
+    /// from this view, because the screen's own height can include bars that aren't part of the page.</summary>
+    public void SetPages(View first, View second)
+    {
+        _first = first;
+        _second = second;
+    }
+
+    protected override void OnMeasure(int widthMeasureSpec, int heightMeasureSpec)
+    {
+        int height = MeasureSpec.GetSize(heightMeasureSpec);
+        if (_first?.LayoutParameters is { } size && _second != null && height > 0 && size.Height != height)
+        {
+            size.Height = FirstPageHeight = height;
+            _second.SetMinimumHeight(height);
+            _first.ForceLayout();
+            _second.ForceLayout();
+            GetChildAt(0)?.ForceLayout();
+        }
+        base.OnMeasure(widthMeasureSpec, heightMeasureSpec);
+    }
 
     private int MaxScroll => GetChildAt(0) is { } page ? Math.Max(0, page.Height + PaddingTop + PaddingBottom - Height) : 0;
 
@@ -40,17 +63,24 @@ public class GlideScrollView : ScrollView, Choreographer.IFrameCallback
         StopFling();
         if (!UiMotion.Enabled || !IsAttachedToWindow)
         {
-            StopGlide();
-            ScrollTo(0, y);
+            JumpTo(y);
             return;
         }
         _target = y;
+        _settleId++;
         if (_gliding || y == ScrollY) return;
         _gliding = true;
         _at = ScrollY;
         _speed = 0f;
         _lastFrame = 0;
         Choreographer.Instance!.PostFrameCallback(this);
+    }
+
+    /// <summary>Goes there at once, also when it is already there but on its way to somewhere else.</summary>
+    public void JumpTo(int y)
+    {
+        StopGlide();
+        base.ScrollTo(0, y);
     }
 
     public void DoFrame(long frameTimeNanos)
@@ -112,7 +142,9 @@ public class GlideScrollView : ScrollView, Choreographer.IFrameCallback
     public override void RequestChildFocus(View? child, View? focused)
     {
         base.RequestChildFocus(child, focused);
-        if (focused is { Height: > 0 }) Reveal(focused);
+        if (focused is not { Height: > 0 }) return;
+        if (UiMotion.PageStop(focused, this) is { } stop) GlideTo(stop);
+        else Reveal(focused);
     }
 
     protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
@@ -180,7 +212,10 @@ public class GlideScrollView : ScrollView, Choreographer.IFrameCallback
             return;
         }
         GlideTo(velocityY > 0 ? FirstPageHeight : 0);
-        if (_gliding) _speed = velocityY; // Carries on at the finger's speed.
+        if (!_gliding) return;
+        // Carries on at the finger's speed, but not so fast that it would shoot past the page and come back.
+        float most = Stiffness * Math.Abs(_target - _at);
+        _speed = Math.Clamp(velocityY, -most, most);
     }
 
     protected override void OnScrollChanged(int l, int t, int oldl, int oldt)
@@ -198,7 +233,7 @@ public class GlideScrollView : ScrollView, Choreographer.IFrameCallback
         int id = ++_settleId;
         PostDelayed(() =>
         {
-            if (id != _settleId || _gliding || _touching || !BetweenPages || !UiMotion.Enabled) return;
+            if (id != _settleId || _gliding || _touching || !BetweenPages) return;
             // A small nudge goes back; anything more goes on.
             float moved = ScrollY / (float)FirstPageHeight;
             GlideTo((_wentDown ? moved > 0.12f : moved > 0.88f) ? FirstPageHeight : 0);

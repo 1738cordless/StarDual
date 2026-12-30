@@ -56,6 +56,14 @@ public static class HomeView
         var art = Picture(activity, HomeArt.Picture(activity));
         root.AddView(art, new FrameLayout.LayoutParams(MatchParent, MatchParent));
 
+        // Just enough shade at the bottom to keep the text next to Play readable on bright artwork.
+        // It stays with the artwork, because its lower edge would show as a line if it scrolled.
+        var shade = new View(activity)
+        {
+            Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[] { Color.Argb(0, 0, 0, 0), Color.Argb(110, 0, 0, 0) })
+        };
+        root.AddView(shade, new FrameLayout.LayoutParams(MatchParent, screenH * 2 / 5, GravityFlags.Bottom));
+
         var blurred = new FrameLayout(activity) { Focusable = false };
         blurred.AddView(Picture(activity, HomeArt.Blurred(activity)), new FrameLayout.LayoutParams(MatchParent, MatchParent));
         var dim = new View(activity);
@@ -70,6 +78,7 @@ public static class HomeView
         var second = BuildSecondPage(activity, theme, home, highlight, wide, screenH, side);
         content.AddView(second, new LinearLayout.LayoutParams(MatchParent, WrapContent));
 
+        (scroll as GlideScrollView)?.SetPages(first, second);
         UiMotion.AttachBackdrop(scroll, art, blurred, first, screenH, second);
         return root;
     }
@@ -82,13 +91,6 @@ public static class HomeView
         var page = new FrameLayout(activity) { Focusable = false };
         UiKit.DisableSystemFocusWash(page);
         page.SetClipChildren(false);
-
-        // Just enough shade at the bottom to keep the text next to Play readable on bright artwork.
-        var shade = new View(activity)
-        {
-            Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[] { Color.Argb(0, 0, 0, 0), Color.Argb(110, 0, 0, 0) })
-        };
-        page.AddView(shade, new FrameLayout.LayoutParams(MatchParent, screenH * 2 / 5, GravityFlags.Bottom));
 
         // The logo
         View logo;
@@ -104,7 +106,7 @@ public static class HomeView
         else
         {
             var title = new TextView(activity) { Text = "STARDEW VALLEY", TextSize = screenW > screenH ? 40f : 30f, LetterSpacing = 0.05f, Gravity = GravityFlags.Center };
-            title.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
+            title.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
             title.SetTextColor(Color.ParseColor("#FFFBF4"));
             title.SetShadowLayer(Dp(3), 0f, Dp(2), Color.Argb(150, 0, 0, 0));
             logo = title;
@@ -124,13 +126,13 @@ public static class HomeView
         if (home.IsReadyToPlay)
         {
             main = UiKit.PrimaryButton(activity, theme, "Play", () => activity.LaunchGame(useSmapi: true), icon: UiIconKind.Play, focusKey: "home:play", onArt: true);
-            second = TextOnArt(activity, "Play without mods", () => activity.LaunchGame(useSmapi: false), "home:vanilla");
+            second = UiKit.ArtButton(activity, theme, "Play without mods", () => activity.LaunchGame(useSmapi: false), focusKey: "home:vanilla");
         }
         else
         {
             main = UiKit.PrimaryButton(activity, theme, "Finish setup", () => activity.OpenSetupWizard(), focusKey: "home:play", onArt: true);
             if (home.HasCinderboxData)
-                second = TextOnArt(activity, "Import from Cinderbox", () => activity.PromptImportFromCinderbox(), "home:import_cb");
+                second = UiKit.ArtButton(activity, theme, "Import from Cinderbox", () => activity.PromptImportFromCinderbox(), focusKey: "home:import_cb");
         }
         main.TextSize = 17f;
         main.SetPadding(Dp(26), Dp(13), Dp(32), Dp(13));
@@ -147,29 +149,11 @@ public static class HomeView
         // Only while there is an update to get
         if (update != null)
         {
-            var chip = TextOnArt(activity, $"Update to {update.LatestVersion}", () => activity.PromptAndInstallAppUpdate(update), "home:update");
+            var chip = UiKit.ArtButton(activity, theme, $"Update to {update.LatestVersion}", () => activity.PromptAndInstallAppUpdate(update), focusKey: "home:update");
             UiMotion.StopsAt(chip, null);
-            page.AddView(chip, new FrameLayout.LayoutParams(WrapContent, WrapContent, GravityFlags.Bottom | GravityFlags.End) { RightMargin = side - Dp(14), BottomMargin = side });
+            page.AddView(chip, new FrameLayout.LayoutParams(WrapContent, WrapContent, GravityFlags.Bottom | GravityFlags.End) { RightMargin = side, BottomMargin = side });
         }
         return page;
-    }
-
-    /// <summary>A button that is only text until it has the focus.</summary>
-    private static TextView TextOnArt(Context ctx, string text, Action onClick, string focusKey)
-    {
-        var button = new TextView(ctx) { Text = text, TextSize = 13.5f, Gravity = GravityFlags.Center, Focusable = true, Clickable = true };
-        button.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        button.SetTextColor(Color.White);
-        button.SetShadowLayer(UiKit.Dp(ctx, 3), 0f, UiKit.Dp(ctx, 1), Color.Argb(210, 0, 0, 0));
-        button.SetPadding(UiKit.Dp(ctx, 14), 0, UiKit.Dp(ctx, 14), 0);
-        button.SetMinimumHeight(UiKit.Dp(ctx, 46));
-        button.Background = UiKit.FocusableStateBox(Color.Transparent, Color.Argb(150, 0, 0, 0), Color.Transparent, Color.White,
-            UiKit.Dp(ctx, UiKit.Corner), 0, Math.Max(3, UiKit.Dp(ctx, 2f)), Color.Transparent);
-        UiMotion.AttachPress(button);
-        UiKit.DisableSystemFocusWash(button);
-        UiKit.SetFocusKey(button, focusKey);
-        button.Click += (_, _) => onClick();
-        return button;
     }
 
     // ==================== Second page ====================
@@ -232,18 +216,11 @@ public static class HomeView
 
         for (int i = 0; i < rows.Count; i++)
         {
-            if (i > 0) page.AddView(Line(activity, theme));
+            if (i > 0) page.AddView(UiKit.RowDivider(activity, theme));
             UiMotion.StopsAt(rows[i], page);
             page.AddView(rows[i]);
         }
         return page;
-    }
-
-    private static View Line(Context ctx, ValleyTheme theme)
-    {
-        var line = UiKit.RowDivider(ctx, theme);
-        line.SetBackgroundColor(Faded(theme.Parse(theme.TextPrimary), 0.15f));
-        return line;
     }
 
     private static string ModsLine(HomeSnapshot home)
@@ -262,9 +239,6 @@ public static class HomeView
         card.SetPadding(pad, pad, pad, pad);
         card.SetClipToPadding(false); // The icon hops into the padding.
         UiKit.AttachInteractiveLift(card, theme);
-        // The artwork shows through a little.
-        card.Background = UiKit.FocusableStateBox(Faded(theme.Parse(theme.Surface), 0.74f), Faded(UiKit.FocusedFill(theme), 0.94f), Color.Transparent,
-            theme.Parse(theme.Primary), UiKit.Dp(ctx, UiKit.Corner), 0, Math.Max(3, UiKit.Dp(ctx, 2f)), Color.Transparent);
         UiKit.SetFocusKey(card, key);
 
         var picture = UiKit.Icon(ctx, icon, theme.Parse(theme.TextPrimary), 32);
