@@ -39,6 +39,11 @@ public static class Theme
     public static Texture2D Hills { get; private set; }
     static readonly Rectangle HillsSrc = new(0, 737, 640, 298);
 
+    /// <summary>The game's evening skies, one pixel wide and never recoloured: a clear or rainy night, and green rain.
+    /// On their own they can be stretched smoothly, without their neighbours in the sheet bleeding in.</summary>
+    public static Texture2D Dusk { get; private set; }
+    public static Texture2D GreenDusk { get; private set; }
+
     /// <summary>Earthy colours are wanted, whether they come from a mod or from here.</summary>
     public static bool Earthy { get; private set; }
     /// <summary>What's in use, for the Settings page.</summary>
@@ -72,7 +77,7 @@ public static class Theme
     public static bool Refresh(ModConfig config)
     {
         var season = Context.IsWorldReady ? Game1.season : Season.Spring;
-        bool moved = fromCursors != Game1.mouseCursors || fromMenu != Game1.menuTexture || from16 != Game1.mouseCursors_1_6 || builtInk != Game1.textColor || Hills?.IsDisposed == true;
+        bool moved = fromCursors != Game1.mouseCursors || fromMenu != Game1.menuTexture || from16 != Game1.mouseCursors_1_6 || builtInk != Game1.textColor || Hills?.IsDisposed == true || Dusk?.IsDisposed == true;
         if (!moved && !(dirty && Game1.ticks != dirtyAt) && builtMode == config.Colours && builtSeason == season) return false;
         if (Game1.mouseCursors == null || Game1.menuTexture == null) return false;
         dirty = false;
@@ -91,8 +96,8 @@ public static class Theme
 
     static void Drop()
     {
-        foreach (var t in new[] { cursors, menu, cursors16, Hills }.Concat(maps.Values)) t?.Dispose();
-        cursors = menu = cursors16 = Hills = null;
+        foreach (var t in new[] { cursors, menu, cursors16, Hills, Dusk, GreenDusk }.Concat(maps.Values)) t?.Dispose();
+        cursors = menu = cursors16 = Hills = Dusk = GreenDusk = null;
         maps.Clear();
     }
 
@@ -169,6 +174,8 @@ public static class Theme
             }
         }
 
+        Dusk = Copy(Game1.mouseCursors, new Rectangle(639, 858, 1, 184), c => c);
+        GreenDusk = Copy(Game1.mouseCursors, new Rectangle(640, 858, 1, 184), c => c);
         Hills = Copy(Game1.mouseCursors, HillsSrc, c =>
         {
             if (Earthy) c = Haze(Earth(c));

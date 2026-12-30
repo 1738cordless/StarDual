@@ -12,7 +12,7 @@ using StardewValley.Tools;
 
 namespace ValleyDuo;
 
-/// <summary>The parts that are always there: sky, clock and gold, bars, buffs, tabs and the toolbar.</summary>
+/// <summary>The parts that are always there: sky, clock and gold, bars, buffs, tabs and, unless it stays on top, the toolbar.</summary>
 public sealed partial class Shell
 {
     Texture2D clouds;
@@ -44,12 +44,6 @@ public sealed partial class Shell
         int drift = Context.IsWorldReady ? Utility.ConvertTimeToMinutes(Game1.timeOfDay) : 0;
         for (int x = -(drift % 1024); x < W; x += 1024)
             b.Draw(clouds, new Vector2(x + 300, 120), new Rectangle(0, 0, 512, 337), Color.White * (wet ? 0.35f : 0.8f) * (1f - night * 0.8f), 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
-        if (night > 0f)
-        {
-            b.Draw(c, full, new Rectangle(639, 858, 1, 184), Color.White * night);
-            for (int x = 0; x < W; x += 638 * 2) b.Draw(c, new Vector2(x, 0), new Rectangle(0, 1453, 638, 195), Color.White * night * 0.8f, 0f, Vector2.Zero, 2f, SpriteEffects.None, 0f);
-        }
-        if (Theme.Now == "night") Ui.Fill(b, full, Color.Black * 0.5f);
         // The seasonal hills, or straight from the game's sheet if those couldn't be made.
         var hills = Theme.Hills ?? c;
         int top = Theme.Hills != null ? 0 : 737;
@@ -58,6 +52,9 @@ public sealed partial class Shell
         int hillY = H - 470;
         b.Draw(hills, new Vector2(-120, hillY - 60), new Rectangle(0, top + 149, 639, 148), hill, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
         b.Draw(hills, new Vector2(0, hillY), new Rectangle(0, top, 639, 148), hill, 0f, Vector2.Zero, 4f, SpriteEffects.None, 0f);
+        // Evening turns all of it into the sky of the game's own end-of-day screen.
+        if (night > 0f) Evening(b, night, wet, drift * 4f);
+        if (Theme.Now == "night") Ui.Fill(b, full, Color.Black * 0.5f);
     }
 
     // ---------- clock, gold, bars ----------
@@ -84,28 +81,23 @@ public sealed partial class Shell
             map.DrawZoom(b, new Rectangle(x, y, w, 72));
             y += 80;
         }
-        DrawBars(b, new Rectangle(x, y, w, 216));
-        y += 224;
-        int bottom = bar.Y - 6;
+        // Without the toolbar the column is longer, and half of that goes to the bars.
+        int bars = HasToolbar ? 216 : 216 + (bar.Height + 2) / 2;
+        DrawBars(b, new Rectangle(x, y, w, bars));
+        y += bars + 8;
+        int bottom = panel.Bottom;
 
-        // Toolbar rows: the same swap the game does, one row back or on.
-        var row = new Rectangle(x, bottom - 76, w, 76);
-        bool more = Game1.player.MaxItems > 12;
-        if (more && Free)
+        // The trash can, and next to it the toolbar rows. Menus have their own places for your things.
+        if (current.Heading == null)
         {
-            Ui.Card(b, row);
-            Ui.Cursor(b, Ui.ArrowUp, row.X + 28, row.Y + 14);
-            Ui.Cursor(b, Ui.ArrowDown, row.Right - 72, row.Y + 14);
-            Ui.Centered(b, "Row", new Rectangle(row.X + 80, row.Y, row.Width - 160, row.Height));
-            Hot(new Rectangle(row.X, row.Y, row.Width / 2, row.Height), () => SwapRow(false));
-            Hot(new Rectangle(row.Center.X, row.Y, row.Width / 2, row.Height), () => SwapRow(true));
-            bottom = row.Y - 8;
+            DrawTrash(b, TrashArea);
+            if (HasBackRows) DrawRows(b, new Rectangle(TrashArea.Right + 4, TrashArea.Y, x + w - TrashArea.Right - 4, TrashArea.Height));
+            bottom = TrashArea.Y - 8;
         }
-
         // What you're holding, by name: the triggers move through it without looking down at icons.
         if (current.Heading == null && Game1.player.CurrentItem is Item item)
         {
-            if (Free && item is StardewValley.Object { Edibility: > 0 } food && bottom - 76 > y + 80)
+            if (Free && item is StardewValley.Object { Edibility: > 0 } food && bottom - 76 >= y)
             {
                 bool sure = eatSure > Game1.ticks;
                 Button(b, new Rectangle(x, bottom - 76, w, 76), sure ? "Tap again" : $"Eat  +{food.staminaRecoveredOnConsumption()}", Eat, on: sure);
@@ -113,7 +105,17 @@ public sealed partial class Shell
             }
             var lines = Ui.Lines(item.DisplayName, w - 52);
             int h = 28 + Math.Min(2, lines.Length) * Ui.Big.LineSpacing;
-            if (bottom - h > y)
+            // Short of room, on the map for example, the name gets one small line and leaves some for the buffs.
+            int spare = BuffCount > 0 ? SmallBuff + 8 : 0;
+            if (bottom - h < y + spare && bottom - 56 >= y)
+            {
+                var card = new Rectangle(x, bottom - 56, w, 56);
+                Ui.Card(b, card);
+                Ui.Centered(b, item.DisplayName, new Rectangle(x + 20, card.Y, w - 40, card.Height), null, Ui.Small);
+                Hot(card, () => ShowInfo(item));
+                bottom = card.Y - 8;
+            }
+            else if (bottom - h >= y)
             {
                 var card = new Rectangle(x, bottom - h, w, h);
                 Ui.Card(b, card);
@@ -139,6 +141,66 @@ public sealed partial class Shell
             bottom = card.Y - 8;
         }
         DrawBuffs(b, x, y, w, bottom);
+    }
+
+    const int SmallBuff = 48;
+
+    // ---------- trash can and toolbar rows ----------
+
+    static bool HasBackRows => Game1.player.MaxItems > 12;
+
+    /// <summary>At the foot of the side column. It depends on nothing that differs between pages, and the map's zoom
+    /// buttons fit above it, so the can keeps its place and size.</summary>
+    Rectangle TrashArea
+    {
+        get
+        {
+            int w = SideW - 16, h = 26 * TrashScale + 20;
+            return new Rectangle(W - SideW + 8, panel.Bottom - h, HasBackRows ? 144 : w, h);
+        }
+    }
+    int TrashScale => HasToolbar ? 4 : 5;
+
+    void DrawTrash(SpriteBatch b, Rectangle r)
+    {
+        bool over = dragging && r.Contains(now);
+        Ui.Shade(b, r);
+        Ui.Card(b, r, over ? new Color(255, 190, 180) : dragging ? Ui.Lit : Color.White);
+        // The game's own can for your upgrade; its lid swings open under what you're holding.
+        int k = TrashScale, lvl = Game1.player.trashCanLevel * 18, cx = r.Center.X - 9 * k, cy = r.Center.Y - 13 * k;
+        Ui.Cursor(b, new Rectangle(564 + lvl, 102, 18, 26), cx, cy, k);
+        b.Draw(Game1.mouseCursors, new Vector2(cx + 15 * k, cy + 10 * k), new Rectangle(564 + lvl, 129, 18, 10), Color.White, over ? -0.8f : 0f, new Vector2(16, 10), k, SpriteEffects.None, 0f);
+        Hot(r, () =>
+        {
+            // With the toolbar on the top screen, your things are on the Bag page.
+            if (!HasToolbar && page != "Bag" && !Config.HiddenTabs.Contains("Bag")) Open("Bag");
+            Say("Drag something here to throw it away");
+        });
+        DropZone(r, Trash);
+    }
+
+    /// <summary>Throws a bag slot away with the game's own trash: its sound, and the refund from a better can.</summary>
+    void Trash(int from)
+    {
+        if (BagItem(from) is not Item item || !CanAct()) return;
+        if (!item.canBeTrashed()) { Say($"You can't throw away {item.DisplayName}"); return; }
+        bool hands = from == Game1.player.CurrentToolIndex;
+        if (hands) item.actionWhenStopBeingHeld(Game1.player);
+        Game1.player.Items[from] = null;
+        Utility.trashItem(item);
+        if (hands) RefreshHands();
+    }
+
+    /// <summary>Toolbar rows: the same swap the game does, one row back or on.</summary>
+    void DrawRows(SpriteBatch b, Rectangle r)
+    {
+        Ui.Shade(b, r);
+        Ui.Card(b, r, Free ? Color.White : Ui.Off);
+        Ui.Cursor(b, Ui.ArrowUp, r.Center.X - 16, r.Y + 12, 3);
+        Ui.Centered(b, "Row", new Rectangle(r.X + 12, r.Center.Y - 16, r.Width - 24, 32), null, Ui.Small);
+        Ui.Cursor(b, Ui.ArrowDown, r.Center.X - 16, r.Bottom - 48, 3);
+        Hot(new Rectangle(r.X, r.Y, r.Width, r.Height / 2), () => SwapRow(false));
+        Hot(new Rectangle(r.X, r.Center.Y, r.Width, r.Height / 2), () => SwapRow(true));
     }
 
     // ---------- who's next to you ----------
@@ -274,13 +336,13 @@ public sealed partial class Shell
         DrawBar(b, r.X + 24, r.Y + 20, r.Height - 40, 256, p.Stamina, p.MaxStamina, Game1.staminaShakeTimer > 0, Color.White);
         var pulse = p.health < 20 ? Color.Pink * ((float)Math.Sin(Game1.currentGameTime.TotalGameTime.TotalMilliseconds / Math.Max(1, p.health) / 50f) / 4f + 0.9f) : Color.White;
         DrawBar(b, r.X + 78, r.Y + 20, r.Height - 40, 268, p.health, p.maxHealth, Game1.hitShakeTimer > 0, pulse);
-        int x = r.X + 138, w = r.Right - 14 - x;
+        int x = r.X + 138, w = r.Right - 14 - x, half = r.Y + r.Height / 2;
         Ui.Text(b, p.exhausted.Value ? "Exhausted" : "Energy", x, r.Y + 20, p.exhausted.Value ? Ui.Bad : Ui.Faint, Ui.Small);
         Ui.Text(b, Ui.Fit($"{(int)Math.Ceiling(Math.Max(0, p.Stamina))}", w), x, r.Y + 46, p.Stamina < p.MaxStamina * 0.15f ? Ui.Bad : Ui.Ink);
         Ui.Text(b, $"/{p.MaxStamina}", x + Ui.Size($"{(int)Math.Ceiling(Math.Max(0, p.Stamina))}").X + 4, r.Y + 60, Ui.Faint, Ui.Small);
-        Ui.Text(b, "Health", x, r.Y + 112, Ui.Faint, Ui.Small);
-        Ui.Text(b, Ui.Fit($"{Math.Max(0, p.health)}", w), x, r.Y + 138, p.health < p.maxHealth * 0.25f ? Ui.Bad : Ui.Ink);
-        Ui.Text(b, $"/{p.maxHealth}", x + Ui.Size($"{Math.Max(0, p.health)}").X + 4, r.Y + 152, Ui.Faint, Ui.Small);
+        Ui.Text(b, "Health", x, half + 4, Ui.Faint, Ui.Small);
+        Ui.Text(b, Ui.Fit($"{Math.Max(0, p.health)}", w), x, half + 30, p.health < p.maxHealth * 0.25f ? Ui.Bad : Ui.Ink);
+        Ui.Text(b, $"/{p.maxHealth}", x + Ui.Size($"{Math.Max(0, p.health)}").X + 4, half + 44, Ui.Faint, Ui.Small);
     }
 
     /// <summary>One of the game's upright bars: cap with its letter, tube, foot, and the coloured fill.</summary>
@@ -311,11 +373,14 @@ public sealed partial class Shell
     void DrawBuffs(SpriteBatch b, int x, int y, int w, int bottom)
     {
         if (Buffs is not { Count: > 0 } buffs) return;
-        int i = 0, rows = (bottom - y) / 72;
+        // Four across at the game's size, or six smaller ones where those don't all fit.
+        int i = 0, size = 64, cols = 4;
+        if ((bottom - y + 8) / 72 * 4 < buffs.Count) { size = SmallBuff; cols = 6; }
+        int across = size == 64 ? 71 : 47, down = size == 64 ? 72 : 52, rows = (bottom - y + down - size) / down;
         foreach (var (icon, buff) in buffs)
         {
-            if (icon.texture == null || i >= rows * 4) continue;
-            var r = new Rectangle(x + i % 4 * 71, y + i / 4 * 72, 64, 64);
+            if (icon.texture == null || i >= rows * cols) continue;
+            var r = new Rectangle(x + i % cols * across, y + i / cols * down, size, size);
             b.Draw(icon.texture, r, icon.sourceRect, Color.White);
             Hot(r, () => SayBuff(icon, buff));
             i++;
@@ -390,9 +455,10 @@ public sealed partial class Shell
 
     // ---------- toolbar ----------
 
-    /// <summary>The game's toolbar, always here: the highlight simply moves when you switch.</summary>
+    /// <summary>The game's toolbar: the highlight simply moves when you switch. Not drawn while it's on the top screen.</summary>
     void DrawToolbar(SpriteBatch b)
     {
+        if (!HasToolbar) return;
         float k = barScale;
         var items = Game1.player.Items;
         int marked = current.MarkedSlot;
@@ -422,7 +488,10 @@ public sealed partial class Shell
     void AddSlot(int i, Rectangle r)
     {
         AddHit(new Hit { Slot = i, Glow = false, Tap = () => current.TapSlot(i), Hold = BagItem(i) != null ? () => current.HoldSlot(i) : null }, r);
-        if (dragging) drops.Add((new Rectangle((int)(r.X * layerScale), (int)(r.Y * layerScale), (int)(r.Width * layerScale), (int)(r.Height * layerScale)), from => MoveItem(from, i)));
+        // Always there, as a quick drag can be over before the next picture. Rows scrolled out of sight don't count.
+        var area = new Rectangle((int)(r.X * layerScale), (int)(r.Y * layerScale), (int)(r.Width * layerScale), (int)(r.Height * layerScale));
+        if (clip is Rectangle c) area = Rectangle.Intersect(area, c);
+        if (area.Width > 0 && area.Height > 0) drops.Add((area, from => MoveItem(from, i)));
     }
 
     /// <summary>A grid of bag slots from one index on, 12 across, filling the width it's given. Returns its height.</summary>

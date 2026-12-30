@@ -15,6 +15,8 @@ public interface ISecondScreen
     int Width { get; }
     int Height { get; }
     void Open();
+    /// <summary>The first picture worth seeing is up. Until then a launcher that has something there keeps showing it.</summary>
+    void Reveal();
     bool TryGetTouch(out TouchPoint touch);
     /// <summary>A buffer that isn't being shown right now, big enough for w x h RGBA pixels.</summary>
     byte[] Borrow(int w, int h);

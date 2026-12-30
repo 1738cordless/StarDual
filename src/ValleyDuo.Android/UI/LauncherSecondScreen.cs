@@ -10,8 +10,9 @@ using ValleyDuo.Services;
 namespace ValleyDuo.UI;
 
 /// <summary>
-/// What the second screen shows while browsing the launcher: the player's own artwork, softly blurred.
-/// It is dismissed before Stardew Valley starts, so the bundled dual-screen mod can take the screen over.
+/// What the second screen shows while browsing the launcher and while the game loads: the player's own artwork, softly
+/// blurred. The launcher and the game are separate processes, so each shows its own copy and they overlap for a moment.
+/// The bundled dual-screen mod then fades in on top of the game's copy.
 /// </summary>
 public sealed class LauncherSecondScreen
 {
@@ -130,6 +131,17 @@ public sealed class LauncherSecondScreen
             _artwork = null;
             _rootBg = null;
             _contentLayer = null;
+        });
+    }
+
+    /// <summary>Fades the artwork away and gives the screen back, for a game that doesn't use it.</summary>
+    public void FadeOut()
+    {
+        _activity.RunOnUiThread(() =>
+        {
+            if (_presentation?.Window?.DecorView is not { } all || !UiMotion.Enabled) { Dismiss(); return; }
+            _presentation.Window.SetBackgroundDrawable(new Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
+            all.Animate()?.Alpha(0f).SetDuration(500).WithEndAction(new Java.Lang.Runnable(Dismiss)).Start();
         });
     }
 

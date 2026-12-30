@@ -30,6 +30,12 @@ public sealed class AndroidScreen : ISecondScreen
     volatile int width, height;
     bool toldNoScreen;
 
+    // The Valley Duo app keeps its artwork on this screen while the game loads and leaves a message to call once this
+    // window has faded in over it. The names are also in the app's GameActivity.cs. Other launchers leave nothing.
+    const string ScreenReady = "ValleyDuo.SecondScreenReady", ScreenFadeMs = "ValleyDuo.SecondScreenFadeMs", ScreenTaken = "ValleyDuo.SecondScreenTaken";
+    readonly Action artworkDone = AppDomain.CurrentDomain.GetData(ScreenReady) as Action;
+    volatile bool revealed;
+
     // Three frames: one on screen, one being copied by Android, one the game is filling.
     sealed class Frame { public byte[] Pixels = Array.Empty<byte>(); public int W, H, For; public Bitmap Bitmap; public BitmapDrawable Drawable; public Java.Nio.ByteBuffer Direct; }
     readonly Frame[] frames = { new(), new(), new() };
@@ -46,6 +52,7 @@ public sealed class AndroidScreen : ISecondScreen
 
     public void Open()
     {
+        AppDomain.CurrentDomain.SetData(ScreenTaken, true);
         activity = Microsoft.Xna.Framework.Game.Activity;
         if (activity == null) { monitor.Log("No Android activity found, so there is no second screen to open.", LogLevel.Warn); return; }
         Microsoft.Xna.Framework.AndroidGameActivity.Paused += (_, _) => { paused = true; OnUi(() => window?.Hide()); };
@@ -105,6 +112,14 @@ public sealed class AndroidScreen : ISecondScreen
                 w.Window.DecorView.DefaultFocusHighlightEnabled = false;
         }
         v.SetScaleType(ImageView.ScaleType.FitXy);
+        // Nothing to see of this window until Reveal, when there is artwork behind it.
+        bool waiting = artworkDone != null && !revealed;
+        if (waiting)
+        {
+            w.Window.SetFormat(Format.Translucent);
+            w.Window.SetBackgroundDrawable(new ColorDrawable(Android.Graphics.Color.Transparent));
+            v.Alpha = 0f;
+        }
         v.SetBackgroundColor(Android.Graphics.Color.Black);
         v.Touch += OnTouch;
         w.SetContentView(v);
@@ -112,6 +127,19 @@ public sealed class AndroidScreen : ISecondScreen
         w.Show();
         window = w; view = v;
         monitor.Log($"Second screen open on display {display.DisplayId}.", LogLevel.Debug);
+    }
+
+    public void Reveal()
+    {
+        if (revealed) return;
+        revealed = true;
+        if (artworkDone == null) return;
+        OnUi(() =>
+        {
+            if (view == null) { artworkDone(); return; }
+            int ms = AppDomain.CurrentDomain.GetData(ScreenFadeMs) is int wanted ? wanted : 0;
+            view.Animate().Alpha(1f).SetDuration(ms).WithEndAction(new Java.Lang.Runnable(() => artworkDone())).Start();
+        });
     }
 
     void OnTouch(object sender, global::Android.Views.View.TouchEventArgs e)
