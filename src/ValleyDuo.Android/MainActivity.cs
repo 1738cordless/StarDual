@@ -233,7 +233,7 @@ public class MainActivity : AppCompatActivity
             {
                 lastTapMs = now;
                 hint.Alpha = 0.7f;
-                hint.Animate()?.Alpha(0f).SetStartDelay(1400).SetDuration(500).Start();
+                UiMotion.FadeOutLater(hint, 1400);
             }
         };
 
@@ -272,7 +272,7 @@ public class MainActivity : AppCompatActivity
         }
 
         // Fade whisper text to 100% pure #000000 black after 2.2s so ZERO OLED pixels stay lit!
-        hint.Animate()?.Alpha(0f).SetStartDelay(2200).SetDuration(600).Start();
+        UiMotion.FadeOutLater(hint, 2200, 600);
     }
 
     public void ExitScreenOffMode()
@@ -674,7 +674,11 @@ public class MainActivity : AppCompatActivity
 
     public void OnHomeSnapshotChanged()
     {
-        if (_currentTab == 0 && !IsFinishing && !IsDestroyed) RefreshCurrentTab(preserveState: true);
+        if (_contentHost == null) return;
+        UiMotion.WhenPageIsStill(_contentHost, () =>
+        {
+            if (_currentTab == 0 && !IsFinishing && !IsDestroyed) RefreshCurrentTab(preserveState: true);
+        });
     }
 
     public void RefreshCurrentTab(bool preserveState = true, string? explicitFocusKey = null)
@@ -689,6 +693,7 @@ public class MainActivity : AppCompatActivity
     private void RenderCurrentTabInternal(bool preserveState, int savedScrollY, string? savedFocusKey)
     {
         if (_contentHost == null) return;
+        int restingScrollY = preserveState && _activeScrollView != null ? UiMotion.RestingY(_activeScrollView) : savedScrollY;
         var theme = ThemeService.Active;
         if (_currentTab == 1 && preserveState && _modsView != null && ReferenceEquals(_modsView.Theme, theme))
         {
@@ -741,7 +746,7 @@ public class MainActivity : AppCompatActivity
         if (preserveState && scrollRef != null)
         {
             scrollRef.ViewTreeObserver?.AddOnPreDrawListener(
-                new PreDrawScrollAndFocusRestorer(scrollRef, decorRef, savedScrollY, savedFocusKey));
+                new PreDrawScrollAndFocusRestorer(scrollRef, decorRef, savedScrollY, restingScrollY, savedFocusKey));
         }
         else
         {
@@ -777,14 +782,15 @@ public class MainActivity : AppCompatActivity
     {
         private readonly ScrollView _scroll;
         private readonly View? _decor;
-        private readonly int _targetY;
+        private readonly int _targetY, _restingY;
         private readonly string? _focusKey;
 
-        public PreDrawScrollAndFocusRestorer(ScrollView scroll, View? decor, int targetY, string? focusKey)
+        public PreDrawScrollAndFocusRestorer(ScrollView scroll, View? decor, int targetY, int restingY, string? focusKey)
         {
             _scroll = scroll;
             _decor = decor;
             _targetY = targetY;
+            _restingY = restingY;
             _focusKey = focusKey;
         }
 
@@ -803,6 +809,9 @@ public class MainActivity : AppCompatActivity
 
                 if (_targetY > 0)
                     _scroll.ScrollTo(0, _targetY);
+                // The old page was still gliding somewhere: carry on from there.
+                if (_restingY != _targetY)
+                    UiMotion.GlideTo(_scroll, _restingY);
             }
             catch { }
 
@@ -917,21 +926,16 @@ public class MainActivity : AppCompatActivity
 
         if (_launching) return;
         _launching = true;
-        if (_shellRoot == null || !UiMotion.Enabled)
-        {
-            StartActivity(intent);
-            return;
-        }
         // Fade to the black that the game's loading screen starts with, so the two run into each other.
-        _shellRoot.Animate()?.Alpha(0f).SetDuration(200).Start();
-        _shellRoot.PostDelayed(() => StartActivity(intent), 200);
+        if (_shellRoot == null) StartActivity(intent);
+        else UiMotion.LeaveForGame(_shellRoot, () => StartActivity(intent));
     }
 
     private void ComeBackFromGame()
     {
         if (!_launching) return;
         _launching = false;
-        _shellRoot?.Animate()?.Alpha(1f).SetDuration(260).Start();
+        if (_shellRoot != null) UiMotion.ComeBackFromGame(_shellRoot);
     }
 
     // ==================== Built-in SteamGridDB Artwork Scraper Modal ====================
@@ -1703,7 +1707,7 @@ public class MainActivity : AppCompatActivity
             var prog = new Progress<SteamDownloadProgress>(st => RunOnUiThread(() =>
             {
                 bar.Indeterminate = st.TotalBytes <= 0;
-                bar.Progress = st.Percent;
+                UiMotion.SetProgress(bar, st.Percent);
                 msgTv.Text = st.StatusMessage;
                 if (st.TotalBytes > 0)
                 {
@@ -1930,7 +1934,7 @@ public class MainActivity : AppCompatActivity
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
                         {
                             bar.Indeterminate = p.TotalBytes <= 1;
-                            bar.Progress = p.Percent;
+                            UiMotion.SetProgress(bar, p.Percent);
                             msgTv.Text = p.Stage;
                             if (p.TotalBytes > 1)
                             {
@@ -2028,7 +2032,7 @@ public class MainActivity : AppCompatActivity
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
                         {
                             bar.Indeterminate = p.Percent <= 0;
-                            bar.Progress = p.Percent;
+                            UiMotion.SetProgress(bar, p.Percent);
                             msgTv.Text = $"Downloading SMAPI... {p.Percent}%";
                         }));
                         await SetupService.InstallSmapiFromOnlineAsync(info, prog, cts.Token);
@@ -2069,7 +2073,7 @@ public class MainActivity : AppCompatActivity
                         var prog = new Progress<UpdateDownloadProgress>(p => RunOnUiThread(() =>
                         {
                             bar.Indeterminate = p.Percent <= 0;
-                            bar.Progress = p.Percent;
+                            UiMotion.SetProgress(bar, p.Percent);
                             msgTv.Text = $"Downloading Essential Pack... {p.Percent}%";
                         }));
                         await SetupService.InstallEssentialPackFromOnlineAsync(info, prog, cts.Token);

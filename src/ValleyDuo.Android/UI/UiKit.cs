@@ -147,7 +147,7 @@ public static class UiKit
 
     public static void AnimateRiseUp(View view, int index, int stepDelayMs = 20, float travelDp = 14f)
     {
-        if (SuppressEntranceAnimations)
+        if (SuppressEntranceAnimations || !UiMotion.Enabled)
         {
             view.Alpha = 1f;
             view.TranslationY = 0f;
@@ -161,7 +161,7 @@ public static class UiKit
             .TranslationY(0f)
             .SetStartDelay(delay)
             .SetDuration(260)
-            .SetInterpolator(new PathInterpolator(0.2f, 0.9f, 0.25f, 1f))
+            .SetInterpolator(UiMotion.Settle)
             .Start();
     }
 
@@ -669,7 +669,7 @@ public static class UiKit
     /// </summary>
     public static ScrollView ScrollContainer(Context ctx, ValleyTheme theme, out LinearLayout content, bool fullBleedTop = false)
     {
-        var scroll = new ScrollView(ctx)
+        var scroll = new GlideScrollView(ctx)
         {
             FillViewport = true,
             SmoothScrollingEnabled = true,
@@ -819,7 +819,7 @@ public static class UiKit
         if (scrollView != null && dir is FocusSearchDirection.Up or FocusSearchDirection.Down)
         {
             int delta = Dp(root.Context!, dir == FocusSearchDirection.Down ? 130 : -130);
-            scrollView.SmoothScrollBy(0, delta);
+            UiMotion.GlideBy(scrollView, delta);
             return true;
         }
 
@@ -859,7 +859,7 @@ public static class UiKit
                 {
                     if (UiMotion.PageStop(target, scrollView) is { } stop)
                     {
-                        scrollView.SmoothScrollTo(0, stop);
+                        UiMotion.GlideTo(scrollView, stop);
                         return;
                     }
                     int margin = Dp(target.Context!, 32);

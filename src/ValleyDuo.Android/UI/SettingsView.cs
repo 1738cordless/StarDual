@@ -151,13 +151,12 @@ public sealed class SettingsView : LinearLayout
     private void Open(int index)
     {
         if (index == _open) return;
+        bool forward = index > _open;
         _open = index;
         StyleTabs();
         FillPane();
         Pane.ScrollTo(0, 0);
-        if (UiKit.SuppressEntranceAnimations || !UiMotion.Enabled) return;
-        _content.Alpha = 0f;
-        _content.Animate()?.Alpha(1f).SetDuration(120).Start();
+        UiMotion.SwapContent(_content, forward, vertical: _wide);
     }
 
     private void FillPane()
@@ -292,6 +291,11 @@ public sealed class SettingsView : LinearLayout
             {
                 cfg.EnableFullscreenCutout = v;
                 _activity.ApplyImmersiveFullscreen();
+            }),
+            Toggle("Reduce animations", "Pages change at once, without sliding, zooming or gliding", cfg.ReduceAnimations, "set:tog_motion", v =>
+            {
+                cfg.ReduceAnimations = v;
+                _activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "set:tog_motion"); // The buttons' press animation is set when they're made.
             }));
     }
 
