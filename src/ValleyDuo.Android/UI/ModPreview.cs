@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Android.Animation;
 using Android.Content;
 using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.Text;
 using Android.Views;
 using Android.Views.Animations;
@@ -18,37 +19,56 @@ using Orientation = Android.Widget.Orientation;
 namespace ValleyDuo.UI;
 
 /// <summary>
-/// The panel that a card grows into: pictures, why the mod won't work (only if it won't), what it needs,
-/// and the full description. Closing shrinks it back into the same card.
+/// One mod, on the whole screen, built like the home screen. The first page is the mod's pictures with its name and
+/// buttons at the bottom left. Going down blurs the picture behind what the mod needs and its full description.
+/// Opening grows the card's cover into the banner, and closing puts it back into the card.
 /// </summary>
 public sealed class ModPreview : FrameLayout
 {
+    private const int MatchParent = ViewGroup.LayoutParams.MatchParent;
+    private const int WrapContent = ViewGroup.LayoutParams.WrapContent;
+    private const int NextPictureMs = 7000;
+
     private readonly ModsView _page;
     private readonly MainActivity _activity;
     private readonly ValleyTheme _theme;
-    private readonly View _scrim;
-    private readonly RevealPanel _panel;
     private readonly Stack<ModEntry> _history = new();
     private readonly CancellationTokenSource _closed = new();
+    private readonly HashSet<int> _askedFor = new();
+    private readonly Color _soft = Color.Argb(215, 255, 255, 255);
 
     private ModEntry _entry;
     private NexusModDetails? _details;
-    private bool _detailsFailed;
-    private bool _closing;
+    private bool _detailsFailed, _closing, _opened;
     private ValueAnimator? _animator;
     private int _shown;
 
-    private RecyclerView _pictures = null!;
-    private PictureAdapter _pictureAdapter = null!;
-    private TextView _counter = null!;
-    private TextView _letter = null!;
-    private ModImageView _standIn = null!;
+    // Behind the page
+    private View _shade = null!;
+    private Banner _banner = null!;
+    private ImageView _lastPicture = null!, _blurredPicture = null!;
+    private ModImageView _picture = null!;
+    private FrameLayout _blurred = null!;
+    // The first page
+    private ScrollView _scroll = null!;
+    private FrameLayout _first = null!;
+    private View _back = null!;
+    private TextView _title = null!, _byline = null!, _summary = null!, _status = null!;
     private LinearLayout _buttons = null!;
-    private ScrollView _reader = null!;
-    private LinearLayout _facts = null!;
-    private LinearLayout _notes = null!;
-    private LinearLayout _description = null!;
-    private int _picture;
+    private RecyclerView _strip = null!;
+    private StripAdapter _stripAdapter = null!;
+    // The second page
+    private LinearLayout _second = null!, _needs = null!, _facts = null!, _description = null!;
+    private int _textWidth;
+    // One whole picture
+    private FrameLayout? _whole;
+    private ModImageView? _wholePicture;
+    private TextView? _wholeCount;
+
+    private List<string> _pictures = new();
+    private int _at;
+    private int _turnId;
+    private bool _pickedPicture;
 
     public ModPreview(ModsView page, ValleyTheme theme, ModEntry entry, ModCard? card) : base(page.Activity)
     {
@@ -56,53 +76,236 @@ public sealed class ModPreview : FrameLayout
         _activity = page.Activity;
         _theme = theme;
         _entry = entry;
-
-        _scrim = new View(_activity) { Alpha = 0f };
-        _scrim.SetBackgroundColor(Color.Argb(theme.IsDark ? 175 : 120, 0, 0, 0));
-        _scrim.Click += (_, _) => Close();
-        _scrim.Focusable = false;
-        AddView(_scrim, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-
-        _panel = new RevealPanel(_activity, theme) { Visibility = ViewStates.Invisible };
-        AddView(_panel, new LayoutParams(10, 10, GravityFlags.Center));
-
-        // The panel's size depends on the page, which has been laid out by the time this runs.
-        page.Post(() =>
-        {
-            if (Handle == IntPtr.Zero || _closing || page.Width == 0) return;
-            bool wide = page.Width > page.Height;
-            int w = Math.Min((int)(page.Width * (wide ? 0.8f : 0.92f)), Dp(wide ? 720 : 480));
-            int h = Math.Min((int)(page.Height * (wide ? 0.82f : 0.8f)), Dp(wide ? 400 : 680));
-            _panel.LayoutParameters = new LayoutParams(w, h, GravityFlags.Center);
-            BuildFrame(wide, w);
-            Fill();
-            _panel.Post(() => Open(card));
-        });
+        Clickable = true; // Taps must not reach the list behind it.
+        Focusable = false;
+        UiKit.DisableSystemFocusWash(this);
+        Build(page.Width, page.Height);
+        Fill();
+        Open(card);
     }
 
     private int Dp(float v) => UiKit.Dp(_activity, v);
+
+    protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
+    {
+        base.OnSizeChanged(w, h, oldw, oldh);
+        if (oldw == 0 || _closing) return;
+        Post(() =>
+        {
+            if (Handle == IntPtr.Zero || _closing) return;
+            _animator?.Cancel();
+            Build(w, h);
+            Fill();
+            _opened = true;
+            FocusStop(_buttons.GetChildAt(0));
+        });
+    }
+
+    // ==================== Frame ====================
+
+    private void Build(int width, int height)
+    {
+        RemoveAllViews();
+        _whole = null;
+        bool wide = width > height;
+        int side = Dp(wide ? 32 : 20);
+
+        _shade = new View(_activity);
+        _shade.SetBackgroundColor(_theme.Parse(_theme.Background));
+        AddView(_shade, new LayoutParams(MatchParent, MatchParent));
+
+        // The picture before this one stays below until the new one has faded in, so the screen is never empty.
+        _banner = new Banner(_activity);
+        _banner.SetBackgroundColor(Color.Rgb(14, 15, 20));
+        _lastPicture = new ImageView(_activity);
+        _lastPicture.SetScaleType(ImageView.ScaleType.CenterCrop);
+        _banner.AddView(_lastPicture, new LayoutParams(MatchParent, MatchParent));
+        _picture = new ModImageView(_activity) { FadeMs = 480 };
+        _picture.SetScaleType(ImageView.ScaleType.CenterCrop);
+        _picture.Loaded = (_, _) => PictureArrived();
+        _picture.Failed = () => TurnLater();
+        _banner.AddView(_picture, new LayoutParams(MatchParent, MatchParent));
+        AddView(_banner, new LayoutParams(MatchParent, MatchParent));
+
+        _blurred = new FrameLayout(_activity) { Focusable = false };
+        _blurredPicture = new ImageView(_activity);
+        _blurredPicture.SetScaleType(ImageView.ScaleType.CenterCrop);
+        _blurredPicture.SetBackgroundColor(Color.Rgb(14, 15, 20));
+        _blurred.AddView(_blurredPicture, new LayoutParams(MatchParent, MatchParent));
+        var dim = new View(_activity);
+        dim.SetBackgroundColor(UiKit.WithAlpha(_theme.Parse(_theme.Background), _theme.IsDark ? 0.74f : 0.84f));
+        _blurred.AddView(dim, new LayoutParams(MatchParent, MatchParent));
+        AddView(_blurred, new LayoutParams(MatchParent, MatchParent));
+
+        _scroll = UiKit.ScrollContainer(_activity, _theme, out var content, fullBleedTop: true);
+        _scroll.SetBackgroundColor(Color.Transparent);
+        AddView(_scroll, new LayoutParams(MatchParent, MatchParent));
+        BuildFirst(wide, width, height, side);
+        content.AddView(_first, new LinearLayout.LayoutParams(MatchParent, height));
+        BuildSecond(wide, width, height, side);
+        content.AddView(_second, new LinearLayout.LayoutParams(MatchParent, WrapContent));
+        content.SetPadding(0, 0, 0, 0);
+
+        // The banner arrives from the card, so it doesn't need the home screen's own entrance as well.
+        bool quiet = UiKit.SuppressEntranceAnimations;
+        UiKit.SuppressEntranceAnimations = true;
+        UiMotion.AttachBackdrop(_scroll, _banner.Zoom, _blurred, _first, height, _second);
+        UiKit.SuppressEntranceAnimations = quiet;
+        _scroll.ScrollChange += (_, e) => { if (e.ScrollY == 0 && e.OldScrollY > 0) TurnLater(); };
+    }
+
+    private void BuildFirst(bool wide, int width, int height, int side)
+    {
+        _first = new FrameLayout(_activity) { Focusable = false };
+        UiKit.DisableSystemFocusWash(_first);
+        _first.SetClipChildren(false);
+
+        // The pictures can have any colour, so the text always sits on a dark corner.
+        var below = new View(_activity) { Background = Fade(GradientDrawable.Orientation.TopBottom!, 0, 225) };
+        _first.AddView(below, new LayoutParams(MatchParent, height * 3 / 4, GravityFlags.Bottom));
+        if (wide)
+        {
+            var beside = new View(_activity) { Background = Fade(GradientDrawable.Orientation.RightLeft!, 0, 150) };
+            _first.AddView(beside, new LayoutParams(width * 3 / 5, MatchParent, GravityFlags.Start));
+        }
+
+        _back = UiKit.IconChipButton(_activity, _theme, UiIconKind.Back, null, Back, overlayGlass: true, focusKey: "mod:back");
+        _back.ContentDescription = "Back to the list";
+        _first.AddView(_back, new LayoutParams(Dp(40), Dp(40), GravityFlags.Top | GravityFlags.Start) { LeftMargin = side, TopMargin = Dp(22) });
+
+        var words = new LinearLayout(_activity) { Orientation = Orientation.Vertical, Focusable = false };
+        words.SetClipChildren(false);
+        words.SetClipToPadding(false);
+        TextView Words(float sp, Color ink, int lines, int gap)
+        {
+            var tv = new TextView(_activity) { TextSize = sp, Ellipsize = TextUtils.TruncateAt.End };
+            tv.SetMaxLines(lines);
+            tv.SetTextColor(ink);
+            words.AddView(tv, new LinearLayout.LayoutParams(wide ? (int)(width * 0.56f) : MatchParent, WrapContent) { BottomMargin = Dp(gap) });
+            return tv;
+        }
+        _byline = Words(12.5f, _soft, 1, 3);
+        _title = Words(wide ? 34f : 27f, Color.White, 2, 6);
+        _title.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
+        _title.SetLineSpacing(0f, 0.95f);
+        _summary = Words(14f, _soft, wide ? 2 : 3, 10);
+        _summary.SetLineSpacing(0f, 1.15f);
+        _status = Words(13.5f, Color.White, 1, 14);
+        _status.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
+        _status.CompoundDrawablePadding = Dp(8);
+
+        _buttons = new LinearLayout(_activity) { Orientation = Orientation.Horizontal, Focusable = false };
+        _buttons.SetClipChildren(false);
+        if (wide) words.AddView(_buttons);
+        else
+        {
+            var row = new HorizontalScrollView(_activity) { HorizontalScrollBarEnabled = false, Focusable = false };
+            row.SetClipChildren(false);
+            row.AddView(_buttons);
+            words.AddView(row);
+        }
+
+        _strip = new RecyclerView(_activity) { HorizontalScrollBarEnabled = false, Focusable = false, HasFixedSize = true };
+        UiKit.DisableSystemFocusWash(_strip);
+        _strip.SetClipToPadding(false);
+        _strip.SetItemAnimator(null);
+        _strip.SetLayoutManager(new StripLayout(_activity));
+        _stripAdapter = new StripAdapter(this);
+        _strip.SetAdapter(_stripAdapter);
+
+        if (wide)
+        {
+            _first.AddView(words, new LayoutParams(WrapContent, WrapContent, GravityFlags.Bottom | GravityFlags.Start) { LeftMargin = side, BottomMargin = Dp(30) });
+            _first.AddView(_strip, new LayoutParams(WrapContent, Dp(64), GravityFlags.Bottom | GravityFlags.End) { RightMargin = side - Dp(4), BottomMargin = Dp(23) });
+        }
+        else
+        {
+            words.AddView(_strip, new LinearLayout.LayoutParams(MatchParent, Dp(64)) { TopMargin = Dp(14) });
+            _first.AddView(words, new LayoutParams(MatchParent, WrapContent, GravityFlags.Bottom) { LeftMargin = side, RightMargin = side, BottomMargin = Dp(24) });
+        }
+    }
+
+    private static GradientDrawable Fade(GradientDrawable.Orientation way, int from, int to)
+        => new(way, new int[] { Color.Argb(from, 6, 7, 10), Color.Argb((from + to) * 2 / 5, 6, 7, 10), Color.Argb(to, 6, 7, 10) });
+
+    private void BuildSecond(bool wide, int width, int height, int side)
+    {
+        _second = new LinearLayout(_activity) { Orientation = Orientation.Vertical, Focusable = false };
+        UiKit.DisableSystemFocusWash(_second);
+        _second.SetClipChildren(false);
+        _second.SetClipToPadding(false);
+        _second.SetPadding(side - Dp(16), Dp(26), side, Dp(48));
+        _second.SetMinimumHeight(height);
+
+        LinearLayout Column()
+        {
+            var column = new LinearLayout(_activity) { Orientation = Orientation.Vertical, Focusable = false };
+            column.SetClipChildren(false);
+            return column;
+        }
+        _needs = Column();
+        _facts = Column();
+        _description = Column();
+        // Takes the focus while someone reads, so that up and down scroll through the text.
+        _description.Focusable = true;
+        _description.DescendantFocusability = DescendantFocusability.BlockDescendants;
+        UiKit.DisableSystemFocusWash(_description);
+        UiKit.SetFocusKey(_description, "mod:text");
+        _description.SetPadding(Dp(16), Dp(18), 0, 0);
+
+        int factsWidth = Dp(168), gap = Dp(40);
+        int column = width - side - (side - Dp(16)) - (wide ? factsWidth + gap : 0);
+        _textWidth = column - Dp(16);
+        if (wide)
+        {
+            var both = new LinearLayout(_activity) { Orientation = Orientation.Horizontal, Focusable = false, BaselineAligned = false };
+            both.SetClipChildren(false);
+            var main = Column();
+            main.AddView(_needs);
+            main.AddView(_description, new LinearLayout.LayoutParams(MatchParent, WrapContent));
+            both.AddView(main, new LinearLayout.LayoutParams(column, WrapContent));
+            both.AddView(_facts, new LinearLayout.LayoutParams(factsWidth, WrapContent) { LeftMargin = gap });
+            _second.AddView(both);
+        }
+        else
+        {
+            _facts.SetPadding(Dp(16), Dp(16), 0, 0);
+            _second.AddView(_needs);
+            _second.AddView(_facts);
+            _second.AddView(_description, new LinearLayout.LayoutParams(MatchParent, WrapContent));
+        }
+    }
 
     // ==================== Opening and closing ====================
 
     private void Open(ModCard? card)
     {
-        if (Handle == IntPtr.Zero || _closing) return;
-        _panel.StartFrom(card);
-        if (card != null) card.Alpha = 0f;
-        _panel.Visibility = ViewStates.Visible;
-        FocusStop(_buttons.GetChildAt(0));
-        Animate(0f, 1f, 300, () =>
+        _shade.Alpha = _scroll.Alpha = 0f;
+        _banner.Visibility = ViewStates.Invisible;
+        // Everything has a size by the time this runs.
+        Post(() =>
         {
-            _panel.Settle();
-            if (card != null) card.Alpha = 1f;
-            _ = LoadDetailsAsync();
+            if (Handle == IntPtr.Zero || _closing) return;
+            _banner.StartFrom(card);
+            if (card != null) card.CoverHidden = true;
+            _banner.Visibility = ViewStates.Visible;
+            FocusStop(_buttons.GetChildAt(0));
+            Animate(0f, 1f, 420, () =>
+            {
+                _opened = true;
+                if (card != null) card.CoverHidden = false;
+                _page.SetCovered(true);
+                _ = LoadDetailsAsync();
+                TurnLater();
+            });
         });
     }
 
     public void Back()
     {
-        if (_history.Count == 0) { Close(); return; }
-        ShowEntry(_history.Pop());
+        if (_closing) return;
+        if (_whole != null) { CloseWhole(); return; }
+        if (_history.Count == 0) Close(); else ShowEntry(_history.Pop());
     }
 
     public void Close()
@@ -110,13 +313,15 @@ public sealed class ModPreview : FrameLayout
         if (_closing) return;
         _closing = true;
         _closed.Cancel();
+        CloseWhole();
+        _page.SetCovered(false);
         var card = _page.FindCard(_entry.Key);
-        _panel.StartFrom(card);
-        if (card != null) card.Alpha = 0f;
-        float from = _animator?.IsRunning == true ? _panel.Progress : 1f;
-        Animate(from, 0f, 220, () =>
+        _banner.StartFrom(card);
+        if (card != null) card.CoverHidden = true;
+        float from = _animator?.IsRunning == true ? _banner.Progress : 1f;
+        Animate(from, 0f, 300, () =>
         {
-            if (card != null) card.Alpha = 1f;
+            if (card != null) card.CoverHidden = false;
             _page.PreviewClosed(this);
         });
     }
@@ -124,235 +329,261 @@ public sealed class ModPreview : FrameLayout
     private void Animate(float from, float to, int ms, Action done)
     {
         _animator?.Cancel();
+        _animator = null;
+        float blurredFrom = _blurred.Alpha;
+        void Show(float p)
+        {
+            _shade.Alpha = p;
+            _banner.Progress = p;
+            // The words are only there while the picture is nearly full size.
+            float words = Math.Clamp(p * 2.5f - 1.5f, 0f, 1f);
+            _scroll.Alpha = words;
+            if (_closing) _blurred.Alpha = blurredFrom * words;
+        }
+        if (!UiMotion.Enabled)
+        {
+            Show(to);
+            done();
+            return;
+        }
+        Show(from);
         var run = _animator = ValueAnimator.OfFloat(from, to)!;
         run.SetDuration(ms);
         run.SetInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
-        run.Update += (_, e) =>
-        {
-            float p = (float)e.Animation!.AnimatedValue!;
-            _scrim.Alpha = p;
-            _panel.Progress = p;
-        };
+        run.Update += (_, e) => Show((float)e.Animation!.AnimatedValue!);
         run.AnimationEnd += (_, _) => { if (_animator == run) done(); };
-        _panel.Progress = from;
         run.Start();
     }
 
     protected override void OnDetachedFromWindow()
     {
         base.OnDetachedFromWindow();
+        _turnId++;
         _closed.Cancel();
         _animator?.Cancel();
     }
 
-    /// <summary>Follows a required mod to its own preview. Back returns to this one.</summary>
+    /// <summary>Follows a needed mod to its own page. Back returns to this one.</summary>
     public void Show(ModEntry entry)
     {
-        if (_buttons == null) return; // Still being built.
+        if (_closing) return;
         _history.Push(_entry);
         ShowEntry(entry);
     }
 
     private void ShowEntry(ModEntry entry)
     {
-        _entry = entry;
+        _entry = new ModEntry { Installed = _page.FindInstalled(entry), Nexus = entry.Nexus };
         _details = null;
         _detailsFailed = false;
-        _picture = 0;
-        _reader.ScrollTo(0, 0);
+        _pickedPicture = false;
+        _pictures = new();
+        _scroll.ScrollTo(0, 0);
         Fill();
         FocusStop(_buttons.GetChildAt(0));
-        _panel.Content.Alpha = 0f;
-        _panel.Content.Animate()?.Alpha(1f).SetDuration(180).Start();
+        UiMotion.FadeIn(_scroll, 260);
         _ = LoadDetailsAsync();
     }
 
     public void InstalledModsChanged()
     {
-        if (_closing || _buttons == null) return;
+        if (_closing) return;
         if (_entry.Installed != null && _page.FindInstalled(_entry) == null && _entry.Nexus == null) { Close(); return; }
         _entry = new ModEntry { Installed = _page.FindInstalled(_entry), Nexus = _entry.Nexus };
+        FillWords();
         FillButtons();
-        FillNotes();
+        FillNeeds();
+        FillFacts();
     }
 
     public void DownloadChanged()
     {
-        if (_closing || _entry.NexusModId is not { } id || _buttons?.GetChildAt(0) is not Button first) return;
-        // Changing the label is enough while it runs. Building the buttons again on every percent would drop focus.
-        if (ModDownloads.ProgressOf(id) is { } text) first.Text = text;
+        if (_closing || _entry.NexusModId is not { } id || UiKit.FindViewByFocusKey(_buttons, "mod:download") is not Button button) return;
+        // Changing the label is enough while it runs. Building the buttons again on every percent would drop the focus.
+        if (ModDownloads.ProgressOf(id) is { } text) button.Text = text;
         else FillButtons();
     }
 
-    // ==================== Layout ====================
+    // ==================== Pictures ====================
 
-    private void BuildFrame(bool wide, int width)
+    private void FillPictures()
     {
-        var frame = _panel.Content;
-        frame.Orientation = wide ? Orientation.Horizontal : Orientation.Vertical;
+        var pictures = _details?.Images.Count > 0 ? _details.Images.ToList()
+            : _entry.Nexus?.PictureUrl is { Length: > 0 } cover ? new List<string> { cover } : new List<string>();
+        bool newMod = _pictures.Count == 0;
+        if (!newMod && pictures.SequenceEqual(_pictures)) return;
+        var current = newMod ? null : _pictures[Math.Min(_at, _pictures.Count - 1)];
+        _pictures = pictures;
+        _at = Math.Max(0, current == null ? 0 : pictures.IndexOf(current));
+        _stripAdapter.NotifyDataSetChanged();
+        _strip.Visibility = pictures.Count > 1 ? ViewStates.Visible : ViewStates.Invisible;
+        if (!newMod && current != null && pictures.Contains(current)) return;
 
-        var left = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
-        int leftWidth = wide ? (int)(width * 0.46f) : width;
-
-        var gallery = new FrameLayout(_activity) { Focusable = true, Clickable = true, ContentDescription = "Pictures" };
-        gallery.DescendantFocusability = DescendantFocusability.BlockDescendants;
-        UiKit.DisableSystemFocusWash(gallery);
-        gallery.SetBackgroundColor(_theme.Parse(_theme.SurfaceElevated));
-        gallery.Foreground = FocusRing(0);
-        gallery.Click += (_, _) => TurnPicture(1, wrap: true);
-        // Until the first full-size picture arrives, show the card's own cover, or a letter when there is none.
-        _letter = new TextView(_activity) { TextSize = 46f, Gravity = GravityFlags.Center };
-        _letter.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        _letter.SetTextColor(UiKit.BlendColors(_theme.Parse(_theme.SurfaceElevated), _theme.Parse(_theme.TextMuted), 0.55f));
-        gallery.AddView(_letter, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        _standIn = new ModImageView(_activity);
-        _standIn.SetScaleType(ImageView.ScaleType.FitCenter);
-        _standIn.Loaded = (_, _) => _letter.Visibility = ViewStates.Invisible;
-        gallery.AddView(_standIn, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        _pictures = new RecyclerView(_activity) { HorizontalScrollBarEnabled = false, Focusable = false };
-        _pictures.SetLayoutManager(new LinearLayoutManager(_activity, LinearLayoutManager.Horizontal, false));
-        _pictures.SetItemAnimator(null);
-        _pictureAdapter = new PictureAdapter(leftWidth, () =>
+        // The card's own cover is already here, so it stands in until the large picture arrives.
+        _picture.Load(null, 0);
+        _lastPicture.SetImageDrawable(null);
+        _blurredPicture.SetImageDrawable(null);
+        if (ModImageView.FromMemory(ModCard.CoverUrl(_entry.Nexus), _page.CoverWidth) is { } small)
         {
-            _letter.Visibility = ViewStates.Invisible;
-            _standIn.Visibility = ViewStates.Invisible;
-        });
-        _pictures.SetAdapter(_pictureAdapter);
-        new PagerSnapHelper().AttachToRecyclerView(_pictures);
-        _pictures.AddOnScrollListener(new PageListener(this));
-        gallery.AddView(_pictures, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-        _counter = UiKit.Pill(_activity, "", Color.Argb(190, 10, 12, 16), Color.White);
-        gallery.AddView(_counter, new LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Bottom | GravityFlags.End) { RightMargin = Dp(10), BottomMargin = Dp(10) });
-
-        _facts = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
-        _facts.SetGravity(GravityFlags.CenterVertical);
-        _facts.SetPadding(Dp(16), Dp(10), Dp(16), Dp(2));
-
-        _buttons = new LinearLayout(_activity) { Orientation = wide ? Orientation.Vertical : Orientation.Horizontal };
-        _buttons.SetPadding(Dp(14), Dp(8), Dp(14), Dp(14));
-
-        _reader = new ScrollView(_activity)
-        {
-            VerticalScrollBarEnabled = false,
-            VerticalFadingEdgeEnabled = true,
-            Focusable = true,
-            DescendantFocusability = DescendantFocusability.AfterDescendants,
-            OverScrollMode = OverScrollMode.Never
-        };
-        UiKit.DisableSystemFocusWash(_reader);
-        _reader.SetFadingEdgeLength(Dp(28));
-        var text = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
-        text.SetPadding(Dp(18), Dp(18), Dp(18), Dp(28));
-        _reader.AddView(text);
-        _notes = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
-        _description = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
-        text.AddView(_notes);
-        text.AddView(_description);
-
-        if (wide)
-        {
-            left.AddView(gallery, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
-            left.AddView(_facts);
-            left.AddView(_buttons);
-            frame.AddView(left, new LinearLayout.LayoutParams(leftWidth, ViewGroup.LayoutParams.MatchParent));
-            frame.AddView(_reader, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MatchParent, 1f));
+            _lastPicture.SetImageBitmap(small);
+            _ = BlurAsync(small);
         }
-        else
-        {
-            frame.AddView(gallery, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, width * 9 / 16));
-            frame.AddView(_facts);
-            frame.AddView(_reader, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
-            frame.AddView(_buttons);
-        }
-        _gallery = gallery;
-        _wide = wide;
+        else if (pictures.Count == 0) _lastPicture.SetImageDrawable(HomeArt.Blurred(_activity));
+        if (pictures.Count == 0) _blurredPicture.SetImageDrawable(HomeArt.Blurred(_activity));
+        else _picture.Load(pictures[_at], Math.Max(_page.Width, _page.Height));
     }
 
-    private View _gallery = null!;
-    private bool _wide;
-
-    private Android.Graphics.Drawables.Drawable FocusRing(float radius)
+    private void PictureArrived()
     {
-        var ring = new Android.Graphics.Drawables.StateListDrawable();
-        ring.AddState(new[] { Android.Resource.Attribute.StateFocused }, UiKit.RoundedBox(Color.Transparent, Dp(radius), _theme.Parse(_theme.Primary), Dp(2.5f)));
-        ring.AddState(Array.Empty<int>(), new Android.Graphics.Drawables.ColorDrawable(Color.Transparent));
-        return ring;
+        if (_picture.Picture is { } bitmap) _ = BlurAsync(bitmap);
+        TurnLater();
     }
 
-    // ==================== Content ====================
+    private async Task BlurAsync(Bitmap picture)
+    {
+        int at = _at;
+        var entry = _entry.Key;
+        try
+        {
+            var soft = await Task.Run(() => HomeArt.BlurredCopy(picture));
+            if (Handle == IntPtr.Zero || _closing || at != _at || entry != _entry.Key) return;
+            var drawable = new BitmapDrawable(_activity.Resources, soft);
+            drawable.SetFilterBitmap(true);
+            _blurredPicture.SetImageDrawable(drawable);
+        }
+        catch (Exception ex) { Android.Util.Log.Info("ValleyDuo.Mods", $"No blurred picture: {ex.Message}"); }
+    }
+
+    /// <summary>L1 and R1, and the strip of small pictures.</summary>
+    public void TurnPicture(int by) => ShowPicture(_at + by, picked: true);
+
+    private void ShowPicture(int index, bool picked)
+    {
+        if (picked) _pickedPicture = true;
+        if (_closing || index < 0 || index >= _pictures.Count || index == _at) return;
+        int before = _at;
+        _at = index;
+        if (_picture.Drawable is { } old && _picture.Alpha > 0.5f) _lastPicture.SetImageDrawable(old);
+        _picture.Load(_pictures[index], Math.Max(_page.Width, _page.Height));
+        _stripAdapter.Mark(before);
+        _stripAdapter.Mark(index);
+        if (UiMotion.Enabled) _strip.SmoothScrollToPosition(index); else _strip.ScrollToPosition(index);
+        ShowWholePicture();
+    }
+
+    /// <summary>The banner goes through the pictures by itself, once, until the person picks one.</summary>
+    private void TurnLater()
+    {
+        int id = ++_turnId;
+        PostDelayed(() =>
+        {
+            if (id != _turnId || Handle == IntPtr.Zero || _closing || _pickedPicture || !UiMotion.Enabled || _whole != null) return;
+            if (!_opened || _scroll.ScrollY > 0 || !HasWindowFocus || _at >= _pictures.Count - 1) return;
+            ShowPicture(_at + 1, picked: false);
+        }, NextPictureMs);
+    }
+
+    // ---- One whole picture, because the banner cuts off its edges
+
+    private void OpenWhole()
+    {
+        if (_whole != null || _pictures.Count == 0) return;
+        _pickedPicture = true;
+        _whole = new FrameLayout(_activity) { Focusable = true, Clickable = true, ContentDescription = "Picture. Press B to go back" };
+        UiKit.DisableSystemFocusWash(_whole);
+        _whole.SetBackgroundColor(Color.Argb(245, 6, 7, 10));
+        _whole.Click += (_, _) => CloseWhole();
+        _wholePicture = new ModImageView(_activity);
+        _wholePicture.SetScaleType(ImageView.ScaleType.FitCenter);
+        _whole.AddView(_wholePicture, new LayoutParams(MatchParent, MatchParent));
+        _wholeCount = UiKit.Pill(_activity, "", Color.Argb(170, 6, 7, 10), Color.White);
+        _whole.AddView(_wholeCount, new LayoutParams(WrapContent, WrapContent, GravityFlags.Bottom | GravityFlags.CenterHorizontal) { BottomMargin = Dp(14) });
+        AddView(_whole, new LayoutParams(MatchParent, MatchParent));
+        ShowWholePicture();
+        UiKit.FocusAndScrollIntoView(_whole, null);
+        UiMotion.FadeIn(_whole, 160);
+    }
+
+    private void ShowWholePicture()
+    {
+        if (_whole == null) return;
+        _wholePicture!.Load(_pictures[_at], Math.Max(_page.Width, _page.Height));
+        _wholeCount!.Text = $"{_at + 1} / {_pictures.Count}";
+        _wholeCount.Visibility = _pictures.Count > 1 ? ViewStates.Visible : ViewStates.Gone;
+    }
+
+    private void CloseWhole()
+    {
+        if (_whole is not { } whole) return;
+        _whole = null;
+        if (!_closing) FocusStrip(_at);
+        RemoveView(whole);
+    }
+
+    // ==================== First page ====================
 
     private void Fill()
     {
-        var pictures = _details?.Images.Count > 0 ? _details.Images
-            : _entry.Nexus?.PictureUrl is { Length: > 0 } cover ? new List<string> { cover } : new List<string>();
-        if (_pictureAdapter.Show(pictures, _entry.Name))
-        {
-            _letter.Text = _entry.Name.Length > 0 ? _entry.Name[..1].ToUpperInvariant() : "";
-            _letter.Visibility = _standIn.Visibility = ViewStates.Visible;
-            _standIn.Load(ModCard.CoverUrl(_entry.Nexus), _page.CoverWidth);
-        }
-        _pictures.ScrollToPosition(Math.Min(_picture, Math.Max(0, pictures.Count - 1)));
-        UpdateCounter();
-        FillFacts();
+        FillPictures();
+        FillWords();
         FillButtons();
-        FillNotes();
+        FillNeeds();
+        FillFacts();
         FillDescription();
     }
 
-    private void FillFacts()
+    private void FillWords()
     {
-        _facts.RemoveAllViews();
-        void Fact(UiIconKind? icon, string text)
-        {
-            var tv = UiKit.BodyText(_activity, _theme, text, 11.5f);
-            tv.SetSingleLine(true);
-            if (icon != null)
-            {
-                tv.SetCompoundDrawables(UiIcons.Create(_activity, icon.Value, _theme.Parse(_theme.TextSecondary), 13), null, null, null);
-                tv.CompoundDrawablePadding = Dp(5);
-            }
-            tv.SetPadding(0, 0, Dp(14), 0);
-            _facts.AddView(tv);
-        }
         var nexus = _entry.Nexus;
-        if (nexus?.Downloads > 0) Fact(UiIconKind.Download, ModCard.FormatCount(nexus.Downloads));
-        if (nexus?.Endorsements > 0) Fact(UiIconKind.Heart, ModCard.FormatCount(nexus.Endorsements));
-        if (nexus?.UpdatedAt is { } updated) Fact(null, $"Updated {updated.ToLocalTime():MMM yyyy}");
-        _facts.Visibility = _facts.ChildCount > 0 ? ViewStates.Visible : ViewStates.Gone;
+        _title.Text = _entry.Name;
+        _byline.Text = string.Join("     ", new[] { nexus?.Category ?? "", _entry.Author.Length > 0 ? $"by {_entry.Author}" : "" }.Where(s => s.Length > 0));
+        _byline.Visibility = _byline.Text!.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
+        _summary.Text = ShortText;
+        _summary.Visibility = ShortText.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
+
+        // The one thing to know before pressing a button.
+        var needs = Needs();
+        var problem = Problems(needs).FirstOrDefault();
+        bool blocked = needs.Any(n => n.Blocks);
+        var (icon, colour, text) = problem != null ? (UiIconKind.Warning, Color.Rgb(255, 138, 122), problem.Title)
+            : blocked ? (UiIconKind.Link, Color.Rgb(255, 205, 120), ModNeeds.Headline(needs))
+            : _entry.Installed is { IsEnabled: false } ? (UiIconKind.Power, _soft, "Installed, but turned off")
+            : _entry.Installed != null ? (UiIconKind.Check, Color.Rgb(150, 220, 160), "Installed and ready to play")
+            : (UiIconKind.Check, Color.Rgb(150, 220, 160), ModNeeds.Headline(needs));
+        _status.Text = text;
+        _status.SetTextColor(colour);
+        _status.SetCompoundDrawables(UiIcons.Create(_activity, icon, colour, 17), null, null, null);
     }
+
+    private string ShortText => (_entry.Nexus?.Summary is { Length: > 0 } s ? s : _entry.Installed?.Description ?? "").Trim();
 
     private void FillButtons()
     {
         int focused = Enumerable.Range(0, _buttons.ChildCount).FirstOrDefault(i => _buttons.GetChildAt(i)!.IsFocused, -1);
         _buttons.RemoveAllViews();
         var mod = _entry.Installed;
-        var row = _buttons;
 
-        void Add(string text, Action onClick, bool primary = false, bool danger = false)
+        void Add(string key, string text, UiIconKind icon, Action onClick)
         {
-            var button = primary ? UiKit.PrimaryButton(_activity, _theme, text, onClick) : UiKit.SecondaryButton(_activity, _theme, text, onClick, danger);
+            bool main = _buttons.ChildCount == 0;
+            var button = main
+                ? UiKit.PrimaryButton(_activity, _theme, text, onClick, icon, "mod:" + key, onArt: true)
+                : UiKit.ArtButton(_activity, _theme, text, onClick, icon, "mod:" + key);
             button.SetSingleLine(true);
-            var lp = _wide
-                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(40)) { TopMargin = row.ChildCount > 0 ? Dp(7) : 0 }
-                : new LinearLayout.LayoutParams(0, Dp(42), 1f) { LeftMargin = row.ChildCount > 0 ? Dp(8) : 0 };
-            row.AddView(button, lp);
+            _buttons.AddView(button, new LinearLayout.LayoutParams(WrapContent, Dp(46)) { LeftMargin = main ? 0 : Dp(10) });
         }
 
         bool update = mod != null && !string.IsNullOrEmpty(mod.AvailableUpdateVersion);
         if (_entry.NexusModId is { } id && (mod == null || update))
         {
-            var progress = ModDownloads.ProgressOf(id);
-            Add(progress ?? (update ? $"Update to {mod!.AvailableUpdateVersion}" : "Download"),
-                () => { if (ModDownloads.ProgressOf(id) == null) ModDownloads.Choose(_page, id, _entry.Name); }, primary: true);
+            Add("download", ModDownloads.ProgressOf(id) ?? (update ? $"Update to {mod!.AvailableUpdateVersion}" : "Download"), UiIconKind.Download,
+                () => { if (ModDownloads.ProgressOf(id) == null) ModDownloads.Choose(_page, id, _entry.Name); });
         }
-        if (mod != null)
-        {
-            bool bundled = mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase);
-            Add(mod.IsEnabled ? "Turn off" : "Turn on", () => _page.Toggle(mod), primary: !update);
-            if (!bundled) Add("Remove", () => ConfirmRemove(mod), danger: true);
-        }
-        if (_entry.NexusModId is { } page && (mod == null || !_wide || !update))
-            Add("View on Nexus", () => _activity.OpenExternalUrl($"https://www.nexusmods.com/stardewvalley/mods/{page}"));
+        if (mod != null) Add("toggle", mod.IsEnabled ? "Turn off" : "Turn on", UiIconKind.Power, () => _page.Toggle(mod));
+        if (_entry.NexusModId is { } page)
+            Add("nexus", "View on Nexus", UiIconKind.Link, () => _activity.OpenExternalUrl($"https://www.nexusmods.com/stardewvalley/mods/{page}"));
+        if (mod != null && !mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase))
+            Add("remove", "Remove", UiIconKind.Trash, () => ConfirmRemove(mod));
 
         if (focused >= 0) FocusStop(_buttons.GetChildAt(Math.Min(focused, _buttons.ChildCount - 1)));
     }
@@ -365,211 +596,254 @@ public sealed class ModPreview : FrameLayout
             _page.Reload();
         }, danger: true);
 
-    private void FillNotes()
+    // ==================== What it needs ====================
+
+    private List<ModNeed> Needs()
     {
-        var focusedKey = UiKit.GetFocusKey(FindFocus());
-        _notes.RemoveAllViews();
-        var mod = _entry.Installed;
-        var nexus = _entry.Nexus;
-
-        var title = UiKit.TitleText(_activity, _theme, _entry.Name, 18f);
-        _notes.AddView(title);
-        var line = string.Join("   ", new[]
-        {
-            _entry.Author.Length > 0 ? $"by {_entry.Author}" : "",
-            (mod?.Version ?? nexus?.Version) is { Length: > 0 } v ? $"v{v}" : "",
-            nexus?.Category ?? ""
-        }.Where(s => s.Length > 0));
-        var sub = UiKit.BodyText(_activity, _theme, line, 12f, muted: true);
-        sub.SetPadding(0, Dp(3), 0, Dp(10));
-        _notes.AddView(sub);
-
-        var problems = mod?.Problems.ToList() ?? new List<ModProblem>();
-        var requirements = Requirements();
-        if (mod == null && nexus != null)
-        {
-            if (NexusCatalog.FindKnownProblem(nexus, ModManagerService.KnownStatuses) is { } known) problems.Add(known);
-            foreach (var r in requirements.Where(r => r.Installed?.Problems.Count > 0))
-                problems.Add(new ModProblem($"Needs {r.Name}, which won't load", $"Your copy of {r.Name} has a problem of its own: {r.Installed!.Problems[0].Detail}"));
-        }
-        foreach (var problem in problems) _notes.AddView(ProblemBox(problem));
-
-        if (nexus?.UpdatedAt is { } updated && updated < NexusCatalog.Game16Release && problems.Count == 0)
-            _notes.AddView(Quiet($"Last updated {updated:MMMM yyyy}, before Stardew Valley 1.6, so it may not work with your game."));
-
-        if (requirements.Count > 0)
-        {
-            int missing = requirements.Count(r => !r.Met);
-            var heading = UiKit.TitleText(_activity, _theme, missing == 0 ? "Needs these mods" : $"Needs these mods ({missing} missing or off)", 13f);
-            heading.SetPadding(0, Dp(6), 0, Dp(6));
-            _notes.AddView(heading);
-            foreach (var r in requirements) _notes.AddView(RequirementRow(r));
-        }
-        if (focusedKey != null && UiKit.FindViewByFocusKey(_notes, focusedKey) is { } again) FocusStop(again);
+        var onNexus = _details?.Requirements ?? _entry.Nexus?.Requirements ?? new();
+        return _entry.Installed is { } mod
+            ? ModNeeds.FromInstalled(mod, onNexus, _page.Installed)
+            : ModNeeds.FromNexus(onNexus, _page.Installed);
     }
 
-    private sealed record Need(string Name, string State, bool Met, int? NexusModId, InstalledModInfo? Installed);
-
-    private List<Need> Requirements()
+    private List<ModProblem> Problems(List<ModNeed> needs)
     {
-        if (_entry.Installed is { } mod)
-            return mod.Requirements.Select(r => new Need(r.Name, r.State switch
-            {
-                RequirementState.Missing => "Not installed",
-                RequirementState.TurnedOff => "Turned off",
-                RequirementState.TooOld => $"Update needed: {r.MinimumVersion} or newer",
-                _ => "Installed"
-            }, r.IsMet, r.NexusModId ?? NexusIdFor(r.Name), null)).ToList();
-
-        return (_details?.Requirements ?? _entry.Nexus?.Requirements ?? new()).Select(r =>
-        {
-            var have = r.ModId is { } id ? _page.FindInstalled(id) : null;
-            var state = have == null ? (r.ModId == null ? "Outside Nexus" : "Not installed") : have.IsEnabled ? "Installed" : "Turned off";
-            return new Need(r.Name, r.Notes.Length > 0 ? $"{state}. {r.Notes}" : state, have?.IsEnabled == true, r.ModId, have);
-        }).ToList();
+        if (_entry.Installed is { } mod) return mod.Problems.ToList();
+        var problems = new List<ModProblem>();
+        if (_entry.Nexus is { } nexus && NexusCatalog.FindKnownProblem(nexus, ModManagerService.KnownStatuses) is { } known) problems.Add(known);
+        foreach (var need in needs.Where(n => !n.Optional && n.Installed?.Problems.Count > 0))
+            problems.Add(new ModProblem($"Needs {need.Name}, which won't load", $"Your copy of {need.Name} has a problem of its own. {need.Installed!.Problems[0].Detail}"));
+        return problems;
     }
 
-    /// <summary>Manifests name required mods by an internal ID, so use the Nexus page's own list to find where to get them.</summary>
-    private int? NexusIdFor(string name)
-        => (_details?.Requirements ?? _entry.Nexus?.Requirements)?.FirstOrDefault(r => Plain(r.Name) == Plain(name))?.ModId;
+    private void FillNeeds()
+    {
+        var focusedKey = FindFocus() is { } f && ReferenceEquals(f.Parent, _needs) ? UiKit.GetFocusKey(f) : null;
+        _needs.RemoveAllViews();
+        var needs = Needs();
+        var problems = Problems(needs);
+        foreach (var problem in problems) _needs.AddView(ProblemBox(problem));
 
-    private static string Plain(string s) => new(s.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        var required = needs.Where(n => !n.Optional).ToList();
+        var optional = needs.Where(n => n.Optional).ToList();
+        AddHeading("What it needs", required.Count == 0 ? "Nothing else. This mod works on its own."
+            : required.All(n => !n.Blocks) ? "You have everything it needs."
+            : required.Count(n => n.Blocks) == 1 ? "This mod won't work until you sort out the one marked below."
+            : "This mod won't work until you sort out the ones marked below.");
+        foreach (var need in required) _needs.AddView(NeedRow(need));
+        if (optional.Count > 0)
+        {
+            AddHeading("Nice to have", "It works without these. The author suggests them as extras.");
+            foreach (var need in optional) _needs.AddView(NeedRow(need));
+        }
+        if (_entry.Nexus?.UpdatedAt is { } updated && updated < NexusCatalog.Game16Release && problems.Count == 0)
+            AddHeading("Older mod", $"Last updated {updated:MMMM yyyy}, before Stardew Valley 1.6, so it may not work with your game.");
+
+        if (focusedKey != null) FocusStop(UiKit.FindViewByFocusKey(_needs, focusedKey) ?? Children(_needs).FirstOrDefault(v => v.Focusable) ?? _description);
+        _ = FindCoversAsync(needs.Select(n => n.NexusModId).OfType<int>().ToList());
+    }
+
+    private void AddHeading(string title, string line)
+    {
+        var heading = UiKit.TitleText(_activity, _theme, title, 20f);
+        heading.SetPadding(Dp(16), _needs.ChildCount > 0 ? Dp(16) : 0, 0, 0);
+        _needs.AddView(heading);
+        var under = UiKit.BodyText(_activity, _theme, line, 13.5f);
+        under.SetPadding(Dp(16), Dp(3), 0, Dp(8));
+        _needs.AddView(under);
+    }
+
+    /// <summary>Loads the covers of needed mods that aren't in the list yet, and then fills the rows once more.</summary>
+    private async Task FindCoversAsync(List<int> ids)
+    {
+        ids = ids.Where(id => _page.InfoFor(id) == null && _askedFor.Add(id)).ToList();
+        if (ids.Count == 0) return;
+        await _page.FetchInfoAsync(ids);
+        if (Handle != IntPtr.Zero && !_closing && ids.Any(id => _page.InfoFor(id) != null)) FillNeeds();
+    }
+
+    private View NeedRow(ModNeed need)
+    {
+        var row = new LinearLayout(_activity) { Orientation = Orientation.Horizontal, Focusable = true, Clickable = true, DescendantFocusability = DescendantFocusability.BlockDescendants };
+        UiKit.DisableSystemFocusWash(row);
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPadding(Dp(16), Dp(8), Dp(16), Dp(8));
+        row.Background = UiKit.RowBox(_activity, _theme);
+        UiKit.SetFocusKey(row, "need:" + need.Name);
+
+        var cover = new FrameLayout(_activity) { Background = UiKit.RoundedBox(UiKit.Glass(_theme, 0.10f), Dp(8)), ClipToOutline = true };
+        var icon = UiKit.Icon(_activity, UiIconKind.Mods, UiKit.Glass(_theme, 0.45f), 20);
+        cover.AddView(icon, new LayoutParams(Dp(20), Dp(20), GravityFlags.Center));
+        var picture = new ModImageView(_activity);
+        picture.SetScaleType(ImageView.ScaleType.CenterCrop);
+        picture.Loaded = (_, _) => icon.Visibility = ViewStates.Invisible;
+        cover.AddView(picture, new LayoutParams(MatchParent, MatchParent));
+        row.AddView(cover, new LinearLayout.LayoutParams(Dp(76), Dp(43)) { RightMargin = Dp(14) });
+        if (need.NexusModId is { } id && _page.InfoFor(id) is { } info) picture.Load(ModCard.CoverUrl(info), Dp(76));
+
+        var words = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
+        words.AddView(OneLine(UiKit.TitleText(_activity, _theme, need.Name, 15f)));
+        var state = UiKit.BodyText(_activity, _theme, need.Explanation, 12.5f);
+        if (need.Blocks) state.SetTextColor(_theme.Parse(_theme.Warning));
+        words.AddView(state);
+        if (need.Note.Length > 0)
+        {
+            var note = UiKit.BodyText(_activity, _theme, $"The author says: {need.Note}", 12.5f, muted: true);
+            note.SetMaxLines(2);
+            note.Ellipsize = TextUtils.TruncateAt.End;
+            words.AddView(note);
+        }
+        row.AddView(words, new LinearLayout.LayoutParams(0, WrapContent, 1f));
+
+        if (need.State == NeedState.Ready)
+            row.AddView(UiKit.Icon(_activity, UiIconKind.Check, _theme.Parse(_theme.Success), 20), new LinearLayout.LayoutParams(Dp(20), Dp(20)) { LeftMargin = Dp(14), RightMargin = Dp(6) });
+        else
+        {
+            var action = UiKit.TitleText(_activity, _theme, need.Action, 13f);
+            action.SetPadding(Dp(16), Dp(7), Dp(16), Dp(7));
+            action.Background = UiKit.RoundedBox(UiKit.ButtonFill(_theme), 999f);
+            row.AddView(action, new LinearLayout.LayoutParams(WrapContent, WrapContent) { LeftMargin = Dp(14) });
+        }
+
+        row.ContentDescription = string.Join(". ", new[] { need.Name, need.Explanation, need.Action }.Where(s => s.Length > 0));
+        row.Click += (_, _) => Pick(need);
+        row.LayoutParameters = new LinearLayout.LayoutParams(MatchParent, WrapContent) { BottomMargin = Dp(2) };
+        return row;
+    }
+
+    private void Pick(ModNeed need)
+    {
+        if (need is { State: NeedState.TurnedOff, Installed: { } off }) _page.Toggle(off);
+        else if (need.NexusModId is { } id) _page.OpenNexusMod(id);
+        else if (need.Installed is { } have) Show(_page.EntryFor(have));
+        else if (Uri.TryCreate(need.Url, UriKind.Absolute, out var link) && link.Scheme is "https" or "http") _activity.OpenExternalUrl(need.Url);
+        else _activity.OpenExternalUrl("https://www.nexusmods.com/games/stardewvalley/search?keyword=" + Uri.EscapeDataString(need.Name));
+    }
 
     private View ProblemBox(ModProblem problem)
     {
         var danger = _theme.Parse(_theme.Danger);
         var box = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
-        box.SetPadding(Dp(12), Dp(11), Dp(12), Dp(11));
-        box.Background = UiKit.RoundedBox(UiKit.BlendColors(_theme.Parse(_theme.Surface), danger, 0.13f), Dp(UiKit.Corner));
-        var icon = new ImageView(_activity);
-        icon.SetImageDrawable(UiIcons.Create(_activity, UiIconKind.Warning, danger, 16));
-        box.AddView(icon, new LinearLayout.LayoutParams(Dp(16), Dp(16)) { RightMargin = Dp(10), TopMargin = Dp(1) });
+        box.SetPadding(Dp(16), Dp(13), Dp(16), Dp(13));
+        box.Background = UiKit.RoundedBox(UiKit.WithAlpha(danger, 0.16f), Dp(UiKit.Corner));
+        box.AddView(UiKit.Icon(_activity, UiIconKind.Warning, danger, 20), new LinearLayout.LayoutParams(Dp(20), Dp(20)) { RightMargin = Dp(12), TopMargin = Dp(1) });
         var words = new LinearLayout(_activity) { Orientation = Orientation.Vertical };
-        words.AddView(UiKit.TitleText(_activity, _theme, problem.Title, 13f));
-        var why = UiKit.BodyText(_activity, _theme, problem.Detail, 12.5f);
+        words.AddView(UiKit.TitleText(_activity, _theme, problem.Title, 15f));
+        var why = UiKit.BodyText(_activity, _theme, problem.Detail, 13f);
         why.SetPadding(0, Dp(3), 0, 0);
         words.AddView(why);
-        box.AddView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-        box.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = Dp(8) };
+        box.AddView(words, new LinearLayout.LayoutParams(0, WrapContent, 1f));
+        box.LayoutParameters = new LinearLayout.LayoutParams(MatchParent, WrapContent) { BottomMargin = Dp(12) };
         return box;
     }
 
-    private View RequirementRow(Need need)
+    private static TextView OneLine(TextView tv)
     {
-        var row = new LinearLayout(_activity) { Orientation = Orientation.Horizontal };
-        row.SetGravity(GravityFlags.CenterVertical);
-        row.SetPadding(Dp(12), Dp(9), Dp(12), Dp(9));
-        var fill = _theme.Parse(_theme.SurfaceElevated);
-        var primary = _theme.Parse(_theme.Primary);
-        row.Background = UiKit.FocusableStateBox(fill, UiKit.BlendColors(fill, primary, 0.1f), Color.Transparent, primary, Dp(UiKit.Corner), 0, Dp(2.2f), Color.Transparent);
-        var name = UiKit.TitleText(_activity, _theme, need.Name, 12.5f);
-        row.AddView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-        var state = UiKit.BodyText(_activity, _theme, need.State, 11.5f);
-        state.SetTextColor(_theme.Parse(need.Met ? _theme.Success : _theme.Warning));
-        state.SetPadding(Dp(10), 0, 0, 0);
-        state.SetMaxWidth(Dp(170));
-        row.AddView(state);
-
-        row.Focusable = row.Clickable = true;
-        UiKit.DisableSystemFocusWash(row);
-        UiKit.SetFocusKey(row, "need:" + need.Name);
-        row.Click += (_, _) =>
-        {
-            if (need.NexusModId is { } id) _page.OpenNexusMod(id);
-            else if (_page.FindInstalled(new ModEntry { Installed = need.Installed }) is { } have) Show(_page.EntryFor(have));
-            else _activity.OpenExternalUrl("https://www.nexusmods.com/games/stardewvalley/search?keyword=" + Uri.EscapeDataString(need.Name));
-        };
-        row.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = Dp(6) };
-        return row;
+        tv.SetSingleLine(true);
+        tv.Ellipsize = TextUtils.TruncateAt.End;
+        return tv;
     }
 
-    private TextView Quiet(string text)
+    // ==================== About ====================
+
+    private void FillFacts()
     {
-        var tv = UiKit.BodyText(_activity, _theme, text, 12.5f, muted: true);
-        tv.SetPadding(0, Dp(4), 0, Dp(8));
-        return tv;
+        _facts.RemoveAllViews();
+        void Fact(string name, string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            var label = UiKit.BodyText(_activity, _theme, name, 12f, muted: true);
+            label.SetPadding(0, _facts.ChildCount > 0 ? Dp(13) : Dp(3), 0, Dp(1));
+            _facts.AddView(label);
+            _facts.AddView(UiKit.TitleText(_activity, _theme, value, 14.5f));
+        }
+        var (mod, nexus) = (_entry.Installed, _entry.Nexus);
+        Fact("Made by", _entry.Author);
+        Fact("Type", nexus?.Category);
+        Fact("Your version", mod?.Version);
+        Fact(mod == null ? "Version" : "On Nexus", nexus?.Version);
+        if (nexus?.UpdatedAt is { } updated) Fact("Last updated", $"{updated.ToLocalTime():d MMMM yyyy}");
+        if (nexus?.Downloads > 0) Fact("Downloads", $"{nexus.Downloads:N0}");
+        if (nexus?.Endorsements > 0) Fact("Likes", $"{nexus.Endorsements:N0}");
     }
 
     private void FillDescription()
     {
-        _shown++;
+        int shown = ++_shown;
         _description.RemoveAllViews();
-        var shortText = _entry.Nexus?.Summary is { Length: > 0 } s ? s : _entry.Installed?.Description ?? "";
+        var heading = UiKit.TitleText(_activity, _theme, "About this mod", 20f);
+        heading.SetPadding(0, 0, 0, Dp(8));
+        _description.AddView(heading);
         if (_details == null)
         {
-            if (shortText.Length > 0) _description.AddView(Paragraph(shortText));
+            if (ShortText.Length > 0) _description.AddView(Paragraph(ShortText));
             if (_entry.NexusModId != null)
-                _description.AddView(Quiet(_detailsFailed ? "Couldn't load the full description. Check your internet connection and open this mod again." : "Loading the full description..."));
+                _description.AddView(UiKit.BodyText(_activity, _theme,
+                    _detailsFailed ? "Couldn't load the full description. Check your internet connection and open this mod again." : "Loading the full description...", 13f, muted: true));
             return;
         }
 
-        int shown = _shown;
-        _ = Task.Run(() => ModDescription.Parse(_details.Description)
+        var source = _details.Description;
+        _ = Task.Run(() => ModDescription.Parse(source)
             .Select(b => (Block: b, Text: b.Kind == DescriptionBlockKind.Text ? Html.FromHtml(b.Content, FromHtmlOptions.ModeCompact) : null)).ToList())
             .ContinueWith(t => _activity.RunOnUiThread(() =>
             {
                 if (shown != _shown || Handle == IntPtr.Zero || _closing) return;
-                _description.RemoveAllViews();
-                if (t.IsFaulted || t.Result.Count == 0) { _description.AddView(Paragraph(shortText)); return; }
+                while (_description.ChildCount > 1) _description.RemoveViewAt(1);
+                if (t.IsFaulted || t.Result.Count == 0) { _description.AddView(Paragraph(ShortText)); return; }
                 foreach (var (block, text) in t.Result)
                 {
                     if (block.Kind == DescriptionBlockKind.Text) _description.AddView(Paragraph(text));
-                    else if (block.Kind == DescriptionBlockKind.Divider)
-                    {
-                        var rule = new View(_activity);
-                        rule.SetBackgroundColor(_theme.Parse(_theme.Border));
-                        _description.AddView(rule, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Math.Max(1, Dp(1))) { TopMargin = Dp(8), BottomMargin = Dp(12) });
-                    }
+                    else if (block.Kind == DescriptionBlockKind.Divider) _description.AddView(new View(_activity), new LinearLayout.LayoutParams(MatchParent, Dp(18)));
                     else _description.AddView(InlinePicture(block.Content));
                 }
-                _description.Alpha = 0f;
-                _description.Animate()?.Alpha(1f).SetDuration(160).Start();
             }));
     }
 
     private TextView Paragraph(object? text)
     {
-        var tv = UiKit.BodyText(_activity, _theme, "", 13f);
+        var tv = UiKit.BodyText(_activity, _theme, "", 14f);
         if (text is ISpanned rich) tv.TextFormatted = rich; else tv.Text = text as string ?? "";
-        tv.SetTextColor(_theme.Parse(_theme.TextPrimary));
+        tv.SetTextColor(UiKit.WithAlpha(_theme.Parse(_theme.TextPrimary), 0.88f));
         tv.SetLinkTextColor(_theme.Parse(_theme.Primary));
-        tv.SetLineSpacing(0f, 1.28f);
+        tv.SetLineSpacing(0f, 1.32f);
         tv.MovementMethod = Android.Text.Method.LinkMovementMethod.Instance;
         // Setting a movement method makes the text focusable, which would trap the D-pad.
         tv.Focusable = false;
         tv.LongClickable = false;
-        tv.SetPadding(0, 0, 0, Dp(10));
+        tv.SetPadding(0, 0, 0, Dp(12));
         return tv;
     }
 
     private View InlinePicture(string url)
     {
-        int width = Math.Max(200, _reader.Width - Dp(36));
         var image = new ModImageView(_activity);
-        image.SetScaleType(ImageView.ScaleType.FitStart);
-        var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(60)) { BottomMargin = Dp(10) };
+        image.SetScaleType(ImageView.ScaleType.FitCenter);
+        var lp = new LinearLayout.LayoutParams(MatchParent, Dp(60)) { BottomMargin = Dp(12) };
         image.LayoutParameters = lp;
         image.Loaded = (w, h) =>
         {
             // Small badges stay small, and wide pictures fill the column.
-            int shownWidth = Math.Min(width, (int)(w * Math.Max(1f, _activity.Resources!.DisplayMetrics!.Density * 0.7f)));
+            int shownWidth = Math.Min(_textWidth, (int)(w * Math.Max(1f, _activity.Resources!.DisplayMetrics!.Density * 0.7f)));
             lp.Width = shownWidth;
             lp.Height = Math.Max(1, (int)((long)h * shownWidth / w));
             image.LayoutParameters = lp;
+            image.OutlineProvider = shownWidth > Dp(160) ? new RoundedCorners(Dp(UiKit.Corner)) : null;
+            image.ClipToOutline = shownWidth > Dp(160);
         };
         image.Failed = () => image.Visibility = ViewStates.Gone;
-        image.Load(url, width);
+        image.Load(url, _textWidth);
         return image;
     }
 
     private async Task LoadDetailsAsync()
     {
         if (_entry.NexusModId is not { } id) return;
-        var entry = _entry;
+        var key = _entry.Key;
         try
         {
             var details = await NexusCatalog.FetchDetailsAsync(id, _closed.Token);
-            if (_closing || entry != _entry && entry.Key != _entry.Key) return;
+            if (_closing || _entry.NexusModId != id) return;
             _details = details;
             _entry = new ModEntry { Installed = _entry.Installed, Nexus = details.Summary };
         }
@@ -577,248 +851,282 @@ public sealed class ModPreview : FrameLayout
         catch (Exception ex)
         {
             Android.Util.Log.Warn("ValleyDuo.Mods", $"Details for mod {id} failed: {ex.Message}");
-            if (_closing || entry.Key != _entry.Key) return;
+            if (_closing || key != _entry.Key) return;
             _detailsFailed = true;
         }
         if (Handle != IntPtr.Zero) Fill();
     }
 
-    // ==================== Pictures ====================
-
-    public void TurnPicture(int by, bool wrap = false)
-    {
-        int count = _pictureAdapter?.ItemCount ?? 0;
-        if (count < 2) return;
-        int next = _picture + by;
-        if (wrap) next = (next + count) % count;
-        if (next < 0 || next >= count) return;
-        if (Math.Abs(next - _picture) > 1) _pictures.ScrollToPosition(next); else _pictures.SmoothScrollToPosition(next);
-        _picture = next;
-        UpdateCounter();
-    }
-
-    private void UpdateCounter()
-    {
-        int count = _pictureAdapter.ItemCount;
-        _counter.Text = $"{Math.Min(_picture + 1, count)} / {count}";
-        _counter.Visibility = count > 1 ? ViewStates.Visible : ViewStates.Gone;
-    }
-
-    private sealed class PageListener : RecyclerView.OnScrollListener
-    {
-        private readonly ModPreview _owner;
-        public PageListener(ModPreview owner) => _owner = owner;
-
-        public override void OnScrollStateChanged(RecyclerView recyclerView, int newState)
-        {
-            if (newState != RecyclerView.ScrollStateIdle) return;
-            int at = ((LinearLayoutManager)recyclerView.GetLayoutManager()!).FindFirstCompletelyVisibleItemPosition();
-            if (at < 0 || at == _owner._picture) return;
-            _owner._picture = at;
-            _owner.UpdateCounter();
-        }
-    }
-
-    private sealed class PictureHolder : RecyclerView.ViewHolder
-    {
-        public PictureHolder(View v) : base(v) { }
-    }
-
-    private sealed class PictureAdapter : RecyclerView.Adapter
-    {
-        private readonly int _width;
-        private List<string> _urls = new();
-        private string _name = "";
-
-        private readonly Action _loaded;
-
-        public PictureAdapter(int width, Action loaded)
-        {
-            _width = width;
-            _loaded = loaded;
-        }
-
-        public override int ItemCount => _urls.Count;
-
-        /// <returns>Whether this started a new set of pictures, instead of adding to the one on screen.</returns>
-        public bool Show(List<string> urls, string name)
-        {
-            bool newMod = name != _name;
-            _name = name;
-            // The cover is already on screen when the rest of the pictures arrive, so leave it alone.
-            bool grew = _urls.Count > 0 && urls.Count > _urls.Count && _urls.SequenceEqual(urls.Take(_urls.Count));
-            int had = _urls.Count;
-            if (_urls.SequenceEqual(urls)) return newMod;
-            _urls = urls.ToList();
-            if (grew) NotifyItemRangeInserted(had, urls.Count - had); else NotifyDataSetChanged();
-            return newMod;
-        }
-
-        public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
-        {
-            var image = new ModImageView(parent.Context!) { LayoutParameters = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent) };
-            image.SetScaleType(ImageView.ScaleType.FitCenter);
-            image.Loaded = (_, _) => _loaded();
-            return new PictureHolder(image);
-        }
-
-        public override void OnBindViewHolder(RecyclerView.ViewHolder holder, int position)
-        {
-            var image = (ModImageView)holder.ItemView;
-            image.ContentDescription = $"{_name}, picture {position + 1} of {_urls.Count}";
-            image.Load(_urls[position], _width);
-        }
-    }
-
     // ==================== Controller ====================
+
+    /// <summary>Puts the cursor back after something it was on went away.</summary>
+    public void RestoreCursor(string? key)
+    {
+        if (_closing) return;
+        var stop = _whole ?? UiKit.FindViewByFocusKey(this, key);
+        if (stop != null) UiKit.FocusAndScrollIntoView(stop, null);
+        else if (UiMotion.RestingY(_scroll) > 0) FocusStop(_description);
+        else if (key?.StartsWith("picture:") == true) FocusStrip(_at);
+        else FocusStop(_buttons.GetChildAt(0));
+    }
 
     private void FocusStop(View? view)
     {
         if (view == null) return;
+        int resting = UiMotion.RestingY(_scroll);
         UiKit.FocusAndScrollIntoView(view, null);
-        if (!ReferenceEquals(view.Parent, _notes)) return;
-        int room = Dp(24);
-        if (view.Top - room < _reader.ScrollY) _reader.SmoothScrollTo(0, Math.Max(0, view.Top - room));
-        else if (view.Bottom + room > _reader.ScrollY + _reader.Height) _reader.SmoothScrollTo(0, view.Bottom + room - _reader.Height);
+        if (!ReferenceEquals(view.Parent, _needs))
+        {
+            if (ReferenceEquals(view, _description)) UiMotion.GlideTo(_scroll, resting); // The text decides for itself where to scroll.
+            return;
+        }
+        // The first one also shows the heading above it.
+        if (ReferenceEquals(Children(_needs).FirstOrDefault(v => v.Focusable), view) && TopOf(view) + view.Height + Dp(20) < _first.Height + _scroll.Height)
+        {
+            UiMotion.GlideTo(_scroll, _first.Height);
+            return;
+        }
+        int top = TopOf(view) - Dp(24), bottom = TopOf(view) + view.Height + Dp(24);
+        if (top < resting) UiMotion.GlideTo(_scroll, Math.Max(_first.Height, top));
+        else if (bottom > resting + _scroll.Height) UiMotion.GlideTo(_scroll, bottom - _scroll.Height);
+        else UiMotion.GlideTo(_scroll, resting);
+    }
+
+    /// <summary>Where a view is on the page, counted from the very top.</summary>
+    private int TopOf(View view)
+    {
+        int top = 0;
+        for (var v = view; v != null && !ReferenceEquals(v, _scroll); v = v.Parent as View)
+        {
+            if (ReferenceEquals(v.Parent, _scroll)) break;
+            top += v.Top;
+        }
+        return top;
+    }
+
+    private void FocusStrip(int index)
+    {
+        if (_strip.FindViewHolderForAdapterPosition(index)?.ItemView is { } view) { UiKit.FocusAndScrollIntoView(view, null); return; }
+        _strip.ScrollToPosition(index);
+        _strip.Post(() => { if (!_closing && index == _at && _strip.FindViewHolderForAdapterPosition(index)?.ItemView is { } v) UiKit.FocusAndScrollIntoView(v, null); });
+    }
+
+    private void GoToFirst()
+    {
+        FocusStop(_buttons.GetChildAt(0));
+        UiMotion.GlideTo(_scroll, 0);
+    }
+
+    private void GoToSecond()
+    {
+        if (Children(_needs).FirstOrDefault(v => v.Focusable) is { } need) FocusStop(need);
+        else UiKit.FocusAndScrollIntoView(_description, null);
+        UiMotion.GlideTo(_scroll, _first.Height);
     }
 
     public bool Move(FocusSearchDirection dir)
     {
-        if (_closing || _buttons == null) return true;
-        var at = FindFocus();
-        var needs = Children(_notes).Where(v => v.Focusable).ToList();
-        var buttons = Children(_buttons).ToList();
+        if (_closing) return true;
         bool up = dir == FocusSearchDirection.Up, down = dir == FocusSearchDirection.Down;
         bool left = dir == FocusSearchDirection.Left, right = dir == FocusSearchDirection.Right;
-
-        if (at == null) { FocusStop(buttons.FirstOrDefault()); return true; }
-
-        if (ReferenceEquals(at, _gallery))
+        if (_whole != null)
         {
-            if (left) TurnPicture(-1);
-            else if (right && _picture < _pictureAdapter.ItemCount - 1) TurnPicture(1);
-            else if (right && _wide || down && !_wide) EnterReader();
-            else if (down) FocusStop(buttons.FirstOrDefault());
+            if (left || right) TurnPicture(right ? 1 : -1);
             return true;
         }
 
+        var at = FindFocus();
+        if (at == null) { RestoreCursor(null); return true; }
+
+        if (ReferenceEquals(at, _back))
+        {
+            if (down || right) FocusStop(_buttons.GetChildAt(0));
+            return true;
+        }
+        var buttons = Children(_buttons).ToList();
         int button = buttons.IndexOf(at);
         if (button >= 0)
         {
-            if (_wide)
-            {
-                if (up) FocusStop(button > 0 ? buttons[button - 1] : _gallery);
-                else if (down && button < buttons.Count - 1) FocusStop(buttons[button + 1]);
-                else if (right) EnterReader();
-            }
-            else if (up) EnterReader();
+            if (up) UiKit.FocusAndScrollIntoView(_back, null);
+            else if (down) GoToSecond();
             else if (left && button > 0) FocusStop(buttons[button - 1]);
             else if (right && button < buttons.Count - 1) FocusStop(buttons[button + 1]);
+            else if (right && _pictures.Count > 1) FocusStrip(_at);
+            return true;
+        }
+        if (ReferenceEquals(at.Parent, _strip))
+        {
+            if (up) UiKit.FocusAndScrollIntoView(_back, null);
+            else if (down) GoToSecond();
+            else if (left && _at == 0) FocusStop(buttons.LastOrDefault());
+            else if (left || right)
+            {
+                TurnPicture(right ? 1 : -1);
+                FocusStrip(_at);
+            }
             return true;
         }
 
-        // In the text. Up and down walk through the required mods, then scroll.
-        if (left && _wide) { FocusStop(buttons.FirstOrDefault()); return true; }
+        var needs = Children(_needs).Where(v => v.Focusable).ToList();
         int need = needs.IndexOf(at);
         if (need >= 0)
         {
-            if (down && need < needs.Count - 1) FocusStop(needs[need + 1]);
-            else if (down) UiKit.FocusAndScrollIntoView(_reader, null);
-            else if (up && need > 0) FocusStop(needs[need - 1]);
-            else if (up && _reader.ScrollY > 0) _reader.SmoothScrollTo(0, 0);
-            else if (up) FocusStop(_gallery);
+            if (up && need == 0) GoToFirst();
+            else if (up) FocusStop(needs[need - 1]);
+            else if (down && need < needs.Count - 1) FocusStop(needs[need + 1]);
+            else if (down) UiKit.FocusAndScrollIntoView(_description, null); // Glides to the start of the text.
             return true;
         }
-        if (down)
-        {
-            if (!_wide && !_reader.CanScrollVertically(1)) FocusStop(buttons.FirstOrDefault());
-            else _reader.SmoothScrollBy(0, Dp(130));
-        }
-        else if (up)
-        {
-            var above = needs.LastOrDefault();
-            if (above != null && above.Bottom > _reader.ScrollY) FocusStop(above);
-            else if (_reader.ScrollY > 0) _reader.SmoothScrollBy(0, -Dp(130));
-            else FocusStop(_gallery);
-        }
-        return true;
 
-        void EnterReader()
-        {
-            var first = needs.FirstOrDefault(v => v.Bottom > _reader.ScrollY && v.Top < _reader.ScrollY + _reader.Height);
-            if (first != null) FocusStop(first); else UiKit.FocusAndScrollIntoView(_reader, null);
-        }
+        // Reading. Most of a screen at a time, with a few lines of the last one left to hold on to.
+        int resting = UiMotion.RestingY(_scroll), step = (int)(_scroll.Height * 0.55f);
+        if (down) UiMotion.GlideTo(_scroll, resting + step);
+        else if (up && needs.LastOrDefault() is { } last && TopOf(last) + last.Height > resting - Dp(24)) FocusStop(last);
+        else if (up && resting <= _first.Height) GoToFirst();
+        else if (up) UiMotion.GlideTo(_scroll, Math.Max(_first.Height, resting - step));
+        return true;
     }
 
     private static IEnumerable<View> Children(ViewGroup group) => Enumerable.Range(0, group.ChildCount).Select(i => group.GetChildAt(i)!);
 
-    // ==================== The growing panel ====================
+    // ==================== The strip of pictures ====================
+
+    private sealed class StripLayout : LinearLayoutManager
+    {
+        private readonly int _widest;
+        public StripLayout(Context ctx) : base(ctx, Horizontal, false) => _widest = UiKit.Dp(ctx, 92) * 7 / 2;
+
+        // As wide as its pictures, up to three and a half of them.
+        public override void OnMeasure(RecyclerView.Recycler recycler, RecyclerView.State state, int widthSpec, int heightSpec)
+        {
+            int room = MeasureSpec.GetSize(widthSpec);
+            int width = MeasureSpec.GetMode(widthSpec) == MeasureSpecMode.Exactly ? room : Math.Min(Math.Min(room, _widest), ItemCount * (_widest * 2 / 7));
+            SetMeasuredDimension(width, MeasureSpec.GetSize(heightSpec));
+        }
+
+        // ShowPicture does the scrolling.
+        public override bool RequestChildRectangleOnScreen(RecyclerView parent, View child, Rect rect, bool immediate, bool focusedChildVisible) => false;
+        public override bool OnRequestChildFocus(RecyclerView parent, RecyclerView.State state, View child, View? focused) => true;
+    }
+
+    private sealed class SmallPicture : FrameLayout
+    {
+        public ModImageView Image { get; }
+
+        public SmallPicture(Context ctx) : base(ctx)
+        {
+            Focusable = Clickable = true;
+            DescendantFocusability = DescendantFocusability.BlockDescendants;
+            UiKit.DisableSystemFocusWash(this);
+            Background = UiKit.RoundedBox(Color.Argb(110, 20, 22, 28), UiKit.Dp(ctx, 8));
+            ClipToOutline = true;
+            var ring = new StateListDrawable();
+            ring.AddState(new[] { Android.Resource.Attribute.StateFocused }, UiKit.RoundedBox(Color.Transparent, UiKit.Dp(ctx, 8), Color.White, UiKit.Dp(ctx, 2.5f)));
+            ring.AddState(Array.Empty<int>(), new ColorDrawable(Color.Transparent));
+            Foreground = ring;
+            Image = new ModImageView(ctx);
+            Image.SetScaleType(ImageView.ScaleType.CenterCrop);
+            AddView(Image, new LayoutParams(MatchParent, MatchParent));
+        }
+    }
+
+    private sealed class SmallPictureHolder : RecyclerView.ViewHolder
+    {
+        public SmallPictureHolder(View v) : base(v) { }
+    }
+
+    private sealed class StripAdapter : RecyclerView.Adapter
+    {
+        private readonly ModPreview _owner;
+
+        public StripAdapter(ModPreview owner)
+        {
+            _owner = owner;
+            HasStableIds = true;
+        }
+
+        public override int ItemCount => _owner._pictures.Count;
+        public override long GetItemId(int position) => position;
+
+        public void Mark(int position) => NotifyItemChanged(position, "picked");
+
+        public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
+        {
+            var ctx = parent.Context!;
+            int gap = UiKit.Dp(ctx, 4);
+            var view = new SmallPicture(ctx) { LayoutParameters = new RecyclerView.LayoutParams(UiKit.Dp(ctx, 84), UiKit.Dp(ctx, 47)) { LeftMargin = gap, RightMargin = gap, TopMargin = UiKit.Dp(ctx, 8) } };
+            var holder = new SmallPictureHolder(view);
+            view.Click += (_, _) =>
+            {
+                int at = holder.BindingAdapterPosition;
+                if (at < 0) return;
+                if (at == _owner._at) _owner.OpenWhole(); else _owner.ShowPicture(at, picked: true);
+            };
+            return holder;
+        }
+
+        public override void OnBindViewHolder(RecyclerView.ViewHolder holder, int position)
+        {
+            var view = (SmallPicture)holder.ItemView;
+            var url = _owner._pictures[position];
+            view.Image.Load(_owner._details?.Thumbnails.GetValueOrDefault(url) ?? url, UiKit.Dp(view.Context!, 84));
+            view.Alpha = position == _owner._at ? 1f : 0.55f;
+            view.ContentDescription = $"Picture {position + 1} of {_owner._pictures.Count}";
+            UiKit.SetFocusKey(view, $"picture:{position}");
+        }
+    }
+
+    // ==================== The banner ====================
+
+    private sealed class RoundedCorners : ViewOutlineProvider
+    {
+        private readonly float _radius;
+        public RoundedCorners(float radius) => _radius = radius;
+        public override void GetOutline(View? view, Outline? outline) => outline?.SetRoundRect(0, 0, view!.Width, view.Height, _radius);
+    }
 
     /// <summary>
-    /// Draws itself anywhere between a card and its full size. It moves, scales evenly and widens its own
-    /// outline, so nothing is stretched and nothing is laid out again while it moves.
+    /// Shows its pictures anywhere between the size of a card's cover and the whole screen. It scales evenly and cuts
+    /// off what doesn't fit, which matches how the card shows the same picture, so the two line up exactly.
     /// </summary>
-    private sealed class RevealPanel : FrameLayout
+    private sealed class Banner : FrameLayout
     {
-        private readonly RoundedOutline _outline;
-        private readonly ImageView _snapshot;
-        private float _progress;
-        private float _startX, _startY, _startScale = 0.94f, _startHeight;
-        private bool _hasCard;
+        private readonly Window _window = new();
+        private float _progress = 1f, _startX, _startY, _startScale = 1f, _startWidth, _startHeight;
+        private bool _fromCard;
 
-        public LinearLayout Content { get; }
+        /// <summary>Holds the pictures. Scrolling zooms this, apart from the banner's own movement.</summary>
+        public FrameLayout Zoom { get; }
 
-        public RevealPanel(Context ctx, ValleyTheme theme) : base(ctx)
+        public Banner(Context ctx) : base(ctx)
         {
-            Clickable = true; // Taps inside must not reach the background, which closes the preview.
             Focusable = false;
-            UiKit.DisableSystemFocusWash(this);
-            SetBackgroundColor(theme.Parse(theme.Surface));
-            _outline = new RoundedOutline { Radius = UiKit.Dp(ctx, UiKit.Corner) };
-            OutlineProvider = _outline;
+            OutlineProvider = _window;
             ClipToOutline = true;
-            PivotX = PivotY = 0f;
+            Zoom = new FrameLayout(ctx) { Focusable = false };
+            base.AddView(Zoom, new LayoutParams(MatchParent, MatchParent));
+        }
 
-            Content = new LinearLayout(ctx);
-            AddView(Content, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
-            _snapshot = new ImageView(ctx) { Visibility = ViewStates.Gone };
-            _snapshot.SetScaleType(ImageView.ScaleType.FitXy);
-            AddView(_snapshot, new LayoutParams(ViewGroup.LayoutParams.MatchParent, 10));
+        public override void AddView(View? child, ViewGroup.LayoutParams? lp)
+        {
+            if (Zoom == null) base.AddView(child, lp); else Zoom.AddView(child, lp);
         }
 
         public void StartFrom(ModCard? card)
         {
-            _hasCard = card is { Width: > 0, Height: > 0 } && Width > 0;
-            if (!_hasCard)
-            {
-                _startScale = 0.94f;
-                _startX = Width * 0.03f;
-                _startY = Height * 0.03f;
-                _startHeight = Height;
-                _snapshot.Visibility = ViewStates.Gone;
-                return;
-            }
+            var cover = card?.Cover;
+            _fromCard = cover is { Width: > 0, Height: > 0 } && Width > 0;
+            if (!_fromCard) return;
             int[] from = new int[2], here = new int[2];
+            // Not GetLocationInWindow of the cover itself: a focused card is a little larger than its place in the list.
             card!.GetLocationInWindow(from);
             ((View)Parent!).GetLocationInWindow(here);
-            _startScale = card.Width / (float)Width;
-            _startX = from[0] - here[0] - Left;
-            _startY = from[1] - here[1] - Top;
-            _startHeight = Math.Min(Height, card.Height / _startScale);
-
-            var picture = Bitmap.CreateBitmap(card.Width, card.Height, Bitmap.Config.Argb8888!);
-            using (var canvas = new Canvas(picture)) card.Draw(canvas);
-            _snapshot.SetImageBitmap(picture);
-            _snapshot.LayoutParameters = new LayoutParams(ViewGroup.LayoutParams.MatchParent, (int)(card.Height / _startScale));
-            _snapshot.Visibility = ViewStates.Visible;
-        }
-
-        /// <summary>Drops the picture of the card once the panel is fully open.</summary>
-        public void Settle()
-        {
-            Progress = 1f;
-            _snapshot.Visibility = ViewStates.Gone;
-            _snapshot.SetImageDrawable(null);
+            float grown = card.ScaleX;
+            _startScale = Math.Max(cover!.Width * grown / Width, cover.Height * grown / Height);
+            _startX = from[0] - here[0] + (cover.Left + cover.Width / 2f) * grown - Width / 2f;
+            _startY = from[1] - here[1] + (cover.Top + cover.Height / 2f) * grown - Height / 2f;
+            _startWidth = cover.Width * grown / _startScale;
+            _startHeight = cover.Height * grown / _startScale;
         }
 
         public float Progress
@@ -827,25 +1135,35 @@ public sealed class ModPreview : FrameLayout
             set
             {
                 _progress = value;
+                float left = 1f - value;
+                if (!_fromCard)
+                {
+                    Alpha = value;
+                    ScaleX = ScaleY = 1f + 0.05f * left;
+                    return;
+                }
                 float scale = _startScale + (1f - _startScale) * value;
                 ScaleX = ScaleY = scale;
-                TranslationX = _startX * (1f - value);
-                TranslationY = _startY * (1f - value);
-                _outline.Height = (int)(_startHeight + (Height - _startHeight) * value);
-                _outline.Radius = UiKit.Dp(Context!, 14 + 4 * value) / scale;
+                TranslationX = _startX * left;
+                TranslationY = _startY * left;
+                _window.Width = Width + (_startWidth - Width) * left;
+                _window.Height = Height + (_startHeight - Height) * left;
+                _window.Radius = UiKit.Dp(Context!, UiKit.Corner) * Math.Min(1f, left * 4f) / scale;
                 InvalidateOutline();
-                // The card's picture leaves early and the panel is solid behind it, so the two never read as a double image.
-                _snapshot.Alpha = Math.Clamp(1f - value / 0.35f, 0f, 1f);
-                Content.Alpha = _hasCard ? Math.Clamp((value - 0.2f) / 0.4f, 0f, 1f) : 1f;
-                if (!_hasCard) Alpha = value;
             }
         }
 
-        private sealed class RoundedOutline : ViewOutlineProvider
+        private sealed class Window : ViewOutlineProvider
         {
-            public int Height;
-            public float Radius;
-            public override void GetOutline(View? view, Outline? outline) => outline?.SetRoundRect(0, 0, view!.Width, Height, Radius);
+            public float Width, Height, Radius;
+
+            public override void GetOutline(View? view, Outline? outline)
+            {
+                if (view == null || outline == null) return;
+                float w = Width > 0 ? Width : view.Width, h = Height > 0 ? Height : view.Height;
+                int x = (int)((view.Width - w) / 2), y = (int)((view.Height - h) / 2);
+                outline.SetRoundRect(x, y, view.Width - x, view.Height - y, Radius);
+            }
         }
     }
 }

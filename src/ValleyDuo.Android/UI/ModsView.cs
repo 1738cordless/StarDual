@@ -21,7 +21,7 @@ namespace ValleyDuo.UI;
 /// The page stays alive while it is open. Cards are recycled, disk and network work runs in the
 /// background, and only what changed is redrawn.
 /// </summary>
-public sealed class ModsView : FrameLayout
+public sealed class ModsView : FrameLayout, ICursorPage
 {
     // Kept between visits so the page opens where it was left.
     private static bool _browsing;
@@ -36,6 +36,7 @@ public sealed class ModsView : FrameLayout
 
     private readonly MainActivity _activity;
     private readonly ValleyTheme _theme;
+    private readonly LinearLayout _column;
     private readonly LinearLayout _topRow;
     private readonly HorizontalScrollView _chipScroll;
     private readonly LinearLayout _chipRow;
@@ -47,17 +48,19 @@ public sealed class ModsView : FrameLayout
 
     private List<InstalledModInfo> _installed = new();
     private bool _scanned;
-    private bool _moved;
     private bool _loadingPage;
     private bool _pageFailed;
     private int _feedRequest;
     private long _retryAt;
     private int _typing;
     private int _lastFocused;
+    private bool _onCards;
+    private string? _lastKey;
     private ModPreview? _preview;
 
     public ValleyTheme Theme => _theme;
     internal MainActivity Activity => _activity;
+    internal IReadOnlyList<InstalledModInfo> Installed => _installed;
     internal int CoverWidth => Math.Max(240, _grid.Width / Math.Max(1, _layout.SpanCount));
 
     public ModsView(MainActivity activity, ValleyTheme theme) : base(activity)
@@ -65,19 +68,21 @@ public sealed class ModsView : FrameLayout
         _activity = activity;
         _theme = theme;
         int Dp(float v) => UiKit.Dp(activity, v);
-        SetBackgroundColor(theme.Parse(theme.Background));
 
-        var column = new LinearLayout(activity) { Orientation = Orientation.Vertical };
+        var column = _column = new LinearLayout(activity) { Orientation = Orientation.Vertical };
         AddView(column, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
         _topRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         _topRow.SetGravity(GravityFlags.CenterVertical);
-        _topRow.SetPadding(Dp(20), Dp(12), Dp(20), Dp(8));
+        _topRow.SetPadding(Dp(28), Dp(22), Dp(28), Dp(8));
+        _topRow.SetClipToPadding(false);
+        _topRow.SetClipChildren(false);
+        column.SetClipChildren(false);
         column.AddView(_topRow);
 
         _chipScroll = new HorizontalScrollView(activity) { HorizontalScrollBarEnabled = false, Focusable = false };
         _chipScroll.SetClipToPadding(false);
-        _chipScroll.SetPadding(Dp(20), 0, Dp(20), Dp(10));
+        _chipScroll.SetPadding(Dp(12), 0, Dp(28), Dp(4));
         _chipRow = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
         _chipScroll.AddView(_chipRow);
         column.AddView(_chipScroll);
@@ -88,7 +93,10 @@ public sealed class ModsView : FrameLayout
         _grid = new RecyclerView(activity) { VerticalScrollBarEnabled = false, Focusable = false, HasFixedSize = true };
         UiKit.DisableSystemFocusWash(_grid);
         _grid.SetClipToPadding(false);
-        _grid.SetPadding(Dp(14), Dp(4), Dp(14), Dp(28));
+        _grid.SetPadding(Dp(20), Dp(10), Dp(20), Dp(36));
+        // Cards fade out below the filters instead of being cut off by nothing.
+        _grid.VerticalFadingEdgeEnabled = true;
+        _grid.SetFadingEdgeLength(Dp(24));
         // The default animator cross-fades old and new cards over each other, which looks like ghosting.
         _grid.SetItemAnimator(null);
         _layout = new RoomyGridLayoutManager(activity, 3);
@@ -125,7 +133,7 @@ public sealed class ModsView : FrameLayout
             BuildChips();
             ShowEntries(keepPlace: true);
             _preview?.InstalledModsChanged();
-            if (first && !_moved && _adapter.ItemCount > 0) FocusCard(0);
+            if (first && FindFocus() == null) FocusCard(0);
             await FillInNexusInfoAsync();
         }
         catch (Exception ex) { Android.Util.Log.Warn("ValleyDuo.Mods", $"Couldn't list mods: {ex}"); }
@@ -150,7 +158,6 @@ public sealed class ModsView : FrameLayout
 
     public bool Move(FocusSearchDirection dir)
     {
-        _moved = true;
         if (_preview != null) return _preview.Move(dir);
 
         var current = FindFocus();
@@ -174,7 +181,7 @@ public sealed class ModsView : FrameLayout
         var row = current?.Parent is LinearLayout parent && (ReferenceEquals(parent, _topRow) || ReferenceEquals(parent, _chipRow)) ? parent : null;
         if (row == null)
         {
-            if (current == null || !ReferenceEquals(current, _message)) { FocusCard(_lastFocused); return true; }
+            if (current == null || !ReferenceEquals(current, _message)) { RestoreCursor(); return true; }
             if (dir == FocusSearchDirection.Up) FocusNearest(_chipRow, current);
             return true;
         }
@@ -208,19 +215,46 @@ public sealed class ModsView : FrameLayout
 
     private void FocusInHeader(View view)
     {
+        _onCards = false;
+        _lastKey = UiKit.GetFocusKey(view);
         UiKit.FocusAndScrollIntoView(view, null);
         if (ReferenceEquals(view.Parent, _chipRow))
-            _chipScroll.SmoothScrollTo(view.Left - (_chipScroll.Width - view.Width) / 2, 0);
+        {
+            int x = view.Left - (_chipScroll.Width - view.Width) / 2;
+            if (UiMotion.Enabled) _chipScroll.SmoothScrollTo(x, 0); else _chipScroll.ScrollTo(x, 0);
+        }
     }
+
+    /// <summary>Called when the view with the cursor went away, for example a placeholder whose mod has loaded.</summary>
+    public bool RestoreCursor()
+    {
+        if (_preview != null)
+        {
+            _preview.RestoreCursor(_lastKey);
+            return true;
+        }
+        if (_onCards && _adapter.ItemCount > 0)
+        {
+            // After scrolling by touch, carry on from what is on the screen.
+            int from = _layout.FindFirstCompletelyVisibleItemPosition(), to = _layout.FindLastVisibleItemPosition();
+            FocusCard(from >= 0 && (_lastFocused < from || _lastFocused > to) ? from : _lastFocused);
+        }
+        else if (_onCards && _pageFailed) UiKit.FocusAndScrollIntoView(_message, null);
+        else if ((UiKit.FindViewByFocusKey(_column, _lastKey) ?? UiKit.FindViewByFocusKey(_topRow, OpenTabKey)) is { } view) FocusInHeader(view);
+        return true;
+    }
+
+    private static string OpenTabKey => _browsing ? "mods:tab_browse" : "mods:tab_installed";
 
     internal void FocusCard(int position)
     {
-        if (_adapter.ItemCount == 0) { if (Stops(_topRow) is { Count: > 0 } top) FocusInHeader(top[Math.Min(1, top.Count - 1)]); return; }
+        if (_adapter.ItemCount == 0) { if (UiKit.FindViewByFocusKey(_topRow, OpenTabKey) is { } tab) FocusInHeader(tab); return; }
         position = Math.Clamp(position, 0, _adapter.ItemCount - 1);
         _lastFocused = position;
+        _onCards = true;
         if (_grid.FindViewHolderForAdapterPosition(position)?.ItemView is { } view) { FocusView(view); return; }
         _layout.ScrollToPositionWithOffset(position, _grid.PaddingTop);
-        _grid.Post(() => { if (_grid.FindViewHolderForAdapterPosition(position)?.ItemView is { } v) FocusView(v); });
+        _grid.Post(() => { if (position == _lastFocused && _onCards && _grid.FindViewHolderForAdapterPosition(position)?.ItemView is { } v) FocusView(v); });
 
         void FocusView(View card)
         {
@@ -229,7 +263,8 @@ public sealed class ModsView : FrameLayout
             int room = UiKit.Dp(_activity, 26);
             int over = card.Bottom + room - (_grid.Height - (position + _layout.SpanCount >= _adapter.ItemCount ? _grid.PaddingBottom - room : 0));
             int dy = card.Top - room < 0 ? card.Top - room : over > 0 ? over : 0;
-            if (dy != 0) _grid.SmoothScrollBy(0, dy, new DecelerateInterpolator(1.4f), 190);
+            if (dy == 0) return;
+            if (UiMotion.Enabled) _grid.SmoothScrollBy(0, dy, new DecelerateInterpolator(1.6f), 260); else _grid.ScrollBy(0, dy);
         }
     }
 
@@ -242,35 +277,37 @@ public sealed class ModsView : FrameLayout
 
         void Add(View v, int left = 8, bool stretch = false)
         {
-            var lp = new LinearLayout.LayoutParams(stretch ? 0 : ViewGroup.LayoutParams.WrapContent, Dp(38), stretch ? 1f : 0f) { LeftMargin = Dp(left) };
+            var lp = new LinearLayout.LayoutParams(stretch ? 0 : ViewGroup.LayoutParams.WrapContent, Dp(40), stretch ? 1f : 0f) { LeftMargin = Dp(left) };
             _topRow.AddView(v, lp);
         }
 
-        Add(UiKit.IconChipButton(_activity, _theme, UiIconKind.Back, "Home", _activity.NavigateBackToHome, focusKey: "nav:back"), 0);
-        Add(Chip("Installed", !_browsing, () => SwitchTo(false), "mods:tab_installed"), 14);
-        Add(Chip("Browse", _browsing, () => SwitchTo(true), "mods:tab_browse"));
+        var back = UiKit.IconChipButton(_activity, _theme, UiIconKind.Back, null, _activity.NavigateBackToHome, focusKey: "nav:back");
+        back.ContentDescription = "Back to home";
+        Add(back, 0);
+        Add(UiKit.Tab(_activity, _theme, "Installed", !_browsing, () => SwitchTo(false), "mods:tab_installed", 20f), 6);
+        Add(UiKit.Tab(_activity, _theme, "Browse", _browsing, () => SwitchTo(true), "mods:tab_browse", 20f), 0);
 
-        var search = UiKit.InputBox(_activity, _theme, _browsing ? "Search all mods" : "Search installed mods", _browsing ? _query.Search : _installedSearch);
+        var search = UiKit.InputBox(_activity, _theme, _browsing ? "Search all mods" : "Search your mods", _browsing ? _query.Search : _installedSearch);
         search.SetSingleLine(true);
         search.ImeOptions = Android.Views.InputMethods.ImeAction.Search;
-        search.SetPadding(Dp(14), 0, Dp(14), 0);
+        search.SetPadding(Dp(16), 0, Dp(16), 0);
         UiKit.SetFocusKey(search, "mods:search");
         search.AfterTextChanged += (_, _) =>
         {
             int now = ++_typing;
             _ui.PostDelayed(() => { if (now == _typing && Handle != IntPtr.Zero) Search(search.Text ?? ""); }, _browsing ? 450 : 120);
         };
-        Add(search, 14, stretch: true);
+        Add(search, 12, stretch: true);
 
         if (_browsing)
         {
-            Add(Chip(SortName(_query.Sort), false, PickSort, "mods:sort", UiIconKind.Sort));
+            Add(UiKit.IconChipButton(_activity, _theme, UiIconKind.Sort, SortName(_query.Sort), PickSort, focusKey: "mods:sort"));
             if (string.IsNullOrWhiteSpace(ApiKeyStore.Nexus))
-                Add(Chip("Connect Nexus", false, PromptNexusKey, "mods:nexus_key", UiIconKind.Account));
+                Add(UiKit.IconChipButton(_activity, _theme, UiIconKind.Account, "Connect Nexus", PromptNexusKey, focusKey: "mods:nexus_key"));
         }
         else
         {
-            Add(Chip("Add mods", false, PickAddMods, "mods:add", UiIconKind.Download));
+            Add(UiKit.IconChipButton(_activity, _theme, UiIconKind.Plus, "Add mods", PickAddMods, focusKey: "mods:add"));
         }
         BuildChips();
     }
@@ -282,8 +319,7 @@ public sealed class ModsView : FrameLayout
 
         void Add(string text, bool selected, Action onClick, string key)
         {
-            var lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(_activity, 32)) { RightMargin = UiKit.Dp(_activity, 8) };
-            _chipRow.AddView(Chip(text, selected, onClick, key), lp);
+            _chipRow.AddView(UiKit.Tab(_activity, _theme, text, selected, onClick, key, 14f), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(_activity, 40)));
         }
 
         if (_browsing)
@@ -307,32 +343,7 @@ public sealed class ModsView : FrameLayout
                 Add($"{label}  {count}", _filter == id, () => { _filter = id; BuildChips(); ShowEntries(keepPlace: false); }, "mods:filter:" + id);
             }
         }
-        if (focusedKey != null && UiKit.FindViewByFocusKey(_chipRow, focusedKey) is { } again) UiKit.FocusAndScrollIntoView(again, null);
-    }
-
-    private TextView Chip(string text, bool selected, Action onClick, string key, UiIconKind? icon = null)
-    {
-        int Dp(float v) => UiKit.Dp(_activity, v);
-        var primary = _theme.Parse(_theme.Primary);
-        var fill = selected ? primary : UiKit.ButtonFill(_theme);
-        var ink = _theme.Parse(selected ? _theme.PrimaryText : _theme.TextPrimary);
-        var chip = new TextView(_activity) { Text = text, TextSize = 12.5f, Gravity = GravityFlags.Center, Focusable = true, Clickable = true };
-        chip.SetSingleLine(true);
-        chip.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        chip.SetTextColor(ink);
-        chip.SetPadding(Dp(14), 0, Dp(14), 0);
-        chip.Background = selected
-            ? UiKit.SolidStateBox(_activity, fill, _theme.IsDark ? Color.White : Color.Black)
-            : UiKit.FocusableStateBox(fill, UiKit.FocusedFill(_theme), Color.Transparent, primary, Dp(UiKit.Corner), 0, Dp(2f), Color.Transparent);
-        if (icon != null)
-        {
-            chip.SetCompoundDrawables(UiIcons.Create(_activity, icon.Value, ink, 13), null, null, null);
-            chip.CompoundDrawablePadding = Dp(7);
-        }
-        UiKit.DisableSystemFocusWash(chip);
-        UiKit.SetFocusKey(chip, key);
-        chip.Click += (_, _) => onClick();
-        return chip;
+        if (focusedKey != null && UiKit.FindViewByFocusKey(_chipRow, focusedKey) is { } again) FocusInHeader(again);
     }
 
     private void SwitchTo(bool browse)
@@ -344,18 +355,9 @@ public sealed class ModsView : FrameLayout
         _lastFocused = 0;
         ShowEntries(keepPlace: false);
         _chipScroll.ScrollTo(0, 0);
-        if (UiKit.FindViewByFocusKey(_topRow, browse ? "mods:tab_browse" : "mods:tab_installed") is { } tab) UiKit.FocusAndScrollIntoView(tab, null);
-        FadeInGrid();
+        if (UiKit.FindViewByFocusKey(_topRow, OpenTabKey) is { } tab) FocusInHeader(tab);
+        UiMotion.SwapContent(_grid, forward: browse);
         _activity.RefreshLauncherSecondScreen();
-    }
-
-    /// <summary>The new list fades in over the plain background. The old one is already gone, so the two never overlap.</summary>
-    private void FadeInGrid()
-    {
-        _grid.Animate()?.Cancel();
-        _grid.Alpha = 0f;
-        _grid.TranslationY = UiKit.Dp(_activity, 10);
-        _grid.Animate()?.Alpha(1f).TranslationY(0f).SetDuration(200).SetInterpolator(new DecelerateInterpolator(1.8f)).WithLayer().Start();
     }
 
     private void PickSort()
@@ -484,7 +486,7 @@ public sealed class ModsView : FrameLayout
         _lastFocused = 0;
         BuildChips();
         ShowEntries(keepPlace: false);
-        FadeInGrid();
+        UiMotion.SwapContent(_grid, forward: true, vertical: true);
     }
 
     internal ModEntry EntryFor(NexusModSummary mod)
@@ -499,7 +501,16 @@ public sealed class ModsView : FrameLayout
             : m.NexusModId == entry.Nexus?.ModId)
         ?? _installed.FirstOrDefault(m => entry.Installed != null && m.UniqueId.Equals(entry.Installed.UniqueId, StringComparison.OrdinalIgnoreCase));
 
-    internal InstalledModInfo? FindInstalled(int nexusModId) => _installed.FirstOrDefault(m => m.NexusModId == nexusModId);
+    internal NexusModSummary? InfoFor(int modId) => NexusInfo.GetValueOrDefault(modId);
+
+    internal async Task FetchInfoAsync(List<int> modIds)
+    {
+        try
+        {
+            foreach (var mod in await NexusCatalog.FetchByIdsAsync(modIds)) NexusInfo[mod.ModId] = mod;
+        }
+        catch (Exception ex) { Android.Util.Log.Info("ValleyDuo.Mods", $"No covers for needed mods: {ex.Message}"); }
+    }
 
     private void ShowEntries(bool keepPlace)
     {
@@ -524,6 +535,7 @@ public sealed class ModsView : FrameLayout
                 .Where(m => words.Length == 0 || new[] { m.Name, m.Author, m.UniqueId }.Any(t => t.Contains(words, StringComparison.OrdinalIgnoreCase)))
                 .Select(m => (ModEntry?)EntryFor(m)).ToList();
         }
+        if (keepPlace && _adapter.PositionAfter(entries, _lastFocused) is { } moved) _lastFocused = moved;
         _adapter.Replace(entries, keepPlace);
         if (!keepPlace) _layout.ScrollToPositionWithOffset(0, 0);
         UpdateMessage();
@@ -643,11 +655,14 @@ public sealed class ModsView : FrameLayout
     internal ModCard? FindCard(string key)
         => Enumerable.Range(0, _grid.ChildCount).Select(i => _grid.GetChildAt(i)).OfType<ModCard>().FirstOrDefault(c => c.Entry?.Key == key);
 
+    /// <summary>The list doesn't need drawing while a mod covers all of it.</summary>
+    internal void SetCovered(bool covered) => _column.Visibility = covered ? ViewStates.Invisible : ViewStates.Visible;
+
     internal void PreviewClosed(ModPreview preview)
     {
-        RemoveView(preview);
         if (_preview == preview) _preview = null;
         FocusCard(_lastFocused);
+        RemoveView(preview);
     }
 
     protected override void OnSizeChanged(int w, int h, int oldw, int oldh)
@@ -701,6 +716,14 @@ public sealed class ModsView : FrameLayout
             return id & long.MaxValue;
         }
 
+        /// <summary>Where the mod at a position ends up in a new list. Null for a placeholder or a mod that isn't in it.</summary>
+        public int? PositionAfter(List<ModEntry?> entries, int position)
+        {
+            if (position >= _entries.Count || _entries[position]?.Key is not { } key) return null;
+            int at = entries.FindIndex(e => e?.Key == key);
+            return at < 0 ? null : at;
+        }
+
         public void Replace(List<ModEntry?> entries, bool keepPlace)
         {
             // The same mods in the same order only need their contents refreshed.
@@ -720,15 +743,24 @@ public sealed class ModsView : FrameLayout
         public override RecyclerView.ViewHolder OnCreateViewHolder(ViewGroup parent, int viewType)
         {
             var card = new ModCard(parent.Context!, _page._theme);
-            int gap = UiKit.Dp(parent.Context!, 6);
-            card.LayoutParameters = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MatchParent, UiKit.Dp(parent.Context!, ModCard.HeightDp)) { LeftMargin = gap, RightMargin = gap, TopMargin = gap, BottomMargin = gap };
+            int gap = UiKit.Dp(parent.Context!, 8);
+            card.LayoutParameters = new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MatchParent, CardHeight(parent.Context!)) { LeftMargin = gap, RightMargin = gap, TopMargin = gap, BottomMargin = gap / 2 };
             card.Opened = c => _page.Open(c.Entry!, c);
             return new CardHolder(card);
         }
 
+        private int CardHeight(Context ctx)
+            => ModCard.HeightFor(ctx, (_page._grid.Width - _page._grid.PaddingLeft - _page._grid.PaddingRight) / _page._layout.SpanCount - 2 * UiKit.Dp(ctx, 8));
+
         public override void OnBindViewHolder(RecyclerView.ViewHolder holder, int position)
         {
             var card = (ModCard)holder.ItemView;
+            int height = CardHeight(card.Context!);
+            if (card.LayoutParameters is { } size && size.Height != height)
+            {
+                size.Height = height;
+                card.LayoutParameters = size;
+            }
             card.Toggled = _browsing ? null : c => _page.Toggle(c.Entry!.Installed!);
             card.Bind(_entries[position], _page.CoverWidth);
         }
