@@ -477,7 +477,7 @@ public class GameActivity : AndroidGameActivity
                     overlay.Animate()
                         ?.Alpha(0f)
                         .SetStartDelay(_loadingHasProblems ? 2600 : 350)
-                        .SetDuration(280)
+                        .SetDuration(UiMotion.Enabled ? 280 : 0)
                         .WithEndAction(new Java.Lang.Runnable(() =>
                         {
                             try { overlay.Visibility = ViewStates.Gone; } catch { }
@@ -530,7 +530,7 @@ public class GameActivity : AndroidGameActivity
             if (_loadingCounts.Visibility == ViewStates.Visible) return;
             _loadingCounts.Alpha = 0f;
             _loadingCounts.Visibility = ViewStates.Visible;
-            _loadingCounts.Animate()?.Alpha(1f).SetDuration(220).Start();
+            _loadingCounts.Animate()?.Alpha(1f).SetDuration(UiMotion.Enabled ? 220 : 0).Start();
         });
     }
 
