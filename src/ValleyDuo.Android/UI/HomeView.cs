@@ -67,9 +67,10 @@ public static class HomeView
 
         var first = BuildFirstPage(activity, theme, home, pendingAppUpdate, screenW, screenH, side);
         content.AddView(first, new LinearLayout.LayoutParams(MatchParent, screenH));
-        content.AddView(BuildSecondPage(activity, theme, home, highlight, wide, screenH, side), new LinearLayout.LayoutParams(MatchParent, WrapContent));
+        var second = BuildSecondPage(activity, theme, home, highlight, wide, screenH, side);
+        content.AddView(second, new LinearLayout.LayoutParams(MatchParent, WrapContent));
 
-        UiMotion.AttachBackdrop(scroll, art, blurred, first, screenH);
+        UiMotion.AttachBackdrop(scroll, art, blurred, first, screenH, second);
         return root;
     }
 
@@ -155,7 +156,7 @@ public static class HomeView
 
     // ==================== Second page ====================
 
-    private static View BuildSecondPage(MainActivity activity, ValleyTheme theme, HomeSnapshot home, FeaturedModHighlight? highlight, bool wide, int screenH, int side)
+    private static LinearLayout BuildSecondPage(MainActivity activity, ValleyTheme theme, HomeSnapshot home, FeaturedModHighlight? highlight, bool wide, int screenH, int side)
     {
         int Dp(float v) => UiKit.Dp(activity, v);
         var page = new LinearLayout(activity) { Orientation = Orientation.Vertical, Focusable = false };
