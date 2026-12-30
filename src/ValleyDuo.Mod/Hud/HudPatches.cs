@@ -149,23 +149,23 @@ public static class HudPatches
 
     /// <summary>On the main Start Screen only: keeps Left Stick & bottom-focused A off the top screen's
     /// TitleMenu while letting D-Pad (and top-focused A) pass straight through untouched.</summary>
-    static bool Prefix_TitleGamePadButton(TitleMenu __instance, Buttons b)
+    static bool Prefix_TitleGamePadButton(TitleMenu __instance, Buttons button)
     {
         if (!On || !TitleView.OwnsLeftStick || TitleMenu.subMenu != null)
             return true;
 
-        if (b is Buttons.DPadUp or Buttons.DPadDown or Buttons.DPadLeft or Buttons.DPadRight)
+        if (button is Buttons.DPadUp or Buttons.DPadDown or Buttons.DPadLeft or Buttons.DPadRight)
         {
             TitleView.NotifyDpadPressed();
             return true;
         }
 
-        if (b is Buttons.LeftThumbstickLeft or Buttons.LeftThumbstickRight or Buttons.LeftThumbstickUp or Buttons.LeftThumbstickDown)
+        if (button is Buttons.LeftThumbstickLeft or Buttons.LeftThumbstickRight or Buttons.LeftThumbstickUp or Buttons.LeftThumbstickDown)
         {
             return false;
         }
 
-        if (b == Buttons.A && TitleView.OwnsConfirmA)
+        if (button == Buttons.A && TitleView.OwnsConfirmA)
         {
             return false;
         }
