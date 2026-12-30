@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using ValleyDuo.Services;
 using Android.Views;
+using Android.Widget;
+using Orientation = Android.Widget.Orientation;
 
 namespace ValleyDuo.UI;
 
@@ -15,7 +17,7 @@ public sealed class DualScreenView : SectionPage
     {
         new("Second screen", "What it shows, in the app and in the game"),
         new("Look and buttons", "Colours, and how you turn its pages"),
-        new("What moves there", "Clear the main screen by moving these to the second one"),
+        new("What moves there", "Keep the main screen clear while you play"),
         new("Picture and touch", "Care for the screen, and how it responds"),
         new("Repair", "When the second screen acts up")
     };
@@ -54,13 +56,35 @@ public sealed class DualScreenView : SectionPage
             Activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: focusKey);
         });
 
+    /// <summary>The picture of the two screens, with a few words beside it.</summary>
+    private void AddPicture(ScreenPairView picture, string title, string text)
+    {
+        var row = new LinearLayout(Activity) { Orientation = Orientation.Horizontal, Focusable = false };
+        row.SetGravity(GravityFlags.CenterVertical);
+        row.SetPadding(Dp(16), Dp(2), Dp(16), Dp(14));
+        row.AddView(picture, new LayoutParams(WrapContent, Dp(150)));
+
+        var words = new LinearLayout(Activity) { Orientation = Orientation.Vertical, Focusable = false };
+        words.AddView(UiKit.TitleText(Activity, Theme, title, 18f));
+        var line = UiKit.BodyText(Activity, Theme, text, 13.5f);
+        line.SetPadding(0, Dp(4), 0, 0);
+        words.AddView(line);
+        row.AddView(words, new LayoutParams(0, WrapContent, 1f) { LeftMargin = Dp(24) });
+        Body.AddView(row, new LayoutParams(MatchParent, WrapContent));
+    }
+
     private void AddSecondScreen()
     {
         bool installed = AppPaths.HasBundledValleyDuoMod;
         bool enabled = Directory.Exists(AppPaths.BundledModDir);
+        bool connected = HomeView.DetectSecondaryDisplay(Activity);
+        var picture = new ScreenPairView(Activity, Theme, () => connected && ConfigManager.Current.EnableLauncherSecondScreen);
+        AddPicture(picture, connected ? "Connected" : "Not connected",
+            !connected ? "The game uses one screen until you connect a second one."
+            : enabled ? "The game uses both screens."
+            : "The game uses one screen, because the second one is turned off below.");
         Group(null,
-            Info("Status", HomeView.DetectSecondaryDisplay(Activity) ? "Connected" : "Not connected. The game uses one screen until it is."),
-            SettingRows.Toggle(Activity, Theme, "Use it in the game", $"Your bag, map, farm and more. Mod version {SetupService.BundledValleyDuoModVersion}.", enabled, _ =>
+            SettingRows.Toggle(Activity, Theme, "Use it in the game", "Shows your bag, map, farm and more while you play", enabled, _ =>
             {
                 try
                 {
@@ -72,11 +96,12 @@ public sealed class DualScreenView : SectionPage
                 catch (Exception ex) { Activity.ShowToast($"That didn't work: {ex.Message}"); }
                 Activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "duo:toggle_mod");
             }, "duo:toggle_mod"),
-            SettingRows.Toggle(Activity, Theme, "Artwork on the second screen", "Shows your artwork, softly blurred, while you're in the app", ConfigManager.Current.EnableLauncherSecondScreen, v =>
+            SettingRows.Toggle(Activity, Theme, "Artwork on the second screen", "Shows it softly blurred while you're in the app", ConfigManager.Current.EnableLauncherSecondScreen, v =>
             {
                 ConfigManager.Current.EnableLauncherSecondScreen = v;
                 ConfigManager.Save();
                 Activity.RefreshLauncherSecondScreen();
+                picture.Update();
             }, "duo:launcher"));
     }
 
@@ -102,12 +127,32 @@ public sealed class DualScreenView : SectionPage
 
     private void AddWhatMoves(ValleyDuoModConfig cfg)
     {
+        bool connected = HomeView.DetectSecondaryDisplay(Activity), enabled = Directory.Exists(AppPaths.BundledModDir);
+        var picture = new ScreenPairView(Activity, Theme, () => connected && enabled, part => part switch
+        {
+            HudPart.Toolbar => cfg.MoveToolbar,
+            HudPart.Clock => cfg.MoveClock,
+            HudPart.Bars => cfg.MoveBars,
+            HudPart.Buffs => cfg.MoveBuffs,
+            // The mod only hides these together with the game's own toolbar.
+            _ => cfg.MoveModToolbars && cfg.MoveToolbar
+        });
+        if (!enabled) AddPicture(picture, "Turned off", "Nothing moves until you turn on \"Use it in the game\" under Second screen.");
+        else if (!connected) AddPicture(picture, "Not connected", "This is how it will look once you connect a second screen.");
+        else AddPicture(picture, "While you play", "Turn something on to move it down, or off to keep it on the main screen.");
+
+        View Part(string title, string detail, bool on, string key, Action<bool> set) => ModToggle(cfg, title, detail, on, key, v =>
+        {
+            set(v);
+            picture.Update();
+        });
         Group(null,
-            ModToggle(cfg, "Toolbar", "", cfg.MoveToolbar, "toolbar", v => cfg.MoveToolbar = v),
-            ModToggle(cfg, "Clock and gold", "", cfg.MoveClock, "clock", v => cfg.MoveClock = v),
-            ModToggle(cfg, "Energy and health", "Also hides the extra bars from UI Info Suite 2", cfg.MoveBars, "bars", v => cfg.MoveBars = v),
-            ModToggle(cfg, "Buffs", "Food, drink and other effects, with the time left", cfg.MoveBuffs, "buffs", v => cfg.MoveBuffs = v),
-            ModToggle(cfg, "SoManyToolbars rows", "Hides its bag rows on the main screen. Your own action buttons stay.", cfg.MoveModToolbars, "modbars", v => cfg.MoveModToolbars = v),
+            Part("Toolbar", "", cfg.MoveToolbar, "toolbar", v => cfg.MoveToolbar = v),
+            Part("Clock and gold", "", cfg.MoveClock, "clock", v => cfg.MoveClock = v),
+            Part("Energy and health", "Also hides the extra bars from UI Info Suite 2", cfg.MoveBars, "bars", v => cfg.MoveBars = v),
+            Part("Buffs", "Food, drink and other effects, with the time left", cfg.MoveBuffs, "buffs", v => cfg.MoveBuffs = v),
+            Part("SoManyToolbars rows", "Moves its bag rows when Toolbar is on too. Your own action buttons stay.", cfg.MoveModToolbars, "modbars", v => cfg.MoveModToolbars = v));
+        Group("Before you play",
             ModToggle(cfg, "Title screen and save list", "", cfg.TitleOnSecondScreen, "title", v => cfg.TitleOnSecondScreen = v));
     }
 
@@ -122,7 +167,7 @@ public sealed class DualScreenView : SectionPage
     private void AddRepair()
     {
         Group(null,
-            SettingRows.Action(Activity, Theme, "Repair the mod", "Puts its original files back. Your settings stay.", "Repair", () =>
+            SettingRows.Action(Activity, Theme, "Repair the mod", $"Puts the original files of version {SetupService.BundledValleyDuoModVersion} back. Your settings stay.", "Repair", () =>
             {
                 try { SetupService.InstallBundledValleyDuoMod(Activity.Assets!, preserveConfig: true); }
                 catch (Exception ex) { Activity.ShowToast($"The repair didn't work: {ex.Message}"); return; }
