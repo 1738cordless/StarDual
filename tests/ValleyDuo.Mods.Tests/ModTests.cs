@@ -157,7 +157,7 @@ public class ModTests
         Assert.Equal("2 other mods need your attention first", ModNeeds.Headline(needs));
         Assert.Equal("Turn on SpaceCore first", ModNeeds.Headline(needs.Take(1).ToList()));
         Assert.Equal("You have everything it needs", ModNeeds.Headline(needs.Skip(2).ToList()));
-        Assert.Equal("It works on its own", ModNeeds.Headline(needs.Skip(3).ToList()));
+        Assert.Equal("No other mods needed", ModNeeds.Headline(needs.Skip(3).ToList()));
     }
 
     [Theory]

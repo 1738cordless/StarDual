@@ -217,7 +217,7 @@ public sealed class ModPreview : FrameLayout
         if (wide)
         {
             _first.AddView(words, new LayoutParams(WrapContent, WrapContent, GravityFlags.Bottom | GravityFlags.Start) { LeftMargin = side, BottomMargin = Dp(30) });
-            _first.AddView(_strip, new LayoutParams(WrapContent, Dp(64), GravityFlags.Bottom | GravityFlags.End) { RightMargin = side - Dp(4), BottomMargin = Dp(23) });
+            _first.AddView(_strip, new LayoutParams(0, Dp(64), GravityFlags.Bottom | GravityFlags.End) { RightMargin = side - Dp(4), BottomMargin = Dp(23) });
         }
         else
         {
@@ -401,8 +401,9 @@ public sealed class ModPreview : FrameLayout
     {
         if (_closing || _entry.NexusModId is not { } id || UiKit.FindViewByFocusKey(_buttons, "mod:download") is not Button button) return;
         // Changing the label is enough while it runs. Building the buttons again on every percent would drop the focus.
-        if (ModDownloads.ProgressOf(id) is { } text) button.Text = text;
-        else FillButtons();
+        if (ModDownloads.ProgressOf(id) is not { } text) { FillButtons(); return; }
+        button.Text = text;
+        FitStrip();
     }
 
     // ==================== Pictures ====================
@@ -586,7 +587,21 @@ public sealed class ModPreview : FrameLayout
         if (mod != null && !mod.UniqueId.Equals("Cordless.ValleyDuo", StringComparison.OrdinalIgnoreCase))
             Add("remove", "Remove", UiIconKind.Trash, () => ConfirmRemove(mod));
 
+        FitStrip();
         if (focused >= 0) FocusStop(_buttons.GetChildAt(Math.Min(focused, _buttons.ChildCount - 1)));
+    }
+
+    /// <summary>On a wide screen the strip gets the room beside the buttons: three and a half pictures at most, so that it
+    /// shows there are more.</summary>
+    private void FitStrip()
+    {
+        if (_page.Width <= _page.Height || _strip.LayoutParameters is not { } size) return;
+        int one = Dp(92), any = MeasureSpec.MakeMeasureSpec(0, MeasureSpecMode.Unspecified);
+        _buttons.Measure(any, any);
+        int room = Math.Min(_page.Width - Dp(64) - _buttons.MeasuredWidth - Dp(20), Math.Min(_pictures.Count * one, one * 7 / 2));
+        size.Width = Math.Max(0, room);
+        _strip.LayoutParameters = size;
+        _strip.Visibility = _pictures.Count > 1 && room >= one ? ViewStates.Visible : ViewStates.Invisible;
     }
 
     private void ConfirmRemove(InstalledModInfo mod)
@@ -627,7 +642,7 @@ public sealed class ModPreview : FrameLayout
 
         var required = needs.Where(n => !n.Optional).ToList();
         var optional = needs.Where(n => n.Optional).ToList();
-        AddHeading("What it needs", required.Count == 0 ? "Nothing else. This mod works on its own."
+        AddHeading("What it needs", required.Count == 0 ? "No other mods. You can use it right away."
             : required.All(n => !n.Blocks) ? "You have everything it needs."
             : required.Count(n => n.Blocks) == 1 ? "This mod won't work until you sort out the one marked below."
             : "This mod won't work until you sort out the ones marked below.");
@@ -952,7 +967,7 @@ public sealed class ModPreview : FrameLayout
             else if (down) GoToSecond();
             else if (left && button > 0) FocusStop(buttons[button - 1]);
             else if (right && button < buttons.Count - 1) FocusStop(buttons[button + 1]);
-            else if (right && _pictures.Count > 1) FocusStrip(_at);
+            else if (right && _strip.Visibility == ViewStates.Visible) FocusStrip(_at);
             return true;
         }
         if (ReferenceEquals(at.Parent, _strip))
@@ -994,16 +1009,7 @@ public sealed class ModPreview : FrameLayout
 
     private sealed class StripLayout : LinearLayoutManager
     {
-        private readonly int _widest;
-        public StripLayout(Context ctx) : base(ctx, Horizontal, false) => _widest = UiKit.Dp(ctx, 92) * 7 / 2;
-
-        // As wide as its pictures, up to three and a half of them.
-        public override void OnMeasure(RecyclerView.Recycler recycler, RecyclerView.State state, int widthSpec, int heightSpec)
-        {
-            int room = MeasureSpec.GetSize(widthSpec);
-            int width = MeasureSpec.GetMode(widthSpec) == MeasureSpecMode.Exactly ? room : Math.Min(Math.Min(room, _widest), ItemCount * (_widest * 2 / 7));
-            SetMeasuredDimension(width, MeasureSpec.GetSize(heightSpec));
-        }
+        public StripLayout(Context ctx) : base(ctx, Horizontal, false) { }
 
         // ShowPicture does the scrolling.
         public override bool RequestChildRectangleOnScreen(RecyclerView parent, View child, Rect rect, bool immediate, bool focusedChildVisible) => false;

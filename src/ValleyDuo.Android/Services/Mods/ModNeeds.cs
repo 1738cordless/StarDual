@@ -90,7 +90,7 @@ public static class ModNeeds
     public static string Headline(IReadOnlyList<ModNeed> needs)
     {
         var todo = needs.Where(n => n.Blocks).ToList();
-        if (todo.Count == 0) return needs.Any(n => !n.Optional) ? "You have everything it needs" : "It works on its own";
+        if (todo.Count == 0) return needs.Any(n => !n.Optional) ? "You have everything it needs" : "No other mods needed";
         string verb = todo.All(n => n.State == NeedState.TurnedOff) ? "Turn on" : todo.All(n => n.State == NeedState.TooOld) ? "Update" : "Get";
         if (todo.Count == 1) return $"{verb} {todo[0].Name} first";
         return todo.Select(n => n.State).Distinct().Count() == 1 || verb == "Get" && todo.All(n => n.State is NeedState.Missing or NeedState.Elsewhere)

@@ -44,6 +44,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
     private readonly RoomyGridLayoutManager _layout;
     private readonly CardAdapter _adapter;
     private readonly TextView _message;
+    private readonly Button _retry;
     private readonly Android.OS.Handler _ui = new(Android.OS.Looper.MainLooper!);
 
     private List<InstalledModInfo> _installed = new();
@@ -90,7 +91,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
         var list = new FrameLayout(activity);
         column.AddView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
 
-        _grid = new RecyclerView(activity) { VerticalScrollBarEnabled = false, Focusable = false, HasFixedSize = true };
+        _grid = new CardGrid(activity) { VerticalScrollBarEnabled = false, Focusable = false, HasFixedSize = true };
         UiKit.DisableSystemFocusWash(_grid);
         _grid.SetClipToPadding(false);
         _grid.SetPadding(Dp(20), Dp(10), Dp(20), Dp(36));
@@ -110,9 +111,10 @@ public sealed class ModsView : FrameLayout, ICursorPage
         _message.Gravity = GravityFlags.Center;
         _message.SetPadding(Dp(40), 0, Dp(40), Dp(40));
         _message.Visibility = ViewStates.Gone;
-        _message.Click += (_, _) => { if (_pageFailed) LoadNextPage(); };
-        UiKit.DisableSystemFocusWash(_message);
         list.AddView(_message, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        _retry = UiKit.SecondaryButton(activity, theme, "Try again", LoadNextPage, icon: UiIconKind.Refresh, focusKey: "mods:retry");
+        _retry.Visibility = ViewStates.Gone;
+        list.AddView(_retry, new LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent, GravityFlags.Center) { TopMargin = Dp(28) });
 
         BuildHeader();
         ShowEntries(keepPlace: false);
@@ -181,7 +183,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
         var row = current?.Parent is LinearLayout parent && (ReferenceEquals(parent, _topRow) || ReferenceEquals(parent, _chipRow)) ? parent : null;
         if (row == null)
         {
-            if (current == null || !ReferenceEquals(current, _message)) { RestoreCursor(); return true; }
+            if (current == null || !ReferenceEquals(current, _retry)) { RestoreCursor(); return true; }
             if (dir == FocusSearchDirection.Up) FocusNearest(_chipRow, current);
             return true;
         }
@@ -194,7 +196,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
                 break;
             case FocusSearchDirection.Down when row == _topRow: FocusNearest(_chipRow, current!); break;
             case FocusSearchDirection.Down when _adapter.ItemCount > 0: FocusCard(_lastFocused); break;
-            case FocusSearchDirection.Down when _message.Visibility == ViewStates.Visible && _pageFailed: UiKit.FocusAndScrollIntoView(_message, null); break;
+            case FocusSearchDirection.Down when _retry.Visibility == ViewStates.Visible: _onCards = true; UiKit.FocusAndScrollIntoView(_retry, null); break;
             case FocusSearchDirection.Up when row == _chipRow: FocusNearest(_topRow, current!); break;
         }
         return true;
@@ -239,7 +241,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
             int from = _layout.FindFirstCompletelyVisibleItemPosition(), to = _layout.FindLastVisibleItemPosition();
             FocusCard(from >= 0 && (_lastFocused < from || _lastFocused > to) ? from : _lastFocused);
         }
-        else if (_onCards && _pageFailed) UiKit.FocusAndScrollIntoView(_message, null);
+        else if (_onCards && _retry.Visibility == ViewStates.Visible) UiKit.FocusAndScrollIntoView(_retry, null);
         else if ((UiKit.FindViewByFocusKey(_column, _lastKey) ?? UiKit.FindViewByFocusKey(_topRow, OpenTabKey)) is { } view) FocusInHeader(view);
         return true;
     }
@@ -544,14 +546,14 @@ public sealed class ModsView : FrameLayout, ICursorPage
     private void UpdateMessage()
     {
         var text = _adapter.ItemCount > 0 ? ""
-            : _browsing ? (_pageFailed ? "Couldn't reach Nexus Mods. Check your internet connection, then tap here to try again." : "No mods match. Try another word or type.")
+            : _browsing ? (_pageFailed ? "Couldn't reach Nexus Mods. Check your internet connection." : "No mods match. Try another word or type.")
             : !_scanned ? ""
             : _installed.Count == 0 ? "No mods yet. Choose Browse to find some."
             : _filter == "problems" ? "Nothing needs attention."
             : "No installed mods match.";
         _message.Text = text;
         _message.Visibility = text.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
-        _message.Focusable = _message.Clickable = _browsing && _pageFailed;
+        _retry.Visibility = _browsing && _pageFailed && text.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
     }
 
     private async void LoadNextPage()
@@ -673,6 +675,17 @@ public sealed class ModsView : FrameLayout, ICursorPage
     }
 
     // ==================== Grid plumbing ====================
+
+    /// <summary>Fades cards out at its very edges. Android would do it inside the padding, where cards still show.</summary>
+    private sealed class CardGrid : RecyclerView
+    {
+        public CardGrid(Context ctx) : base(ctx) { }
+        protected override bool IsPaddingOffsetRequired => true;
+        protected override int TopPaddingOffset => -PaddingTop;
+        protected override int BottomPaddingOffset => PaddingBottom;
+        protected override int LeftPaddingOffset => -PaddingLeft;
+        protected override int RightPaddingOffset => PaddingRight;
+    }
 
     /// <summary>Keeps a screen of cards ready above and below, so focus always has somewhere to go.</summary>
     private sealed class RoomyGridLayoutManager : GridLayoutManager
