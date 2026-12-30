@@ -22,6 +22,8 @@ public sealed class NexusModDetails
 {
     public NexusModSummary Summary { get; set; } = new();
     public List<string> Images { get; } = new();
+    /// <summary>The small version of each picture, for the ones that have one.</summary>
+    public Dictionary<string, string> Thumbnails { get; } = new();
     public string Description { get; set; } = "";
     public List<NexusRequirement> Requirements { get; } = new();
 }
@@ -209,7 +211,9 @@ public static class NexusCatalog
         void Add(JsonElement image)
         {
             var url = Text(image, "url");
-            if (url.Length > 0 && !details.Images.Contains(url)) details.Images.Add(url);
+            if (url.Length == 0 || details.Images.Contains(url)) return;
+            details.Images.Add(url);
+            if (Text(image, "thumbnail_url") is { Length: > 0 } small) details.Thumbnails[url] = small;
         }
         if (Path(data, "primary_image") is { ValueKind: JsonValueKind.Object } primary) Add(primary);
         if (Path(data, "gallery_images") is { ValueKind: JsonValueKind.Array } gallery)

@@ -53,6 +53,9 @@ public static class HomeArt
         return picture;
     }
 
+    /// <summary>A blurred copy of any picture. Takes a moment, so call it in the background.</summary>
+    public static Bitmap BlurredCopy(Bitmap picture) => Blur(picture, BlurHeight);
+
     private static Bitmap Farm(Context ctx)
         => _farm ??= BitmapFactory.DecodeResource(ctx.Resources, Resource.Drawable.home_farm, new BitmapFactory.Options { InScaled = false })!;
 

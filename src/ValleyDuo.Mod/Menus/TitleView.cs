@@ -31,10 +31,14 @@ public sealed class TitleView : View
     /// <summary>True while the bottom screen buttons have focus (vs D-pad focus on the top screen).</summary>
     public static bool IsBottomFocused => activeInstance != null && activeInstance.bottomFocused;
 
-    /// <summary>True while the top-screen cursor should stay hidden on the Start Screen (during intro animation
-    /// or while the Left Joystick is focused on the bottom screen — clears immediately on D-Pad or opening any submenu).</summary>
+    /// <summary>True on the main Start Screen while the top-screen cursor is kept on that screen's own icons.</summary>
+    public static bool OwnsTopCursor { get; private set; }
+
+    /// <summary>True while the top-screen cursor should stay hidden on the Start Screen: during the intro, and for the
+    /// moments it isn't on an icon (a finger is down). Any submenu gets the normal cursor back.</summary>
     public static bool HideTopCursor
-        => activeInstance != null && Title is TitleMenu && TitleMenu.subMenu == null && activeInstance.bottomFocused;
+        => activeInstance != null && Title is TitleMenu tm && TitleMenu.subMenu == null
+            && (OwnsTopCursor ? !activeInstance.OnTopIcon(tm) : !Ready(tm) || activeInstance.bottomFocused);
 
     /// <summary>Internal re-entrancy guard so TitleView can read raw pad before HudPatches filters it.</summary>
     public static bool ReadingRawPad;
@@ -43,6 +47,7 @@ public sealed class TitleView : View
     {
         OwnsLeftStick = false;
         OwnsConfirmA = false;
+        OwnsTopCursor = false;
     }
 
     public static void NotifyDpadPressed()
@@ -104,6 +109,7 @@ public sealed class TitleView : View
     int lastReleasedDir;
     bool stickRepeated;
     bool centeredStartCursor;
+    int topIconId = MuteId;
 
     static List<ClickableTextureComponent> Buttons(TitleMenu tm) => tm.buttons.Where(c => Names.Contains(c.name)).Take(4).ToList();
 
@@ -123,6 +129,7 @@ public sealed class TitleView : View
         holdSuppressA = false;
         prevA = false;
         centeredStartCursor = false;
+        topIconId = MuteId;
         ClearPadOwnership();
     }
 
@@ -213,6 +220,9 @@ public sealed class TitleView : View
         int visibleCount = Math.Min(shown, buttons.Count);
         bool activeOnStart = TitleMenu.subMenu == null && Ready(tm) && visibleCount > 0;
         OwnsLeftStick = activeOnStart;
+        // With snapping turned off in the game's options the cursor roams freely, so it is left alone.
+        OwnsTopCursor = activeOnStart && Game1.options.snappyMenus && (pad.IsConnected || Game1.options.gamepadControls);
+        if (OwnsTopCursor) KeepCursorOnIcon(tm);
 
         if (!activeOnStart)
         {
@@ -357,6 +367,91 @@ public sealed class TitleView : View
             Game1.playSound("smallSelect");
             S.Redraw();
         }
+    }
+
+    // ---------- the cursor on the top screen ----------
+
+    // The game's own IDs for what is on its title screen.
+    const int MuteId = 81111, FirstTitleId = 81111, LastTitleId = 81119;
+
+    /// <summary>The icons still on the top screen: the game's four in the corners and any another mod added, such as
+    /// Generic Mod Config Menu's. The game would also stop at New, Load, Co-op and Exit, which are invisible up there.</summary>
+    static List<ClickableComponent> TopIcons(TitleMenu tm)
+    {
+        var icons = new List<ClickableComponent>();
+        void Add(ClickableComponent c)
+        {
+            if (c != null && c.visible && !icons.Any(i => i.myID == c.myID)) icons.Add(c);
+        }
+        Add(tm.muteMusicButton);
+        Add(tm.windowedButton);
+        Add(tm.languageButton);
+        Add(tm.aboutButton);
+        if (tm.allClickableComponents != null)
+            foreach (var c in tm.allClickableComponents)
+                if (c != null && c.myID >= 0 && c.myID is < FirstTitleId or > LastTitleId) Add(c);
+        return icons;
+    }
+
+    static Point CursorSpot(ClickableComponent c) => new(c.bounds.Right - c.bounds.Width / 4, c.bounds.Bottom - c.bounds.Height / 4);
+
+    static bool CursorAt(ClickableComponent c)
+    {
+        var spot = CursorSpot(c);
+        return Math.Abs(Game1.getMouseX(ui_scale: true) - spot.X) <= 2 && Math.Abs(Game1.getMouseY(ui_scale: true) - spot.Y) <= 2;
+    }
+
+    ClickableComponent TopIcon(TitleMenu tm)
+    {
+        var icons = TopIcons(tm);
+        return icons.FirstOrDefault(c => c.myID == topIconId) ?? icons.FirstOrDefault();
+    }
+
+    bool OnTopIcon(TitleMenu tm) => TopIcon(tm) is { } c && CursorAt(c);
+
+    /// <summary>The game wants the cursor on New or Load whenever it opens or comes back to this screen. Those are hidden
+    /// up there, so it stayed in the middle, and the right stick pushes it anywhere. This puts it back on its icon before
+    /// the picture is drawn.</summary>
+    void KeepCursorOnIcon(TitleMenu tm)
+    {
+        // The game may have picked an icon itself: About, after closing it.
+        var snapped = tm.currentlySnappedComponent;
+        if (snapped != null && TopIcons(tm).Any(c => c.myID == snapped.myID)) topIconId = snapped.myID;
+
+        if (TopIcon(tm) is not { } icon) return;
+        topIconId = icon.myID;
+        tm.currentlySnappedComponent = icon;
+        // A finger on the top screen is the mouse until it lets go.
+        if (Game1.input.GetMouseState().LeftButton == ButtonState.Pressed) return;
+        if (!CursorAt(icon)) tm.snapCursorToCurrentSnappedComponent();
+    }
+
+    /// <summary>Moves the top cursor to the next icon that way (0 up, 1 right, 2 down, 3 left), or leaves it where it is.
+    /// False when this isn't the Start Screen, so the game moves it as usual.</summary>
+    public static bool MoveTopCursor(IClickableMenu menu, int direction)
+    {
+        if (!OwnsTopCursor || activeInstance == null || menu is not TitleMenu tm || tm != Title || TitleMenu.subMenu != null) return false;
+        if (activeInstance.TopIcon(tm) is not { } from) return true;
+
+        ClickableComponent best = null;
+        float bestCost = float.MaxValue;
+        foreach (var c in TopIcons(tm))
+        {
+            float x = c.bounds.Center.X - from.bounds.Center.X, y = c.bounds.Center.Y - from.bounds.Center.Y;
+            float ahead = direction switch { 0 => -y, 1 => x, 2 => y, _ => -x };
+            float aside = Math.Abs(direction is 0 or 2 ? x : y);
+            // The icons sit in the corners, far apart, so "that way" is generous; an icon nearly straight ahead still wins.
+            if (c == from || ahead <= 0f || ahead < aside * 0.35f) continue;
+            float cost = ahead + aside * 2f;
+            if (cost < bestCost) { best = c; bestCost = cost; }
+        }
+
+        var to = best ?? from;
+        activeInstance.topIconId = to.myID;
+        tm.currentlySnappedComponent = to;
+        tm.snapCursorToCurrentSnappedComponent();
+        if (best != null) Game1.playSound("shiny4");
+        return true;
     }
 
     static bool IsOppositeDir(int a, int b)

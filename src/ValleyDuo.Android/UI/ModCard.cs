@@ -23,19 +23,28 @@ public sealed class ModEntry
 }
 
 /// <summary>
-/// A mod in the grid. Cards are reused while scrolling and only their contents change. The focus ring is
-/// drawn on top of the card, without scaling or shadows, so fast movement leaves no trail.
+/// A mod in the grid: its cover, with the name straight on the backdrop below it. Cards are reused while scrolling and
+/// only their contents change. The outline is drawn on top of the cover, without fading, so fast movement leaves no trail.
 /// </summary>
 public sealed class ModCard : LinearLayout
 {
-    public const int HeightDp = 160;
+    private const int TextHeightDp = 54;
 
     private readonly ValleyTheme _theme;
     private readonly ModImageView _cover;
-    private readonly TextView _placeholder, _badge, _title, _detail, _downloads;
+    private readonly ImageView _placeholder;
+    private readonly TextView _badge, _title, _detail, _downloads;
     private readonly ImageView _warning, _requirement;
 
     public ModEntry? Entry { get; private set; }
+    /// <summary>The part with the picture, which grows into the banner when the mod opens.</summary>
+    public FrameLayout Cover { get; }
+    /// <summary>While the picture is on its way to or from the banner, it must not be here as well.</summary>
+    public bool CoverHidden { set => Cover.Visibility = value ? ViewStates.Invisible : ViewStates.Visible; }
+
+    /// <summary>The height of a card this wide, with a cover the shape of a screenshot.</summary>
+    public static int HeightFor(Context ctx, int width) => width * 9 / 16 + UiKit.Dp(ctx, TextHeightDp);
+
     public Action<ModCard>? Opened { get; set; }
     public Action<ModCard>? Toggled { get; set; }
 
@@ -50,28 +59,30 @@ public sealed class ModCard : LinearLayout
         Focusable = true;
         Clickable = true;
         UiKit.DisableSystemFocusWash(this);
-        Background = UiKit.RoundedBox(theme.Parse(theme.Surface), Dp(UiKit.Corner));
-        ClipToOutline = true;
+        SetClipChildren(false);
+        UiMotion.AttachPress(this);
 
         var ring = new StateListDrawable();
-        var focused = UiKit.RoundedBox(Color.Transparent, Dp(UiKit.Corner), primary, Dp(2.5f));
-        ring.AddState(new[] { Android.Resource.Attribute.StatePressed }, UiKit.RoundedBox(Color.Argb(28, primary.R, primary.G, primary.B), Dp(UiKit.Corner), primary, Dp(2.5f)));
-        ring.AddState(new[] { Android.Resource.Attribute.StateFocused }, focused);
-        ring.AddState(Array.Empty<int>(), UiKit.RoundedBox(Color.Transparent, Dp(UiKit.Corner), theme.Parse(theme.Border), Math.Max(1, Dp(0.85f))));
-        Foreground = ring;
+        ring.AddState(new[] { Android.Resource.Attribute.StatePressed }, UiKit.RoundedBox(Color.Argb(40, 255, 255, 255), Dp(UiKit.Corner), primary, Dp(2.5f)));
+        ring.AddState(new[] { Android.Resource.Attribute.StateFocused }, UiKit.RoundedBox(Color.Transparent, Dp(UiKit.Corner), primary, Dp(2.5f)));
+        ring.AddState(Array.Empty<int>(), new ColorDrawable(Color.Transparent));
 
-        var top = new FrameLayout(ctx);
-        top.SetBackgroundColor(theme.Parse(theme.SurfaceElevated));
+        var top = Cover = new FrameLayout(ctx)
+        {
+            Background = UiKit.RoundedBox(UiKit.Glass(theme, 0.09f), Dp(UiKit.Corner)),
+            ClipToOutline = true,
+            DuplicateParentStateEnabled = true,
+            Foreground = ring
+        };
         AddView(top, new LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
 
-        _placeholder = new TextView(ctx) { TextSize = 30f, Gravity = GravityFlags.Center };
-        _placeholder.SetTypeface(Typeface.DefaultBold, TypefaceStyle.Bold);
-        _placeholder.SetTextColor(UiKit.BlendColors(theme.Parse(theme.SurfaceElevated), theme.Parse(theme.TextMuted), 0.55f));
-        top.AddView(_placeholder, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
+        // For mods without a picture of their own
+        _placeholder = UiKit.Icon(ctx, UiIconKind.Mods, UiKit.Glass(theme, 0.30f), 32);
+        top.AddView(_placeholder, new FrameLayout.LayoutParams(Dp(32), Dp(32), GravityFlags.Center));
 
         _cover = new ModImageView(ctx);
         _cover.SetScaleType(ImageView.ScaleType.CenterCrop);
-        // A turned-off mod's cover is see-through, so the letter behind it has to go.
+        // A turned-off mod's cover is see-through, so the icon behind it has to go.
         _cover.Loaded = (_, _) => _placeholder.Visibility = ViewStates.Invisible;
         top.AddView(_cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
 
@@ -82,8 +93,8 @@ public sealed class ModCard : LinearLayout
         _badge.Click += (_, _) => { if (Entry?.Installed != null && Toggled != null) Toggled(this); else Opened?.Invoke(this); };
 
         var body = new LinearLayout(ctx) { Orientation = Orientation.Vertical };
-        body.SetPadding(Dp(12), Dp(9), Dp(12), Dp(10));
-        AddView(body, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+        body.SetPadding(Dp(4), Dp(8), Dp(4), 0);
+        AddView(body, new LayoutParams(ViewGroup.LayoutParams.MatchParent, Dp(TextHeightDp)));
 
         _title = UiKit.TitleText(ctx, theme, "", 14f);
         OneLine(_title);
@@ -91,27 +102,27 @@ public sealed class ModCard : LinearLayout
 
         var footer = new LinearLayout(ctx) { Orientation = Orientation.Horizontal };
         footer.SetGravity(GravityFlags.CenterVertical);
-        footer.SetPadding(0, Dp(4), 0, 0);
+        footer.SetPadding(0, Dp(2), 0, 0);
         body.AddView(footer);
 
         ImageView Icon(UiIconKind kind, string colour)
         {
             var icon = new ImageView(ctx);
-            icon.SetImageDrawable(UiIcons.Create(ctx, kind, theme.Parse(colour), 13));
-            var lp = new LayoutParams(Dp(13), Dp(13)) { RightMargin = Dp(6) };
+            icon.SetImageDrawable(UiIcons.Create(ctx, kind, theme.Parse(colour), 15));
+            var lp = new LayoutParams(Dp(15), Dp(15)) { RightMargin = Dp(6) };
             footer.AddView(icon, lp);
             return icon;
         }
         _warning = Icon(UiIconKind.Warning, theme.Danger);
         _requirement = Icon(UiIconKind.Link, theme.TextSecondary);
 
-        _detail = UiKit.BodyText(ctx, theme, "", 11f, muted: true);
+        _detail = UiKit.BodyText(ctx, theme, "", 12f, muted: true);
         OneLine(_detail);
         footer.AddView(_detail, new LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
 
-        _downloads = UiKit.BodyText(ctx, theme, "", 11f);
+        _downloads = UiKit.BodyText(ctx, theme, "", 12f);
         _downloads.SetSingleLine(true);
-        _downloads.SetCompoundDrawables(UiIcons.Create(ctx, UiIconKind.Download, theme.Parse(theme.TextSecondary), 13), null, null, null);
+        _downloads.SetCompoundDrawables(UiIcons.Create(ctx, UiIconKind.Download, theme.Parse(theme.TextSecondary), 15), null, null, null);
         _downloads.CompoundDrawablePadding = Dp(4);
         _downloads.SetPadding(Dp(8), 0, 0, 0);
         footer.AddView(_downloads);
@@ -135,8 +146,8 @@ public sealed class ModCard : LinearLayout
 
         _title.Text = entry?.Name ?? "";
         _title.SetTextColor(_theme.Parse(off ? _theme.TextSecondary : _theme.TextPrimary));
-        _placeholder.Text = entry == null || entry.Name.Length == 0 ? "" : entry.Name[..1].ToUpperInvariant();
-        _placeholder.Visibility = ViewStates.Visible;
+        CoverHidden = false;
+        _placeholder.Visibility = entry == null ? ViewStates.Invisible : ViewStates.Visible;
         _cover.Load(CoverUrl(nexus), coverWidth);
         _cover.ImageAlpha = off ? 90 : 255;
 

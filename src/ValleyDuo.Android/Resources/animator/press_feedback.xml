@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Cards and buttons dip slightly while pressed. Focus only changes the border, so fast stepping never smears. -->
+<!-- Buttons and cards grow a little with the focus and dip while pressed. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
   <item android:state_pressed="true">
     <set>
@@ -7,10 +7,16 @@
       <objectAnimator android:propertyName="scaleY" android:duration="70" android:valueTo="0.97" android:valueType="floatType" />
     </set>
   </item>
+  <item android:state_focused="true">
+    <set>
+      <objectAnimator android:propertyName="scaleX" android:duration="140" android:valueTo="1.04" android:valueType="floatType" />
+      <objectAnimator android:propertyName="scaleY" android:duration="140" android:valueTo="1.04" android:valueType="floatType" />
+    </set>
+  </item>
   <item>
     <set>
-      <objectAnimator android:propertyName="scaleX" android:duration="160" android:valueTo="1" android:valueType="floatType" />
-      <objectAnimator android:propertyName="scaleY" android:duration="160" android:valueTo="1" android:valueType="floatType" />
+      <objectAnimator android:propertyName="scaleX" android:duration="140" android:valueTo="1" android:valueType="floatType" />
+      <objectAnimator android:propertyName="scaleY" android:duration="140" android:valueTo="1" android:valueType="floatType" />
     </set>
   </item>
 </selector>

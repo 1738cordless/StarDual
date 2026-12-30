@@ -56,4 +56,13 @@ public sealed class SourceTests
         Assert.Contains("LaunchMode = LaunchMode.SingleTop", File.ReadAllText(Path.Combine(app, "MainActivity.cs")));
         Assert.DoesNotContain("ActivityFlags.ClearTop", File.ReadAllText(Path.Combine(app, "Services", "KeepAliveService.cs")));
     }
+
+    /// <summary>Better Keyboard trusts the sizes of any type with this name, so a stand-in moves its letters off their keys.</summary>
+    [Fact]
+    public void The_app_does_not_pretend_to_have_the_keyboard_font_helper()
+    {
+        var bridge = File.ReadAllText(Path.Combine(Root, "src", "ValleyDuo.Android", "GameHost", "CinderboxCompatBridge.cs"));
+
+        Assert.DoesNotContain("class FontHelper", bridge);
+    }
 }

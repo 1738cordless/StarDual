@@ -70,8 +70,19 @@ public sealed partial class Shell
         barScale = Math.Min(1.5f, (W - 16) / 800f);
         int barW = (int)(800 * barScale), barH = (int)(96 * barScale);
         bar = new Rectangle((W - barW) / 2, H - barH - 4, barW, barH);
-        panel = new Rectangle(Gap, Gap + TabH - 4, W - SideW - Gap * 2 - 4, bar.Y - 6 - (Gap + TabH - 4));
+        Arrange();
         return ((int)MathF.Round(W * Quality), (int)MathF.Round(H * Quality));
+    }
+
+    /// <summary>The toolbar is down here. If not, it's on the top screen, and pages get its room.</summary>
+    public bool HasToolbar => Config.MoveToolbar;
+
+    /// <summary>Everything above the toolbar, or down to the edge without one. Looked at for every picture, as the
+    /// setting can change at any time.</summary>
+    void Arrange()
+    {
+        int top = Gap + TabH - 4, bottom = HasToolbar ? bar.Y - 6 : H - Gap;
+        panel = new Rectangle(Gap, top, W - SideW - Gap * 2 - 4, bottom - top);
     }
 
     // ---------- what to show ----------
@@ -84,6 +95,7 @@ public sealed partial class Shell
     public string Page => page;
     public View Current => current;
     public bool OnTitle => current == title;
+    public bool Loading => current == null || current == loading;
     public bool Lively => current?.Lively == true;
     public string ShowingName => current?.GetType().Name ?? "nothing";
 
@@ -117,6 +129,7 @@ public sealed partial class Shell
         if (!Context.IsWorldReady)
             return Game1.activeClickableMenu is TitleMenu ? title : Game1.activeClickableMenu is SaveGameMenu ? saving : loading;
         if (MenuView() is View v) return v;
+        if (GoingToBed) return choices;
         if ((Game1.eventUp && !Festival) || Game1.farmEvent != null) return cutscene;
         return pages[page];
     }
@@ -206,7 +219,7 @@ public sealed partial class Shell
         if (Dimmed >= 1f) return 1;
         var h = new HashCode();
         h.Add(Dimmed); h.Add(Nudge); h.Add(near?.Name); h.Add(nearState);
-        h.Add(version); h.Add(current?.GetType()); h.Add(pressed);
+        h.Add(version); h.Add(HasToolbar); h.Add(current?.GetType()); h.Add(pressed);
         if (Context.IsWorldReady)
         {
             var p = Game1.player;
@@ -265,6 +278,22 @@ public sealed partial class Shell
         }
     }
 
+    /// <summary>Runs a draw with everything moved over, for the game's sprites that only know their place on the top screen.</summary>
+    public void Moved(SpriteBatch b, int dx, int dy, Action draw)
+    {
+        var before = matrix;
+        b.End();
+        matrix = Matrix.CreateTranslation(dx, dy, 0f) * before;
+        Begin(b);
+        try { draw(); }
+        finally
+        {
+            b.End();
+            matrix = before;
+            Begin(b);
+        }
+    }
+
     /// <summary>Lets world drawing use the batch and device directly, clipped to a box.</summary>
     public void Raw(SpriteBatch b, Rectangle r, Action<Matrix, Rectangle> draw)
     {
@@ -279,6 +308,7 @@ public sealed partial class Shell
         clip = null; layerScale = 1f;
         hits.Clear(); drops.Clear(); scrolls.Clear();
         if (current == null || W == 0) return;
+        Arrange();
         try
         {
             Begin(b);

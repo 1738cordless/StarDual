@@ -69,6 +69,7 @@ public static class HudPatches
             }
             harmony.Patch(Need(typeof(TitleMenu), "receiveGamePadButton", typeof(Buttons)), prefix: Mine(nameof(Prefix_TitleGamePadButton), first));
             harmony.Patch(Need(typeof(IClickableMenu), "drawMouse", typeof(SpriteBatch), typeof(bool), typeof(int)), prefix: Mine(nameof(SkipTopTitleMouse), first));
+            harmony.Patch(Need(typeof(IClickableMenu), "applyMovementKey", typeof(int)), prefix: Mine(nameof(KeepTitleCursorOnIcons), first));
         });
 
         // Cinderbox's clock box add-on draws its touch buttons after the clock, even when the clock is skipped.
@@ -131,9 +132,13 @@ public static class HudPatches
     static void NoBuffsTouch(ref bool __result) => __result &= !HidesBuffs;
     static bool SkipRowSwap(bool right) => !(On && bumpers.Blocks(right));
 
-    /// <summary>Hides the stray top-screen cursor on the Start Screen while the bottom screen companion
-    /// is showing the intro or has joystick focus. Reappears immediately as soon as the user picks a menu
-    /// option (TitleMenu.subMenu != null) or presses D-Pad to control the top screen.</summary>
+    /// <summary>On the main Start Screen only: the D-pad goes from icon to icon on the top screen, never to New, Load,
+    /// Co-op and Exit, which are on the second screen.</summary>
+    static bool KeepTitleCursorOnIcons(IClickableMenu __instance, int direction)
+        => !(On && config.TitleOnSecondScreen && TitleView.MoveTopCursor(__instance, direction));
+
+    /// <summary>Hides the top-screen cursor on the Start Screen during the intro and whenever it isn't on an icon.
+    /// Back to normal as soon as the user picks a menu option (TitleMenu.subMenu != null).</summary>
     static bool SkipTopTitleMouse(IClickableMenu __instance)
     {
         if (On && config.TitleOnSecondScreen && __instance is TitleMenu && TitleMenu.subMenu == null
@@ -144,23 +149,23 @@ public static class HudPatches
 
     /// <summary>On the main Start Screen only: keeps Left Stick & bottom-focused A off the top screen's
     /// TitleMenu while letting D-Pad (and top-focused A) pass straight through untouched.</summary>
-    static bool Prefix_TitleGamePadButton(TitleMenu __instance, Buttons b)
+    static bool Prefix_TitleGamePadButton(TitleMenu __instance, Buttons button)
     {
         if (!On || !TitleView.OwnsLeftStick || TitleMenu.subMenu != null)
             return true;
 
-        if (b is Buttons.DPadUp or Buttons.DPadDown or Buttons.DPadLeft or Buttons.DPadRight)
+        if (button is Buttons.DPadUp or Buttons.DPadDown or Buttons.DPadLeft or Buttons.DPadRight)
         {
             TitleView.NotifyDpadPressed();
             return true;
         }
 
-        if (b is Buttons.LeftThumbstickLeft or Buttons.LeftThumbstickRight or Buttons.LeftThumbstickUp or Buttons.LeftThumbstickDown)
+        if (button is Buttons.LeftThumbstickLeft or Buttons.LeftThumbstickRight or Buttons.LeftThumbstickUp or Buttons.LeftThumbstickDown)
         {
             return false;
         }
 
-        if (b == Buttons.A && TitleView.OwnsConfirmA)
+        if (button == Buttons.A && TitleView.OwnsConfirmA)
         {
             return false;
         }
