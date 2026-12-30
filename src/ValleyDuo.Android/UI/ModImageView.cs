@@ -21,7 +21,7 @@ namespace ValleyDuo.UI;
 /// </summary>
 public sealed class ModImageView : ImageView
 {
-    private const long MemoryBudget = 48_000_000;
+    private const long MemoryBudget = 80_000_000;
     private const long DiskBudget = 160_000_000;
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
@@ -40,6 +40,13 @@ public sealed class ModImageView : ImageView
     /// <summary>Called with the picture's width and height once it is on screen.</summary>
     public Action<int, int>? Loaded { get; set; }
     public Action? Failed { get; set; }
+    public int FadeMs { get; set; } = 160;
+    /// <summary>The picture on screen, or null while there is none.</summary>
+    public Bitmap? Picture => (Drawable as Android.Graphics.Drawables.BitmapDrawable)?.Bitmap;
+
+    /// <summary>A picture that was shown a moment ago at this width, if it is still kept.</summary>
+    public static Bitmap? FromMemory(string? url, int widthPx)
+        => url is { Length: > 0 } && Memory.TryGetValue($"{widthPx}|{url}", out var hit) ? hit.Value.Image : null;
 
     public void Load(string? url, int widthPx)
     {
@@ -102,7 +109,7 @@ public sealed class ModImageView : ImageView
     private void Show(Bitmap image, bool animate)
     {
         SetImageBitmap(image);
-        if (animate) Animate()?.Alpha(1f).SetStartDelay(0).SetDuration(160).Start();
+        if (animate && UiMotion.Enabled) Animate()?.Alpha(1f).SetStartDelay(0).SetDuration(FadeMs).Start();
         else Alpha = 1f;
         Loaded?.Invoke(image.Width, image.Height);
     }

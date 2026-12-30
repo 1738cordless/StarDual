@@ -139,4 +139,33 @@ public class ModTests
         Assert.Equal(new[] { "https://p", "https://q" }, details.Images);
         Assert.Equal(7, details.Summary.Downloads);
     }
+
+    [Fact]
+    public void SaysWhatAModStillNeeds()
+    {
+        var on = Mod("Content Patcher", "2.0"); on.NexusModId = 1915;
+        var off = Mod("SpaceCore", "1.0"); off.IsEnabled = false;
+        var needs = ModNeeds.FromNexus(new NexusRequirement[]
+        {
+            new(1915, "Content Patcher", "Required", ""), new(1348, "SpaceCore", "", ""), new(3231, "Farm Type Manager (FTM)", "Framework Mod", ""),
+            new(9, "Extra Portraits", "Optional, for more faces", "")
+        }, new[] { on, off });
+        Assert.Equal(new[] { NeedState.TurnedOff, NeedState.Missing, NeedState.Ready, NeedState.Missing }, needs.Select(n => n.State));
+        Assert.Equal(new[] { false, false, false, true }, needs.Select(n => n.Optional));
+        Assert.Equal("", needs[2].Note);
+        Assert.Equal("Framework Mod", needs[1].Note);
+        Assert.Equal("2 other mods need your attention first", ModNeeds.Headline(needs));
+        Assert.Equal("Turn on SpaceCore first", ModNeeds.Headline(needs.Take(1).ToList()));
+        Assert.Equal("You have everything it needs", ModNeeds.Headline(needs.Skip(2).ToList()));
+        Assert.Equal("No other mods needed", ModNeeds.Headline(needs.Skip(3).ToList()));
+    }
+
+    [Theory]
+    [InlineData("Optional", true)]
+    [InlineData("Not required, but recommended", true)]
+    [InlineData("Highly recommended", true)]
+    [InlineData("Required, not optional", false)]
+    [InlineData("Required", false)]
+    [InlineData("", false)]
+    public void KnowsOptionalMods(string note, bool optional) => Assert.Equal(optional, ModNeeds.IsOptional(note));
 }

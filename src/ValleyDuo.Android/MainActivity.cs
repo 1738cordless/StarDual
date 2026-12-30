@@ -57,7 +57,7 @@ public class MainActivity : AppCompatActivity
     private int _currentTab; // 0=Home, 1=Mods, 2=Dual Screen, 3=Saves&Logs, 4=Settings
     private string _returnHomeFocusKey = "home:play";
     private LinearLayout? _shellRoot;
-    private FrameLayout? _contentHost;
+    private CursorHost? _contentHost;
     private ScrollView? _activeScrollView;
     private ModsView? _modsView;
     private SectionPage? _sectionPage;
@@ -408,6 +408,7 @@ public class MainActivity : AppCompatActivity
 
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
+        _contentHost?.ControllerUsed();
         if (_modsView != null) return _modsView.Move(dir);
         if (_sectionPage != null) return _sectionPage.Move(dir);
         var root = Window?.DecorView;
@@ -606,14 +607,9 @@ public class MainActivity : AppCompatActivity
             UiKit.DisableSystemFocusWash(_shellRoot);
             ViewCompat.SetOnApplyWindowInsetsListener(_shellRoot, new CutoutOnlyInsetsListener());
 
-            _contentHost = new FrameLayout(this)
-            {
-                Focusable = false,
-                FocusableInTouchMode = false
-            };
+            _contentHost = new CursorHost(this);
             _contentHost.SetClipChildren(true);
             _contentHost.SetClipToPadding(true);
-            UiKit.DisableSystemFocusWash(_contentHost);
             _contentHost.LayoutParameters = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f);
             _shellRoot.AddView(_contentHost);
 
@@ -720,6 +716,7 @@ public class MainActivity : AppCompatActivity
         var move = preserveState || _renderedTab < 0 || _renderedTab == _currentTab ? PageMove.None
             : _currentTab == 0 ? PageMove.Back : PageMove.Forward;
         _renderedTab = _currentTab;
+        _contentHost.PageChanging(samePage: preserveState);
         UiMotion.SwapPage(_contentHost, screen, move);
 
         if (_modsView != null) return; // It looks after its own focus and scrolling.
@@ -732,13 +729,13 @@ public class MainActivity : AppCompatActivity
         if (preserveState && scrollRef != null)
         {
             scrollRef.ViewTreeObserver?.AddOnPreDrawListener(
-                new PreDrawScrollAndFocusRestorer(scrollRef, decorRef, savedScrollY, restingScrollY, savedFocusKey));
+                new PreDrawScrollAndFocusRestorer(scrollRef, hostRef, savedScrollY, restingScrollY, savedFocusKey));
         }
         else if (_currentTab == 0 && scrollRef != null && !string.IsNullOrEmpty(savedFocusKey))
         {
             // Back from a page: home opens where it was left, instead of gliding there from the top.
             scrollRef.ViewTreeObserver?.AddOnPreDrawListener(
-                new PreDrawScrollAndFocusRestorer(scrollRef, decorRef, PreDrawScrollAndFocusRestorer.AtFocus, 0, savedFocusKey));
+                new PreDrawScrollAndFocusRestorer(scrollRef, hostRef, PreDrawScrollAndFocusRestorer.AtFocus, 0, savedFocusKey));
         }
         else
         {
@@ -776,14 +773,14 @@ public class MainActivity : AppCompatActivity
         public const int AtFocus = -1;
 
         private readonly ScrollView _scroll;
-        private readonly View? _decor;
+        private readonly CursorHost _host;
         private readonly int _targetY, _restingY;
         private readonly string? _focusKey;
 
-        public PreDrawScrollAndFocusRestorer(ScrollView scroll, View? decor, int targetY, int restingY, string? focusKey)
+        public PreDrawScrollAndFocusRestorer(ScrollView scroll, CursorHost host, int targetY, int restingY, string? focusKey)
         {
             _scroll = scroll;
-            _decor = decor;
+            _host = host;
             _targetY = targetY;
             _restingY = restingY;
             _focusKey = focusKey;
@@ -797,19 +794,22 @@ public class MainActivity : AppCompatActivity
 
                 if (!string.IsNullOrEmpty(_focusKey))
                 {
-                    var target = UiKit.FindViewByFocusKey(_decor, _focusKey);
+                    var target = UiKit.FindViewByFocusKey(_host, _focusKey);
                     if (target != null)
                         UiKit.FocusAndScrollIntoView(target, null);
                 }
                 if (_targetY == AtFocus)
                 {
                     UiMotion.JumpTo(_scroll, UiMotion.RestingY(_scroll));
+                    _host.PageReady();
                     return true;
                 }
 
                 // Also ends the glide that focusing just started. If the old page was still gliding, carry on with that.
                 UiMotion.JumpTo(_scroll, _targetY);
                 UiMotion.GlideTo(_scroll, _restingY);
+                // Its button may be gone, for example after a setting hid it. Take the nearest one then.
+                _host.PageReady();
             }
             catch { }
 
