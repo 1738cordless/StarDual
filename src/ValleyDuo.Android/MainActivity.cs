@@ -148,14 +148,40 @@ public class MainActivity : AppCompatActivity
     {
         base.OnPause();
         _resumed = false;
-        if (_screenOffDialog == null)
+        // On the way into the game the artwork stays until the game shows its own copy of it.
+        if (_screenOffDialog == null && !_launching)
             _secondScreen?.Dismiss();
+    }
+
+    /// <summary>The game says its own copy of the artwork is on the second screen, so this one can go.</summary>
+    private sealed class ArtworkHandover : BroadcastReceiver
+    {
+        private readonly MainActivity _activity;
+        public ArtworkHandover(MainActivity activity) => _activity = activity;
+        public override void OnReceive(Context? context, Intent? intent) => _activity.LetGoOfSecondScreen();
+    }
+
+    private ArtworkHandover? _artworkHandover;
+
+    private void LetGoOfSecondScreen()
+    {
+        if (!_resumed && _screenOffDialog == null) _secondScreen?.Dismiss();
+    }
+
+    private void ListenForArtworkHandover()
+    {
+        if (_artworkHandover != null) return;
+        _artworkHandover = new ArtworkHandover(this);
+        var filter = new IntentFilter(GameActivity.ArtworkUp);
+        if (OperatingSystem.IsAndroidVersionAtLeast(33)) RegisterReceiver(_artworkHandover, filter, ReceiverFlags.NotExported);
+        else RegisterReceiver(_artworkHandover, filter);
     }
 
     protected override void OnDestroy()
     {
         ExitScreenOffMode();
         _secondScreen?.Dismiss();
+        if (_artworkHandover != null) UnregisterReceiver(_artworkHandover);
         base.OnDestroy();
     }
 
@@ -884,13 +910,14 @@ public class MainActivity : AppCompatActivity
         ConfigManager.Current.LaunchWithSmapi = useSmapi;
         ConfigManager.Save();
 
-        _secondScreen?.Dismiss();
-
         var intent = new Intent(this, typeof(GameActivity));
         intent.PutExtra(GameActivity.ExtraUseSmapi, useSmapi);
 
         if (_launching) return;
         _launching = true;
+        ListenForArtworkHandover();
+        // The game answers within a few seconds. If it never does, don't leave the artwork over whatever came instead.
+        new Handler(Looper.MainLooper!).PostDelayed(LetGoOfSecondScreen, 20000);
         // Fade to the black that the game's loading screen starts with, so the two run into each other.
         if (_shellRoot == null) StartActivity(intent);
         else UiMotion.LeaveForGame(_shellRoot, () => StartActivity(intent));

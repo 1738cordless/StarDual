@@ -145,6 +145,7 @@ public sealed class ModPreview : FrameLayout
         BuildSecond(wide, width, height, side);
         content.AddView(_second, new LinearLayout.LayoutParams(MatchParent, WrapContent));
         content.SetPadding(0, 0, 0, 0);
+        ((GlideScrollView)_scroll).SetPages(_first, _second);
 
         // The banner arrives from the card, so it doesn't need the home screen's own entrance as well.
         bool quiet = UiKit.SuppressEntranceAnimations;
@@ -378,7 +379,7 @@ public sealed class ModPreview : FrameLayout
         _detailsFailed = false;
         _pickedPicture = false;
         _pictures = new();
-        _scroll.ScrollTo(0, 0);
+        UiMotion.JumpTo(_scroll, 0);
         Fill();
         FocusStop(_buttons.GetChildAt(0));
         UiMotion.FadeIn(_scroll, 260);
