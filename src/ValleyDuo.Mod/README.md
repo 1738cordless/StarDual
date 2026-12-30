@@ -1,4 +1,4 @@
-# Valley Duo second-screen mod 1.4.4
+# Valley Duo second-screen mod 1.4.8
 
 A second-screen companion for Stardew Valley (1.6.15, SMAPI 4) on dual-screen Android handhelds. It comes with the
 [Valley Duo app](https://github.com/1738cordless/ValleyDuo), and was called Stardual in version 1.3.
@@ -54,7 +54,8 @@ While a menu is open on the top screen the bumpers belong to that menu. LT and R
 - **Shipping bin:** the amount and *Ship* buttons are down here from the moment the bin opens, instead of on the top screen.
   Pick an item on either screen. With a controller, A picks it and A again ships the amount shown.
 
-Swipe sideways over a page to turn it. Tap a toolbar slot to hold it. Hold an item for its details. Holding food? *Eat* is next to it; it asks for a second tap.
+Swipe sideways over a page to turn it. On **Aim**, a quick swipe turns the page without using anything; to line up a tile by
+sliding, rest your finger on it for a moment first. Tap a toolbar slot to hold it. Hold an item for its details. Holding food? *Eat* is next to it; it asks for a second tap.
 Stand next to a villager and their hearts, today's gift and whether you've talked show at the side.
 
 ## Looking after the screen
@@ -67,6 +68,8 @@ Settings > "Dim the screen when you're away" switches all of it off.
 
 Every piece is moved separately. If another mod has changed one so much that it can't be moved, that piece stays on
 the top screen and the rest still works. Each can also be switched off under Settings.
+With "Move the toolbar down here" off, the toolbar is only on the top screen: pages down here grow into its place, and
+**Bag**, chests, shops and other menus with your bag show its row together with the rest.
 
 Tested together, on a PC: Better Keyboard, Better Shipping Menu, Better Shop Menu, Carpenter Touch, Cave Levels,
 DayTimeMoneyBox, Elevator Scale, Fishing Bar, Horse Hitbox, Tooltips, Zoom Range, CinderTap, Let Me Remap,

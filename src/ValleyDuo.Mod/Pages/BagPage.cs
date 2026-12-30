@@ -12,7 +12,7 @@ using StardewValley.Objects.Trinkets;
 
 namespace ValleyDuo;
 
-/// <summary>The rest of your bag, right above the toolbar. Drag things between the two, onto what you're wearing, or into the trash.</summary>
+/// <summary>The rest of your bag, right above the toolbar, or all of it while the toolbar is on the top screen. Drag things between the two, onto what you're wearing, or into the trash.</summary>
 public sealed class BagPage : View
 {
     readonly Scroll scroll = new();
@@ -42,12 +42,15 @@ public sealed class BagPage : View
         int size = Math.Min(76, r.Width / 12), gridX = r.X + (r.Width - size * 12) / 2;
         int back = Math.Max(24, Game1.player.MaxItems - 12);
         int full = (back + 11) / 12 * size, shown = Math.Min(full, size * 3);
+        int top = r.Y;
+        // Without the toolbar down here its row comes first, a little apart, like in the game's own bag.
+        if (!S.HasToolbar) top += S.BagGrid(b, gridX, top, size, 0, 12) + 8;
         // Bags made bigger by other mods scroll.
         if (full > shown)
-            S.List(b, scroll, new Rectangle(gridX, r.Y, size * 12, shown), full, off => S.BagGrid(b, gridX, r.Y - off, size, 12, back));
-        else S.BagGrid(b, gridX, r.Y, size, 12, back);
+            S.List(b, scroll, new Rectangle(gridX, top, size * 12, shown), full, off => S.BagGrid(b, gridX, top - off, size, 12, back));
+        else S.BagGrid(b, gridX, top, size, 12, back);
 
-        int y = r.Y + shown + 14, rest = r.Bottom - y;
+        int y = top + shown + 14, rest = r.Bottom - y;
         DrawWorn(b, new Rectangle(r.X, y, 388, rest));
         var side = new Rectangle(r.X + 400, y, r.Width - 400, rest);
         if (S.Dragging) DrawTrash(b, side); else DrawTools(b, side);

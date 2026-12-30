@@ -12,7 +12,7 @@ using StardewValley.Tools;
 
 namespace ValleyDuo;
 
-/// <summary>The parts that are always there: sky, clock and gold, bars, buffs, tabs and the toolbar.</summary>
+/// <summary>The parts that are always there: sky, clock and gold, bars, buffs, tabs and, unless it stays on top, the toolbar.</summary>
 public sealed partial class Shell
 {
     Texture2D clouds;
@@ -84,9 +84,11 @@ public sealed partial class Shell
             map.DrawZoom(b, new Rectangle(x, y, w, 72));
             y += 80;
         }
-        DrawBars(b, new Rectangle(x, y, w, 216));
-        y += 224;
-        int bottom = bar.Y - 6;
+        // Without the toolbar the column is longer, and half of that goes to the bars.
+        int bars = HasToolbar ? 216 : 216 + (bar.Height + 2) / 2;
+        DrawBars(b, new Rectangle(x, y, w, bars));
+        y += bars + 8;
+        int bottom = panel.Bottom;
 
         // Toolbar rows: the same swap the game does, one row back or on.
         var row = new Rectangle(x, bottom - 76, w, 76);
@@ -274,13 +276,13 @@ public sealed partial class Shell
         DrawBar(b, r.X + 24, r.Y + 20, r.Height - 40, 256, p.Stamina, p.MaxStamina, Game1.staminaShakeTimer > 0, Color.White);
         var pulse = p.health < 20 ? Color.Pink * ((float)Math.Sin(Game1.currentGameTime.TotalGameTime.TotalMilliseconds / Math.Max(1, p.health) / 50f) / 4f + 0.9f) : Color.White;
         DrawBar(b, r.X + 78, r.Y + 20, r.Height - 40, 268, p.health, p.maxHealth, Game1.hitShakeTimer > 0, pulse);
-        int x = r.X + 138, w = r.Right - 14 - x;
+        int x = r.X + 138, w = r.Right - 14 - x, half = r.Y + r.Height / 2;
         Ui.Text(b, p.exhausted.Value ? "Exhausted" : "Energy", x, r.Y + 20, p.exhausted.Value ? Ui.Bad : Ui.Faint, Ui.Small);
         Ui.Text(b, Ui.Fit($"{(int)Math.Ceiling(Math.Max(0, p.Stamina))}", w), x, r.Y + 46, p.Stamina < p.MaxStamina * 0.15f ? Ui.Bad : Ui.Ink);
         Ui.Text(b, $"/{p.MaxStamina}", x + Ui.Size($"{(int)Math.Ceiling(Math.Max(0, p.Stamina))}").X + 4, r.Y + 60, Ui.Faint, Ui.Small);
-        Ui.Text(b, "Health", x, r.Y + 112, Ui.Faint, Ui.Small);
-        Ui.Text(b, Ui.Fit($"{Math.Max(0, p.health)}", w), x, r.Y + 138, p.health < p.maxHealth * 0.25f ? Ui.Bad : Ui.Ink);
-        Ui.Text(b, $"/{p.maxHealth}", x + Ui.Size($"{Math.Max(0, p.health)}").X + 4, r.Y + 152, Ui.Faint, Ui.Small);
+        Ui.Text(b, "Health", x, half + 4, Ui.Faint, Ui.Small);
+        Ui.Text(b, Ui.Fit($"{Math.Max(0, p.health)}", w), x, half + 30, p.health < p.maxHealth * 0.25f ? Ui.Bad : Ui.Ink);
+        Ui.Text(b, $"/{p.maxHealth}", x + Ui.Size($"{Math.Max(0, p.health)}").X + 4, half + 44, Ui.Faint, Ui.Small);
     }
 
     /// <summary>One of the game's upright bars: cap with its letter, tube, foot, and the coloured fill.</summary>
@@ -390,9 +392,10 @@ public sealed partial class Shell
 
     // ---------- toolbar ----------
 
-    /// <summary>The game's toolbar, always here: the highlight simply moves when you switch.</summary>
+    /// <summary>The game's toolbar: the highlight simply moves when you switch. Not drawn while it's on the top screen.</summary>
     void DrawToolbar(SpriteBatch b)
     {
+        if (!HasToolbar) return;
         float k = barScale;
         var items = Game1.player.Items;
         int marked = current.MarkedSlot;

@@ -70,8 +70,19 @@ public sealed partial class Shell
         barScale = Math.Min(1.5f, (W - 16) / 800f);
         int barW = (int)(800 * barScale), barH = (int)(96 * barScale);
         bar = new Rectangle((W - barW) / 2, H - barH - 4, barW, barH);
-        panel = new Rectangle(Gap, Gap + TabH - 4, W - SideW - Gap * 2 - 4, bar.Y - 6 - (Gap + TabH - 4));
+        Arrange();
         return ((int)MathF.Round(W * Quality), (int)MathF.Round(H * Quality));
+    }
+
+    /// <summary>The toolbar is down here. If not, it's on the top screen, and pages get its room.</summary>
+    public bool HasToolbar => Config.MoveToolbar;
+
+    /// <summary>Everything above the toolbar, or down to the edge without one. Looked at for every picture, as the
+    /// setting can change at any time.</summary>
+    void Arrange()
+    {
+        int top = Gap + TabH - 4, bottom = HasToolbar ? bar.Y - 6 : H - Gap;
+        panel = new Rectangle(Gap, top, W - SideW - Gap * 2 - 4, bottom - top);
     }
 
     // ---------- what to show ----------
@@ -206,7 +217,7 @@ public sealed partial class Shell
         if (Dimmed >= 1f) return 1;
         var h = new HashCode();
         h.Add(Dimmed); h.Add(Nudge); h.Add(near?.Name); h.Add(nearState);
-        h.Add(version); h.Add(current?.GetType()); h.Add(pressed);
+        h.Add(version); h.Add(HasToolbar); h.Add(current?.GetType()); h.Add(pressed);
         if (Context.IsWorldReady)
         {
             var p = Game1.player;
@@ -279,6 +290,7 @@ public sealed partial class Shell
         clip = null; layerScale = 1f;
         hits.Clear(); drops.Clear(); scrolls.Clear();
         if (current == null || W == 0) return;
+        Arrange();
         try
         {
             Begin(b);
