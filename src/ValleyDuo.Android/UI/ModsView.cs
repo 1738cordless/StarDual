@@ -183,7 +183,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
         var row = current?.Parent is LinearLayout parent && (ReferenceEquals(parent, _topRow) || ReferenceEquals(parent, _chipRow)) ? parent : null;
         if (row == null)
         {
-            if (current == null || !ReferenceEquals(current, _retry)) { RestoreCursor(); return true; }
+            if (current == null || !ReferenceEquals(current, _retry)) { RestoreCursor(null); return true; }
             if (dir == FocusSearchDirection.Up) FocusNearest(_chipRow, current);
             return true;
         }
@@ -228,11 +228,11 @@ public sealed class ModsView : FrameLayout, ICursorPage
     }
 
     /// <summary>Called when the view with the cursor went away, for example a placeholder whose mod has loaded.</summary>
-    public bool RestoreCursor()
+    public bool RestoreCursor(string? key)
     {
         if (_preview != null)
         {
-            _preview.RestoreCursor(_lastKey);
+            _preview.RestoreCursor(key);
             return true;
         }
         if (_onCards && _adapter.ItemCount > 0)
@@ -539,7 +539,11 @@ public sealed class ModsView : FrameLayout, ICursorPage
         }
         if (keepPlace && _adapter.PositionAfter(entries, _lastFocused) is { } moved) _lastFocused = moved;
         _adapter.Replace(entries, keepPlace);
-        if (!keepPlace) _layout.ScrollToPositionWithOffset(0, 0);
+        if (!keepPlace)
+        {
+            _lastFocused = 0;
+            _layout.ScrollToPositionWithOffset(0, 0);
+        }
         UpdateMessage();
     }
 
@@ -588,7 +592,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
                 }
             }
             if (!_browsing) return;
-            if (Feed.Count == added) ShowEntries(keepPlace: true);
+            if (Feed.Count == added || _adapter.HasPlaceholders) ShowEntries(keepPlace: true);
             else _adapter.Append(Feed.Skip(Feed.Count - added).Select(m => (ModEntry?)EntryFor(m)));
             UpdateMessage();
             _grid.Post(LoadMoreIfNearEnd);
@@ -648,7 +652,17 @@ public sealed class ModsView : FrameLayout, ICursorPage
     {
         if (_preview != null) { _preview.Show(entry); return; }
         _grid.StopScroll();
-        if (card != null) _lastFocused = Math.Max(0, _grid.GetChildAdapterPosition(card));
+        if (card != null)
+        {
+            _lastFocused = Math.Max(0, _grid.GetChildAdapterPosition(card));
+            _onCards = true;
+        }
+        else if (FindFocus() is { } from && ReferenceEquals(from.Parent, _topRow))
+        {
+            // Opened by typing its number, so the cursor goes back to the search box.
+            _onCards = false;
+            _lastKey = UiKit.GetFocusKey(from);
+        }
         _preview = new ModPreview(this, _theme, entry, card);
         AddView(_preview, new LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.MatchParent));
     }
@@ -663,7 +677,8 @@ public sealed class ModsView : FrameLayout, ICursorPage
     internal void PreviewClosed(ModPreview preview)
     {
         if (_preview == preview) _preview = null;
-        FocusCard(_lastFocused);
+        SetCovered(false);
+        RestoreCursor(null);
         RemoveView(preview);
     }
 
@@ -720,6 +735,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
         }
 
         public override int ItemCount => _entries.Count;
+        public bool HasPlaceholders => _entries.Contains(null);
 
         public override long GetItemId(int position)
         {

@@ -11,8 +11,9 @@ namespace ValleyDuo.UI;
 /// <summary>A page that knows best where its cursor belongs, such as a list whose cards are swapped while they load.</summary>
 public interface ICursorPage
 {
+    /// <param name="key">The focus key of the view it was on.</param>
     /// <returns>False to let the <see cref="CursorHost"/> find the place.</returns>
-    bool RestoreCursor();
+    bool RestoreCursor(string? key);
 }
 
 /// <summary>
@@ -26,7 +27,7 @@ public sealed class CursorHost : FrameLayout, ViewTreeObserver.IOnPreDrawListene
     private readonly int[] _at = new int[2];
     private string? _key;
     private Rect? _place;
-    private bool _lost, _changingPage;
+    private bool _lost, _changingPage, _touching;
     private ViewTreeObserver? _observer;
 
     public CursorHost(Context ctx) : base(ctx)
@@ -51,6 +52,16 @@ public sealed class CursorHost : FrameLayout, ViewTreeObserver.IOnPreDrawListene
     {
         _changingPage = false;
         if (FindFocus() == null) PutBack();
+    }
+
+    /// <summary>The person moves with the controller again. After a touch the cursor isn't put back until then, because
+    /// that would work against a finger scrolling. Android's own touch mode doesn't tell: sticks don't end it.</summary>
+    public void ControllerUsed() => _touching = false;
+
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        _touching = true;
+        return base.DispatchTouchEvent(e);
     }
 
     // Both of these are Android picking a view by itself. Everything the person does focuses its view directly.
@@ -86,8 +97,7 @@ public sealed class CursorHost : FrameLayout, ViewTreeObserver.IOnPreDrawListene
             _changingPage = _lost = false;
             Remember(focused);
         }
-        // While a finger is on the screen there is no cursor to keep.
-        else if (_lost && !_changingPage && !IsInTouchMode) PutBack();
+        else if (_lost && !_changingPage && !_touching) PutBack();
         return true;
     }
 
@@ -103,7 +113,7 @@ public sealed class CursorHost : FrameLayout, ViewTreeObserver.IOnPreDrawListene
     {
         _lost = false;
         if (ChildCount == 0 || GetChildAt(ChildCount - 1) is not { } page) return;
-        if (page is ICursorPage own && own.RestoreCursor()) return;
+        if (page is ICursorPage own && own.RestoreCursor(_key)) return;
         if ((UiKit.FindViewByFocusKey(page, _key) ?? Nearest(page)) is { } view) UiKit.FocusAndScrollIntoView(view, null);
     }
 

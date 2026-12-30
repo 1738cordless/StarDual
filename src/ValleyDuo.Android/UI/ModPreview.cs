@@ -95,6 +95,7 @@ public sealed class ModPreview : FrameLayout
             if (Handle == IntPtr.Zero || _closing) return;
             _animator?.Cancel();
             Build(w, h);
+            _pictures = new(); // The new views have nothing in them yet.
             Fill();
             _opened = true;
             FocusStop(_buttons.GetChildAt(0));
@@ -166,7 +167,7 @@ public sealed class ModPreview : FrameLayout
         _first.AddView(below, new LayoutParams(MatchParent, height * 3 / 4, GravityFlags.Bottom));
         if (wide)
         {
-            var beside = new View(_activity) { Background = Fade(GradientDrawable.Orientation.RightLeft!, 0, 150) };
+            var beside = new View(_activity) { Background = Fade(GradientDrawable.Orientation.RightLeft!, 0, 185) };
             _first.AddView(beside, new LayoutParams(width * 3 / 5, MatchParent, GravityFlags.Start));
         }
 
@@ -329,8 +330,10 @@ public sealed class ModPreview : FrameLayout
 
     private void Animate(float from, float to, int ms, Action done)
     {
-        _animator?.Cancel();
+        // Let go of it first: cancelling ends it, and only an animation that is still current may finish its work.
+        var running = _animator;
         _animator = null;
+        running?.Cancel();
         float blurredFrom = _blurred.Alpha;
         void Show(float p)
         {
@@ -361,7 +364,9 @@ public sealed class ModPreview : FrameLayout
         base.OnDetachedFromWindow();
         _turnId++;
         _closed.Cancel();
-        _animator?.Cancel();
+        var running = _animator;
+        _animator = null;
+        running?.Cancel();
     }
 
     /// <summary>Follows a needed mod to its own page. Back returns to this one.</summary>
@@ -465,12 +470,15 @@ public sealed class ModPreview : FrameLayout
         if (_closing || index < 0 || index >= _pictures.Count || index == _at) return;
         int before = _at;
         _at = index;
-        if (_picture.Drawable is { } old && _picture.Alpha > 0.5f) _lastPicture.SetImageDrawable(old);
+        // The bitmap, not the drawable: the view uses one drawable for all its pictures, and would empty it.
+        if (_picture.Picture is { } old && _picture.Alpha > 0.5f) _lastPicture.SetImageBitmap(old);
         _picture.Load(_pictures[index], Math.Max(_page.Width, _page.Height));
         _stripAdapter.Mark(before);
         _stripAdapter.Mark(index);
         if (UiMotion.Enabled) _strip.SmoothScrollToPosition(index); else _strip.ScrollToPosition(index);
         ShowWholePicture();
+        // Its small picture can scroll out of sight, and would take the cursor with it.
+        if (FindFocus() is { } focused && ReferenceEquals(focused.Parent, _strip)) FocusStrip(index);
     }
 
     /// <summary>The banner goes through the pictures by itself, once, until the person picks one.</summary>
@@ -896,6 +904,13 @@ public sealed class ModPreview : FrameLayout
             if (ReferenceEquals(view, _description)) UiMotion.GlideTo(_scroll, resting); // The text decides for itself where to scroll.
             return;
         }
+        // A row that was only just made has no place on the page yet.
+        if (view.Height == 0) UiMotion.BeforeNextFrame(_needs, () => { if (Handle != IntPtr.Zero && !_closing && view.IsFocused) ShowNeed(view, UiMotion.RestingY(_scroll)); });
+        else ShowNeed(view, resting);
+    }
+
+    private void ShowNeed(View view, int resting)
+    {
         // The first one also shows the heading above it.
         if (ReferenceEquals(Children(_needs).FirstOrDefault(v => v.Focusable), view) && TopOf(view) + view.Height + Dp(20) < _first.Height + _scroll.Height)
         {
@@ -976,10 +991,7 @@ public sealed class ModPreview : FrameLayout
             else if (down) GoToSecond();
             else if (left && _at == 0) FocusStop(buttons.LastOrDefault());
             else if (left || right)
-            {
                 TurnPicture(right ? 1 : -1);
-                FocusStrip(_at);
-            }
             return true;
         }
 

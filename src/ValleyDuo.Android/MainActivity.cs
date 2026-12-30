@@ -402,6 +402,7 @@ public class MainActivity : AppCompatActivity
 
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
+        _contentHost?.ControllerUsed();
         if (_modsView != null) return _modsView.Move(dir);
         if (_sectionPage != null) return _sectionPage.Move(dir);
         var root = Window?.DecorView;
