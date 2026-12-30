@@ -56,6 +56,14 @@ public static class HomeView
         var art = Picture(activity, HomeArt.Picture(activity));
         root.AddView(art, new FrameLayout.LayoutParams(MatchParent, MatchParent));
 
+        // Just enough shade at the bottom to keep the text next to Play readable on bright artwork.
+        // It stays with the artwork, because its lower edge would show as a line if it scrolled.
+        var shade = new View(activity)
+        {
+            Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[] { Color.Argb(0, 0, 0, 0), Color.Argb(110, 0, 0, 0) })
+        };
+        root.AddView(shade, new FrameLayout.LayoutParams(MatchParent, screenH * 2 / 5, GravityFlags.Bottom));
+
         var blurred = new FrameLayout(activity) { Focusable = false };
         blurred.AddView(Picture(activity, HomeArt.Blurred(activity)), new FrameLayout.LayoutParams(MatchParent, MatchParent));
         var dim = new View(activity);
@@ -67,9 +75,11 @@ public static class HomeView
 
         var first = BuildFirstPage(activity, theme, home, pendingAppUpdate, screenW, screenH, side);
         content.AddView(first, new LinearLayout.LayoutParams(MatchParent, screenH));
-        content.AddView(BuildSecondPage(activity, theme, home, highlight, wide, screenH, side), new LinearLayout.LayoutParams(MatchParent, WrapContent));
+        var second = BuildSecondPage(activity, theme, home, highlight, wide, screenH, side);
+        content.AddView(second, new LinearLayout.LayoutParams(MatchParent, WrapContent));
 
-        UiMotion.AttachBackdrop(scroll, art, blurred, first, screenH);
+        (scroll as GlideScrollView)?.SetPages(first, second);
+        UiMotion.AttachBackdrop(scroll, art, blurred, first, screenH, second);
         return root;
     }
 
@@ -81,13 +91,6 @@ public static class HomeView
         var page = new FrameLayout(activity) { Focusable = false };
         UiKit.DisableSystemFocusWash(page);
         page.SetClipChildren(false);
-
-        // Just enough shade at the bottom to keep the text next to Play readable on bright artwork.
-        var shade = new View(activity)
-        {
-            Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[] { Color.Argb(0, 0, 0, 0), Color.Argb(110, 0, 0, 0) })
-        };
-        page.AddView(shade, new FrameLayout.LayoutParams(MatchParent, screenH * 2 / 5, GravityFlags.Bottom));
 
         // The logo
         View logo;
@@ -155,7 +158,7 @@ public static class HomeView
 
     // ==================== Second page ====================
 
-    private static View BuildSecondPage(MainActivity activity, ValleyTheme theme, HomeSnapshot home, FeaturedModHighlight? highlight, bool wide, int screenH, int side)
+    private static LinearLayout BuildSecondPage(MainActivity activity, ValleyTheme theme, HomeSnapshot home, FeaturedModHighlight? highlight, bool wide, int screenH, int side)
     {
         int Dp(float v) => UiKit.Dp(activity, v);
         var page = new LinearLayout(activity) { Orientation = Orientation.Vertical, Focusable = false };

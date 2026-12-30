@@ -70,6 +70,12 @@ public sealed class SettingsView : SectionPage
             {
                 cfg.EnableFullscreenCutout = v;
                 Activity.ApplyImmersiveFullscreen();
+            }),
+            Toggle("Reduce animations", "Pages change at once, without sliding, zooming or gliding", cfg.ReduceAnimations, "set:tog_motion", v =>
+            {
+                cfg.ReduceAnimations = v;
+                // The buttons' own animations are set when they're made.
+                Activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "set:tog_motion");
             }));
     }
 

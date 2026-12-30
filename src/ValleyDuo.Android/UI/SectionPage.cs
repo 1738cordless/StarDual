@@ -129,21 +129,21 @@ public abstract class SectionPage : LinearLayout
             AddView(Pane, new LayoutParams(MatchParent, 0, 1f));
         }
         FillBody();
+        UiMotion.RiseIn(Body);
     }
 
     protected void Open(int index)
     {
         if (index == _open) return;
+        bool forward = index > _open;
         _open = index;
         Remember(index);
         for (int i = 0; i < _tabs.Count; i++) UiKit.StyleTab(_tabs[i], Theme, i == index);
 
         if (IsInside(Pane, FindFocus())) _holder.RequestFocus();
         FillBody();
-        Pane.ScrollTo(0, 0);
-        if (UiKit.SuppressEntranceAnimations || !UiMotion.Enabled) return;
-        Body.Alpha = 0f;
-        Body.Animate()?.Alpha(1f).SetDuration(120).Start();
+        UiMotion.JumpTo(Pane, 0);
+        UiMotion.SwapContent(Body, forward, vertical: Wide);
     }
 
     private void FillBody()
@@ -166,7 +166,7 @@ public abstract class SectionPage : LinearLayout
     {
         bool inPane = IsInside(Pane, FindFocus()) || FindFocus() == _holder;
         Open((_open + (right ? 1 : _sections.Length - 1)) % _sections.Length);
-        if (inPane) Post(FocusPane);
+        if (inPane) UiMotion.BeforeNextFrame(Pane, FocusPane);
         else FocusTab();
     }
 
@@ -214,7 +214,7 @@ public abstract class SectionPage : LinearLayout
         if (FindFocus() != current) return true;
         if (dir == toTabs && (Wide || atTop)) FocusTab();
         // The heading can't be picked, so show it again when there is nothing left above.
-        else if (dir == FocusSearchDirection.Up) Pane.SmoothScrollTo(0, 0);
+        else if (dir == FocusSearchDirection.Up) UiMotion.GlideTo(Pane, 0);
         return true;
     }
 
