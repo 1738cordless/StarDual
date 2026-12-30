@@ -41,7 +41,7 @@ While a menu is open on the top screen the bumpers belong to that menu. LT and R
 
 ## What's on it
 
-- **Title:** New, Load, Co-op and Exit, and your saves as a list to tap.
+- **Title:** New, Load, Co-op and Exit, and your saves as a list to tap. The stick works these; the D-pad goes between the icons left on the top screen.
 - **Almanac:** look up any item, mods' items included: where to get it, when to plant it, what it's made from, what
   machines turn it into and for how much, who loves it, and whether you've shipped, caught, cooked or donated it.
   *What I have* lists everything you own and which chest, fridge or dresser it's in. Works offline.
