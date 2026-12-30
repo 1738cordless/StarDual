@@ -47,21 +47,8 @@ namespace Cinderbox.Game.Input
         }
     }
 
-    public static class FontHelper
-    {
-        public static void EnsureLoaded(GraphicsDevice? device = null) { }
-
-        public static Vector2 MeasureString(string text, float scale = 1f)
-        {
-            if (string.IsNullOrEmpty(text)) return Vector2.Zero;
-            return new Vector2(text.Length * 12f * scale, 22f * scale);
-        }
-
-        public static void DrawString(SpriteBatch? spriteBatch, string text, Vector2 position, Color color, float scale = 1f)
-        {
-            // Fallback stub for BetterKeyboard CJK probe; standard Latin/UI renders via Stardew's SpriteFonts.
-        }
-    }
+    // There must be no FontHelper type here. Better Keyboard uses its measurements if it finds one, and otherwise centres
+    // its letters with the game's own font. A stand-in with made-up sizes put every letter far above its key.
 }
 
 namespace Cinderbox.Game.Mobile.Hooks
