@@ -348,6 +348,12 @@ public class MainActivity : AppCompatActivity
                 var cur = CurrentFocus;
                 if (cur != null && cur is not EditText && cur.Clickable)
                 {
+                    // Scrolled away by touch: show what is selected first, so A can't start the game unseen.
+                    if (_currentTab == 0 && !cur.GetGlobalVisibleRect(new Rect()))
+                    {
+                        UiKit.FocusAndScrollIntoView(cur, _activeScrollView);
+                        return true;
+                    }
                     UiMotion.ClickWithPress(cur);
                     return true;
                 }

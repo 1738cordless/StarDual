@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and later show a start screen of their own. Black, or it flashes white, and without an icon for the
+     game, so that the launcher's fade to black runs into the loading screen. -->
+<resources>
+  <style name="ValleyDuoTheme" parent="Base.ValleyDuoTheme">
+    <item name="android:windowSplashScreenBackground">#000000</item>
+  </style>
+  <style name="ValleyDuoGameTheme" parent="Base.ValleyDuoGameTheme">
+    <item name="android:windowSplashScreenBackground">#000000</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+  </style>
+</resources>
