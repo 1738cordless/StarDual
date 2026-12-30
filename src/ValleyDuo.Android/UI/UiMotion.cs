@@ -45,7 +45,15 @@ public static class UiMotion
     public static void FadeOutLater(View view, int afterMs, int ms = 500)
     {
         view.Animate()?.Cancel();
-        view.Animate()?.Alpha(0f).SetStartDelay(afterMs).SetDuration(Enabled ? ms : 0).Start();
+        if (Enabled)
+        {
+            view.Animate()?.Alpha(0f).SetStartDelay(afterMs).SetDuration(ms).Start();
+            return;
+        }
+        // Android leaves out the delay too when its own animations are off, so the hint would never be seen.
+        var turn = new Java.Lang.String("hint");
+        view.Tag = turn;
+        view.PostDelayed(() => { if (ReferenceEquals(turn, view.Tag)) view.Alpha = 0f; }, afterMs);
     }
 
     /// <summary>The views in a column or row come up one after another.</summary>
@@ -85,7 +93,40 @@ public static class UiMotion
     /// <summary>Moves a progress bar on without a jump.</summary>
     public static void SetProgress(ProgressBar bar, int percent) => bar.SetProgress(percent, Enabled);
 
+    /// <summary>Runs once, after the layout and before anything is drawn.</summary>
+    public static void BeforeNextFrame(View view, Action action)
+    {
+        view.ViewTreeObserver?.AddOnPreDrawListener(new OncePreDraw(view, action));
+        view.Invalidate();
+    }
+
+    private sealed class OncePreDraw : Java.Lang.Object, ViewTreeObserver.IOnPreDrawListener
+    {
+        private readonly View _view;
+        private readonly Action _action;
+
+        public OncePreDraw(View view, Action action)
+        {
+            _view = view;
+            _action = action;
+        }
+
+        public bool OnPreDraw()
+        {
+            _view.ViewTreeObserver?.RemoveOnPreDrawListener(this);
+            _action();
+            return true;
+        }
+    }
+
     // ==================== Scrolling ====================
+
+    /// <summary>Scrolls there at once and ends any movement.</summary>
+    public static void JumpTo(ScrollView scroll, int y)
+    {
+        if (scroll is GlideScrollView glide) glide.JumpTo(y);
+        else scroll.ScrollTo(0, y);
+    }
 
     public static void GlideTo(ScrollView scroll, int y)
     {
@@ -138,7 +179,7 @@ public static class UiMotion
     {
         long wait = _pageStillAt - Android.OS.SystemClock.UptimeMillis();
         if (wait <= 0) action();
-        else host.PostDelayed(action, wait);
+        else host.PostDelayed(() => WhenPageIsStill(host, action), wait);
     }
 
     /// <summary>
@@ -184,6 +225,7 @@ public static class UiMotion
             done();
             return;
         }
+        shell.Animate()?.Cancel(); // or it would keep the layer of an animation still running
         shell.Animate()?.Alpha(0f).ScaleX(1.05f).ScaleY(1.05f).SetStartDelay(0).SetDuration(280).SetInterpolator(Leave).WithLayer().Start();
         shell.PostDelayed(done, 280);
     }
@@ -230,7 +272,8 @@ public static class UiMotion
     /// </summary>
     public static void AttachBackdrop(ScrollView scroll, View art, View blurred, View firstPage, int pageHeight, ViewGroup? secondPage = null)
     {
-        if (scroll is GlideScrollView glide) glide.FirstPageHeight = pageHeight;
+        var glide = scroll as GlideScrollView;
+        if (glide is { FirstPageHeight: 0 }) glide.FirstPageHeight = pageHeight;
         float entrance = 1f;
         int rise = UiKit.Dp(scroll.Context!, 22), step = UiKit.Dp(scroll.Context!, 12);
         // Drawn once and then moved as a picture. Fading a group is slow without it.
@@ -238,7 +281,7 @@ public static class UiMotion
 
         void Show(int y)
         {
-            float t = Math.Clamp(y / (float)pageHeight, 0f, 1f);
+            float t = Math.Clamp(y / (float)Math.Max(1, glide?.FirstPageHeight ?? pageHeight), 0f, 1f);
             bool moving = t > 0f && t < 1f, move = Enabled;
             blurred.Alpha = Math.Clamp(t * 1.25f, 0f, 1f);
             blurred.Visibility = t > 0f ? ViewStates.Visible : ViewStates.Invisible;

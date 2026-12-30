@@ -56,6 +56,14 @@ public static class HomeView
         var art = Picture(activity, HomeArt.Picture(activity));
         root.AddView(art, new FrameLayout.LayoutParams(MatchParent, MatchParent));
 
+        // Just enough shade at the bottom to keep the text next to Play readable on bright artwork.
+        // It stays with the artwork, because its lower edge would show as a line if it scrolled.
+        var shade = new View(activity)
+        {
+            Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[] { Color.Argb(0, 0, 0, 0), Color.Argb(110, 0, 0, 0) })
+        };
+        root.AddView(shade, new FrameLayout.LayoutParams(MatchParent, screenH * 2 / 5, GravityFlags.Bottom));
+
         var blurred = new FrameLayout(activity) { Focusable = false };
         blurred.AddView(Picture(activity, HomeArt.Blurred(activity)), new FrameLayout.LayoutParams(MatchParent, MatchParent));
         var dim = new View(activity);
@@ -70,6 +78,7 @@ public static class HomeView
         var second = BuildSecondPage(activity, theme, home, highlight, wide, screenH, side);
         content.AddView(second, new LinearLayout.LayoutParams(MatchParent, WrapContent));
 
+        (scroll as GlideScrollView)?.SetPages(first, second);
         UiMotion.AttachBackdrop(scroll, art, blurred, first, screenH, second);
         return root;
     }
@@ -82,13 +91,6 @@ public static class HomeView
         var page = new FrameLayout(activity) { Focusable = false };
         UiKit.DisableSystemFocusWash(page);
         page.SetClipChildren(false);
-
-        // Just enough shade at the bottom to keep the text next to Play readable on bright artwork.
-        var shade = new View(activity)
-        {
-            Background = new GradientDrawable(GradientDrawable.Orientation.TopBottom, new int[] { Color.Argb(0, 0, 0, 0), Color.Argb(110, 0, 0, 0) })
-        };
-        page.AddView(shade, new FrameLayout.LayoutParams(MatchParent, screenH * 2 / 5, GravityFlags.Bottom));
 
         // The logo
         View logo;

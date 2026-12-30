@@ -74,7 +74,8 @@ public sealed class SettingsView : SectionPage
             Toggle("Reduce animations", "Pages change at once, without sliding, zooming or gliding", cfg.ReduceAnimations, "set:tog_motion", v =>
             {
                 cfg.ReduceAnimations = v;
-                Activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "set:tog_motion"); // The buttons' press animation is set when they're made.
+                // The buttons' own animations are set when they're made.
+                Activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: "set:tog_motion");
             }));
     }
 

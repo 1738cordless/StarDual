@@ -698,6 +698,12 @@ public class MainActivity : AppCompatActivity
             scrollRef.ViewTreeObserver?.AddOnPreDrawListener(
                 new PreDrawScrollAndFocusRestorer(scrollRef, hostRef, savedScrollY, restingScrollY, savedFocusKey));
         }
+        else if (_currentTab == 0 && scrollRef != null && !string.IsNullOrEmpty(savedFocusKey))
+        {
+            // Back from a page: home opens where it was left, instead of gliding there from the top.
+            scrollRef.ViewTreeObserver?.AddOnPreDrawListener(
+                new PreDrawScrollAndFocusRestorer(scrollRef, hostRef, PreDrawScrollAndFocusRestorer.AtFocus, 0, savedFocusKey));
+        }
         else
         {
             screen.Post(() =>
@@ -730,6 +736,9 @@ public class MainActivity : AppCompatActivity
     /// </summary>
     private sealed class PreDrawScrollAndFocusRestorer : Java.Lang.Object, ViewTreeObserver.IOnPreDrawListener
     {
+        /// <summary>Scroll to where the focused view belongs.</summary>
+        public const int AtFocus = -1;
+
         private readonly ScrollView _scroll;
         private readonly CursorHost _host;
         private readonly int _targetY, _restingY;
@@ -756,12 +765,16 @@ public class MainActivity : AppCompatActivity
                     if (target != null)
                         UiKit.FocusAndScrollIntoView(target, null);
                 }
+                if (_targetY == AtFocus)
+                {
+                    UiMotion.JumpTo(_scroll, UiMotion.RestingY(_scroll));
+                    _host.PageReady();
+                    return true;
+                }
 
-                if (_targetY > 0)
-                    _scroll.ScrollTo(0, _targetY);
-                // The old page was still gliding somewhere: carry on from there.
-                if (_restingY != _targetY)
-                    UiMotion.GlideTo(_scroll, _restingY);
+                // Also ends the glide that focusing just started. If the old page was still gliding, carry on with that.
+                UiMotion.JumpTo(_scroll, _targetY);
+                UiMotion.GlideTo(_scroll, _restingY);
                 // Its button may be gone, for example after a setting hid it. Take the nearest one then.
                 _host.PageReady();
             }
