@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Android.Content;
+using Android.Content.Res;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 
@@ -44,7 +45,11 @@ public enum UiIconKind
 public static class UiIcons
 {
     public static Drawable Create(Context ctx, UiIconKind kind, Color color, float sizeDp = 20)
-        => new PixelIcon(Shape(kind), color, UiKit.Dp(ctx, sizeDp));
+        => Create(ctx, kind, ColorStateList.ValueOf(color)!, sizeDp);
+
+    /// <summary>An icon that changes colour with the button it is on.</summary>
+    public static Drawable Create(Context ctx, UiIconKind kind, ColorStateList colors, float sizeDp = 20)
+        => new PixelIcon(Shape(kind), colors, UiKit.Dp(ctx, sizeDp));
 
     private const int Grid = 16;
 
@@ -73,17 +78,30 @@ public static class UiIcons
     private sealed class PixelIcon : Drawable
     {
         private readonly Run[] _runs;
-        private readonly Color _color;
+        private readonly ColorStateList _colors;
+        private Color _color;
         private readonly int _size;
         private readonly Paint _paint = new() { AntiAlias = false };
         private int _alpha = 255;
 
-        public PixelIcon(Run[] runs, Color color, int size)
+        public PixelIcon(Run[] runs, ColorStateList colors, int size)
         {
             _runs = runs;
-            _color = color;
+            _colors = colors;
+            _color = new Color(colors.DefaultColor);
             _size = size;
             SetBounds(0, 0, size, size);
+        }
+
+        public override bool IsStateful => _colors.IsStateful;
+
+        protected override bool OnStateChange(int[] state)
+        {
+            var color = new Color(_colors.GetColorForState(state, new Color(_colors.DefaultColor)));
+            if (color == _color) return false;
+            _color = color;
+            InvalidateSelf();
+            return true;
         }
 
         public override int IntrinsicWidth => _size;

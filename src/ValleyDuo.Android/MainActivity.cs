@@ -60,7 +60,7 @@ public class MainActivity : AppCompatActivity
     private FrameLayout? _contentHost;
     private ScrollView? _activeScrollView;
     private ModsView? _modsView;
-    private SettingsView? _settingsView;
+    private SectionPage? _sectionPage;
     private ReleaseUpdateInfo? _pendingAppUpdate;
     private FeaturedModHighlight? _featuredHighlight;
     private LauncherSecondScreen? _secondScreen;
@@ -77,16 +77,6 @@ public class MainActivity : AppCompatActivity
     private readonly UiKit.StickNavigator _stickNav;
 
     public MainActivity() => _stickNav = new UiKit.StickNavigator(() => HasWindowFocus);
-
-    private string CurrentTabName => _currentTab switch
-    {
-        0 => "Home",
-        1 => "Mods",
-        2 => "Dual Screen",
-        3 => SavesAndLogsView.ShowingLogs ? "Game log" : "Saves",
-        4 => "Settings",
-        _ => "Home"
-    };
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -345,15 +335,9 @@ public class MainActivity : AppCompatActivity
                     _modsView?.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
                     return true;
                 }
-                if (_settingsView != null)
+                if (_sectionPage != null)
                 {
-                    _settingsView.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
-                    return true;
-                }
-                if (_currentTab == 3)
-                {
-                    SavesAndLogsView.ShowingLogs = !SavesAndLogsView.ShowingLogs;
-                    RefreshCurrentTab(preserveState: false);
+                    _sectionPage.HandleShoulder(right: e.KeyCode == Keycode.ButtonR1);
                     return true;
                 }
             }
@@ -393,7 +377,7 @@ public class MainActivity : AppCompatActivity
     private bool MoveFocusCleanly(FocusSearchDirection dir)
     {
         if (_modsView != null) return _modsView.Move(dir);
-        if (_settingsView != null) return _settingsView.Move(dir);
+        if (_sectionPage != null) return _sectionPage.Move(dir);
         var root = Window?.DecorView;
         var cur = CurrentFocus;
         if (cur == null)
@@ -606,35 +590,9 @@ public class MainActivity : AppCompatActivity
             ViewCompat.RequestApplyInsets(_shellRoot);
         }
 
-        _shellRoot.SetBackgroundColor(theme.Parse(theme.Background));
 
         RenderCurrentTabInternal(preserveState, savedScrollY, savedFocusKey);
         RefreshLauncherSecondScreen();
-    }
-
-    private LinearLayout BuildSubPageTopBar(ValleyTheme theme)
-    {
-        var bar = new LinearLayout(this)
-        {
-            Orientation = Orientation.Horizontal,
-            Focusable = false,
-            FocusableInTouchMode = false
-        };
-        UiKit.DisableSystemFocusWash(bar);
-        bar.SetClipChildren(false);
-        bar.SetClipToPadding(false);
-        bar.SetGravity(GravityFlags.CenterVertical);
-        bar.SetPadding(0, UiKit.Dp(this, 2), 0, UiKit.Dp(this, 14));
-
-        var backBtn = UiKit.IconChipButton(this, theme, UiIconKind.Back, "Home", NavigateBackToHome, focusKey: "nav:back");
-        bar.AddView(backBtn);
-
-        var title = UiKit.TitleText(this, theme, CurrentTabName, 18f);
-        title.SetPadding(UiKit.Dp(this, 14), 0, 0, 0);
-        title.LayoutParameters = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        bar.AddView(title);
-
-        return bar;
     }
 
     private sealed class CutoutOnlyInsetsListener : Java.Lang.Object, IOnApplyWindowInsetsListener
@@ -662,7 +620,7 @@ public class MainActivity : AppCompatActivity
             };
         }
         _currentTab = tabIndex;
-        if (tabIndex == 3) SavesAndLogsView.ShowingLogs = openLogsSubTab;
+        if (tabIndex == 3) SavesAndLogsView.OpenOn(log: openLogsSubTab);
         RebuildShellUi(preserveState: false);
     }
 
@@ -690,6 +648,8 @@ public class MainActivity : AppCompatActivity
     {
         if (_contentHost == null) return;
         var theme = ThemeService.Active;
+        // It stays still while pages move over it, and follows the artwork when that changes.
+        _shellRoot!.Background = new Backdrop(this, theme);
         if (_currentTab == 1 && preserveState && _modsView != null && ReferenceEquals(_modsView.Theme, theme))
         {
             // The mods page updates itself in place, so its scroll position and pictures stay put.
@@ -697,7 +657,7 @@ public class MainActivity : AppCompatActivity
             return;
         }
         _modsView = null;
-        _settingsView = null;
+        _sectionPage = null;
 
         bool prevSuppress = UiKit.SuppressEntranceAnimations;
         UiKit.SuppressEntranceAnimations = preserveState;
@@ -708,9 +668,9 @@ public class MainActivity : AppCompatActivity
             {
                 0 => HomeView.Build(this, theme, _pendingAppUpdate, _featuredHighlight),
                 1 => _modsView = new ModsView(this, theme),
-                2 => ValleyDuoHubView.Build(this, theme),
-                3 => SavesAndLogsView.Build(this, theme),
-                4 => _settingsView = new SettingsView(this, theme),
+                2 => _sectionPage = new DualScreenView(this, theme),
+                3 => _sectionPage = new SavesAndLogsView(this, theme),
+                4 => _sectionPage = new SettingsView(this, theme),
                 _ => HomeView.Build(this, theme, _pendingAppUpdate, _featuredHighlight)
             };
         }
@@ -719,13 +679,7 @@ public class MainActivity : AppCompatActivity
             UiKit.SuppressEntranceAnimations = prevSuppress;
         }
 
-        _activeScrollView = _settingsView?.Pane ?? screen as ScrollView ?? (screen as HomeView.Page)?.Scroll;
-        // Inject sub-page header INSIDE the top of the ScrollView so it scrolls naturally in place
-        // (never stays pinned/stuck behind cards when scrolling down!)
-        if (_currentTab != 0 && _settingsView == null && _activeScrollView?.GetChildAt(0) is LinearLayout scrollContent)
-        {
-            scrollContent.AddView(BuildSubPageTopBar(theme), 0);
-        }
+        _activeScrollView = _sectionPage?.Pane ?? (screen as HomeView.Page)?.Scroll;
         var move = preserveState || _renderedTab < 0 || _renderedTab == _currentTab ? PageMove.None
             : _currentTab == 0 ? PageMove.Back : PageMove.Forward;
         _renderedTab = _currentTab;
@@ -759,7 +713,7 @@ public class MainActivity : AppCompatActivity
                         }
                     }
 
-                    var initial = UiKit.FindViewByFocusKey(hostRef, _currentTab switch { 0 => "home:play", 4 => SettingsView.OpenSectionKey, _ => null })
+                    var initial = UiKit.FindViewByFocusKey(hostRef, _currentTab == 0 ? "home:play" : _sectionPage?.OpenSectionKey)
                         ?? FindFirstFocusable(hostRef);
                     if (initial != null)
                         UiKit.FocusAndScrollIntoView(initial, scrollRef);

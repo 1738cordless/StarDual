@@ -8,33 +8,44 @@ using ValleyDuo.Services;
 
 namespace ValleyDuo.UI;
 
-/// <summary>The Saves page and the Game log page, which share one tab.</summary>
-public static class SavesAndLogsView
+/// <summary>The Saves page: the farms on this device, Steam Cloud, backups, and the game log.</summary>
+public sealed class SavesAndLogsView : SectionPage
 {
-    public static bool ShowingLogs { get; set; }
+    private const int LogSection = 3;
+
+    private static readonly Section[] Sections =
+    {
+        new("Farms", "Every farm on this device"),
+        new("Steam Cloud", "Carry on with the same farm on your PC and Steam Deck"),
+        new("Backups", "Copies to go back to"),
+        new("Game log", "How your last game went")
+    };
+
+    private static int _open;
     private static string _logFilter = "simple"; // simple, all, errors, warnings
     private static List<CloudSaveSlotStatus>? _cloudSlots;
 
-    public static View Build(MainActivity activity, ValleyTheme theme)
-    {
-        var scroll = UiKit.ScrollContainer(activity, theme, out var root);
-        root.AddView(SettingRows.Choice(activity, theme, new[] { ("saves", "Saves"), ("logs", "Game log") },
-            ShowingLogs ? "logs" : "saves", "sav:tab_", (id, key) =>
-            {
-                ShowingLogs = id == "logs";
-                activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: key);
-            }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+    public SavesAndLogsView(MainActivity activity, ValleyTheme theme) : base(activity, theme) => Start("Saves", Sections, _open);
 
-        if (!ShowingLogs)
-            BuildSavesSection(activity, theme, root);
-        else
-            BuildLogsSection(activity, theme, root);
-        return scroll;
+    /// <summary>Which section the page opens on the next time it is shown.</summary>
+    public static void OpenOn(bool log) => _open = log ? LogSection : _open == LogSection ? 0 : _open;
+
+    protected override void Remember(int section) => _open = section;
+
+    protected override void Fill(int section)
+    {
+        switch (section)
+        {
+            case 0: AddFarms(); break;
+            case 1: AddCloud(); break;
+            case 2: AddBackups(); break;
+            default: BuildLogsSection(Activity, Theme, Body); break;
+        }
     }
 
     private static void Group(MainActivity activity, ValleyTheme theme, LinearLayout root, string title, params View?[] rows)
     {
-        root.AddView(SettingRows.GroupTitle(activity, theme, title));
+        root.AddView(SettingRows.GroupTitle(activity, theme, title, first: root.ChildCount <= 2));
         SettingRows.AddRows(root, theme, rows);
     }
 
@@ -46,56 +57,64 @@ public static class SavesAndLogsView
         {
             if (button == null) continue;
             button.SetPadding(UiKit.Dp(activity, 14), 0, UiKit.Dp(activity, 14), 0);
-            row.AddView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(activity, 38)) { LeftMargin = UiKit.Dp(activity, 8) });
+            row.AddView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(activity, 40)) { LeftMargin = UiKit.Dp(activity, 8) });
         }
         return row;
     }
 
-    private static void BuildSavesSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    private void AddFarms()
+    {
+        bool signedIn = SteamCloudSyncService.HasSavedSteamSession;
+        var saves = SaveManagerService.ListSaves();
+        Group(null, saves.Count == 0
+            ? new View?[] { SettingRows.Info(Activity, Theme, "No farms yet", "Start one in the game, or download one from Steam Cloud") }
+            : saves.Select(save => (View?)ButtonRow(Activity, Theme, $"{save.FarmName}, {save.FarmerName}",
+                $"{save.Season} {save.Day}, Year {save.Year}. {save.Money:N0}g, {save.PlayTimeFormatted} played. Saved {save.LastModified:d MMM yyyy HH:mm}.", null,
+                UiKit.SecondaryButton(Activity, Theme, "Back up", () => BackUpFarm(Activity, save), focusKey: $"sav:backup_{save.FolderName}"),
+                signedIn ? UiKit.SecondaryButton(Activity, Theme, "Upload", () => CheckThenConfirm(Activity, save.FolderName, push: true), focusKey: $"sav:upload_{save.FolderName}") : null)).ToArray());
+    }
+
+    private void AddCloud()
     {
         bool signedIn = SteamCloudSyncService.HasSavedSteamSession;
         var cloud = new List<View?>
         {
             signedIn
-                ? SettingRows.Action(activity, theme, "Compare with Steam Cloud", "Shows which farms are newer here or on your PC", "Compare", () => CompareWithCloud(activity), "sav:compare", filled: true)
-                : SettingRows.Action(activity, theme, "Not signed in", "Sign in to share farms with your PC and Steam Deck", "Sign in", () => activity.OpenSteamSignInDialog(), "sav:signin", filled: true)
+                ? SettingRows.Action(Activity, Theme, "Compare with Steam Cloud", "Shows which farms are newer here or on your PC", "Compare", () => CompareWithCloud(Activity), "sav:compare", filled: true)
+                : SettingRows.Action(Activity, Theme, "Not signed in", "Sign in to share farms with your PC and Steam Deck", "Sign in", () => Activity.OpenSteamSignInDialog(), "sav:signin", filled: true)
         };
         foreach (var cs in _cloudSlots ?? new())
         {
             var (state, color) = cs.State switch
             {
-                CloudSyncState.InSync => ("The same here and in Steam Cloud", theme.Success),
-                CloudSyncState.CloudNewer => ("Newer in Steam Cloud", theme.Warning),
-                CloudSyncState.CloudOnly => ("Only in Steam Cloud", theme.TextSecondary),
-                CloudSyncState.LocalNewer => ("Newer on this device", theme.Warning),
-                CloudSyncState.LocalOnly => ("Only on this device", theme.TextSecondary),
-                CloudSyncState.Conflict => ("Changed in both places", theme.Danger),
-                _ => ("Couldn't compare", theme.TextSecondary)
+                CloudSyncState.InSync => ("The same here and in Steam Cloud", Theme.Success),
+                CloudSyncState.CloudNewer => ("Newer in Steam Cloud", Theme.Warning),
+                CloudSyncState.CloudOnly => ("Only in Steam Cloud", Theme.TextSecondary),
+                CloudSyncState.LocalNewer => ("Newer on this device", Theme.Warning),
+                CloudSyncState.LocalOnly => ("Only on this device", Theme.TextSecondary),
+                CloudSyncState.Conflict => ("Changed in both places", Theme.Danger),
+                _ => ("Couldn't compare", Theme.TextSecondary)
             };
             var times = new List<string>();
             if (cs.LocalTimestamp is { } local) times.Add($"here {local.LocalDateTime:d MMM HH:mm}");
             if (cs.CloudTimestamp is { } remote) times.Add($"cloud {remote.LocalDateTime:d MMM HH:mm}");
-            cloud.Add(ButtonRow(activity, theme, cs.FolderName, times.Count > 0 ? $"{state}: {string.Join(", ", times)}" : state, theme.Parse(color),
-                cs.CloudFiles.Count > 0 ? UiKit.SecondaryButton(activity, theme, "Download", () => CheckThenConfirm(activity, cs.FolderName, push: false), focusKey: $"sav:pull_{cs.FolderName}") : null,
-                cs.LocalTimestamp.HasValue ? UiKit.SecondaryButton(activity, theme, "Upload", () => CheckThenConfirm(activity, cs.FolderName, push: true), focusKey: $"sav:push_{cs.FolderName}") : null));
+            cloud.Add(ButtonRow(Activity, Theme, cs.FolderName, times.Count > 0 ? $"{state}: {string.Join(", ", times)}" : state, Theme.Parse(color),
+                cs.CloudFiles.Count > 0 ? UiKit.SecondaryButton(Activity, Theme, "Download", () => CheckThenConfirm(Activity, cs.FolderName, push: false), focusKey: $"sav:pull_{cs.FolderName}") : null,
+                cs.LocalTimestamp.HasValue ? UiKit.SecondaryButton(Activity, Theme, "Upload", () => CheckThenConfirm(Activity, cs.FolderName, push: true), focusKey: $"sav:push_{cs.FolderName}") : null));
         }
         if (signedIn)
-            cloud.Add(SettingRows.Action(activity, theme, SteamAuthService.SignedInAccount, "Steam account", "Switch", () => activity.OpenSteamSignInDialog(), "sav:switch"));
-        Group(activity, theme, root, "Steam Cloud", cloud.ToArray());
+            cloud.Add(SettingRows.Action(Activity, Theme, SteamAuthService.SignedInAccount, "Steam account", "Switch", () => Activity.OpenSteamSignInDialog(), "sav:switch"));
+        Group(null, cloud.ToArray());
+    }
 
+    private void AddBackups()
+    {
         var saves = SaveManagerService.ListSaves();
-        Group(activity, theme, root, "Farms on this device", saves.Count == 0
-            ? new View?[] { SettingRows.Info(activity, theme, "No farms yet", "Start one in the game, or download one from Steam Cloud") }
-            : saves.Select(save => (View?)ButtonRow(activity, theme, $"{save.FarmName}, {save.FarmerName}",
-                $"{save.Season} {save.Day}, Year {save.Year}. {save.Money:N0}g, {save.PlayTimeFormatted} played. Saved {save.LastModified:d MMM yyyy HH:mm}.", null,
-                UiKit.SecondaryButton(activity, theme, "Back up", () => BackUpFarm(activity, save), focusKey: $"sav:backup_{save.FolderName}"),
-                signedIn ? UiKit.SecondaryButton(activity, theme, "Upload", () => CheckThenConfirm(activity, save.FolderName, push: true), focusKey: $"sav:upload_{save.FolderName}") : null)).ToArray());
-
-        Group(activity, theme, root, "Backups",
-            saves.Count > 0 ? SettingRows.Action(activity, theme, "Back up every farm", "Keeps a copy on this device", "Back up", () => BackUpAll(activity), "sav:backup_all") : null,
-            SettingRows.Action(activity, theme, "Restore a backup", "What you have now is backed up first", "Choose", () => PromptRestoreBackup(activity), "sav:restore"),
-            AppPaths.HasCinderboxSaves ? SettingRows.Action(activity, theme, "Import from Cinderbox", "Copies the farms you have there", "Import", () => activity.PromptImportCinderboxSavesOnly(), "sav:import_cb") : null,
-            SettingRows.Info(activity, theme, "Folder", AppPaths.Saves));
+        Group(null,
+            saves.Count > 0 ? SettingRows.Action(Activity, Theme, "Back up every farm", "Keeps a copy on this device", "Back up", () => BackUpAll(Activity), "sav:backup_all") : null,
+            SettingRows.Action(Activity, Theme, "Restore a backup", "What you have now is backed up first", "Choose", () => PromptRestoreBackup(Activity), "sav:restore"),
+            AppPaths.HasCinderboxSaves ? SettingRows.Action(Activity, Theme, "Import from Cinderbox", "Copies the farms you have there", "Import", () => Activity.PromptImportCinderboxSavesOnly(), "sav:import_cb") : null,
+            SettingRows.Info(Activity, Theme, "Folder", AppPaths.Saves));
     }
 
     private static async void CompareWithCloud(MainActivity activity)

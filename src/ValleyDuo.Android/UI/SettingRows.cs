@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Android.Animation;
 using Android.Content;
 using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.Text;
 using Android.Views;
 using Android.Widget;
@@ -19,13 +20,13 @@ public static class SettingRows
 
     public static TextView GroupTitle(Context ctx, ValleyTheme theme, string text, bool first = false)
     {
-        var tv = UiKit.BodyText(ctx, theme, text, 12.5f);
-        tv.SetTypeface(Typeface.Create("sans-serif-medium", TypefaceStyle.Normal), TypefaceStyle.Normal);
-        tv.SetPadding(UiKit.Dp(ctx, 12), UiKit.Dp(ctx, first ? 4 : 22), UiKit.Dp(ctx, 12), UiKit.Dp(ctx, 6));
+        var tv = UiKit.BodyText(ctx, theme, text, 13f);
+        tv.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
+        tv.SetPadding(UiKit.Dp(ctx, 16), UiKit.Dp(ctx, first ? 4 : 26), UiKit.Dp(ctx, 16), UiKit.Dp(ctx, 8));
         return tv;
     }
 
-    /// <summary>Adds rows with a thin line between them.</summary>
+    /// <summary>Adds rows with a small gap between them.</summary>
     public static void AddRows(LinearLayout parent, ValleyTheme theme, params View?[] rows)
     {
         bool any = false;
@@ -48,14 +49,15 @@ public static class SettingRows
     {
         var row = UiKit.PlainRow(ctx, theme, null, title, detail, onClick, focusKey, stacked: true);
 
-        var label = new TextView(ctx) { Text = action, TextSize = 13f };
-        label.SetTypeface(Typeface.Create("sans-serif-medium", TypefaceStyle.Normal), TypefaceStyle.Normal);
-        label.SetTextColor(theme.Parse(filled ? theme.PrimaryText : danger ? theme.Danger : theme.TextPrimary));
-        if (filled)
-        {
-            label.SetPadding(UiKit.Dp(ctx, 14), UiKit.Dp(ctx, 7), UiKit.Dp(ctx, 14), UiKit.Dp(ctx, 7));
-            label.Background = UiKit.RoundedBox(theme.Parse(theme.Primary), UiKit.Dp(ctx, UiKit.Corner));
-        }
+        // Looks like a button, but the whole row is what gets pressed, so it lights up with the row.
+        var red = theme.Parse(theme.Danger);
+        var label = new TextView(ctx) { Text = action, TextSize = 13.5f, DuplicateParentStateEnabled = true };
+        label.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
+        label.SetTextColor(UiKit.FocusColors(danger ? red : theme.Parse(theme.TextPrimary),
+            theme.Parse(danger && !theme.IsDark ? theme.Surface : theme.PrimaryText)));
+        label.SetPadding(UiKit.Dp(ctx, 16), UiKit.Dp(ctx, 8), UiKit.Dp(ctx, 16), UiKit.Dp(ctx, 8));
+        label.Background = UiKit.ButtonBox(filled ? UiKit.WithAlpha(theme.Parse(theme.Primary), theme.IsDark ? 0.30f : 0.22f) : UiKit.ButtonFill(theme),
+            danger ? red : theme.Parse(theme.Primary));
         row.AddView(label, new LinearLayout.LayoutParams(WrapContent, WrapContent) { LeftMargin = UiKit.Dp(ctx, 16) });
         row.ContentDescription = $"{title}. {detail}. {action}";
         return row;
@@ -72,7 +74,7 @@ public static class SettingRows
             Describe();
             onChanged(sw.On);
         }, focusKey, stacked: true);
-        row.AddView(sw, new LinearLayout.LayoutParams(UiKit.Dp(ctx, 38), UiKit.Dp(ctx, 22)) { LeftMargin = UiKit.Dp(ctx, 16) });
+        row.AddView(sw, new LinearLayout.LayoutParams(UiKit.Dp(ctx, 46), UiKit.Dp(ctx, 26)) { LeftMargin = UiKit.Dp(ctx, 16) });
         Describe();
         return row;
     }
@@ -95,9 +97,9 @@ public static class SettingRows
         };
         UiKit.DisableSystemFocusWash(seek);
         seek.SplitTrack = false;
-        seek.ProgressTintList = Android.Content.Res.ColorStateList.ValueOf(primary);
-        seek.ThumbTintList = Android.Content.Res.ColorStateList.ValueOf(primary);
-        seek.ProgressBackgroundTintList = Android.Content.Res.ColorStateList.ValueOf(theme.Parse(theme.TextMuted));
+        seek.ProgressDrawable = Track(ctx, theme);
+        seek.SetThumb(Knob(ctx, primary));
+        seek.ThumbOffset = 0;
         seek.FocusChange += (_, e) => row.Background = e.HasFocus ? focused : normal;
         if (!string.IsNullOrEmpty(focusKey)) UiKit.SetFocusKey(seek, focusKey);
         // Share the width with the name, so a narrow screen can't squeeze either of them away.
@@ -123,21 +125,20 @@ public static class SettingRows
     {
         var box = new LinearLayout(ctx) { Orientation = Orientation.Horizontal, Focusable = false };
         UiKit.DisableSystemFocusWash(box);
-        box.Background = UiKit.RoundedBox(theme.Parse(theme.Surface), UiKit.Dp(ctx, UiKit.Corner));
+        box.Background = UiKit.RoundedBox(UiKit.Glass(theme, 0.08f), UiKit.Dp(ctx, 999));
         foreach (var (id, label) in options)
         {
             bool on = string.Equals(id, selected, StringComparison.OrdinalIgnoreCase);
             var key = focusKeyPrefix + id;
             var tv = new TextView(ctx) { Text = label, TextSize = 13f, Gravity = GravityFlags.Center, Focusable = true, Clickable = true, Selected = false };
             UiKit.DisableSystemFocusWash(tv);
-            tv.SetTypeface(Typeface.Create("sans-serif-medium", TypefaceStyle.Normal), TypefaceStyle.Normal);
-            tv.SetTextColor(theme.Parse(on ? theme.PrimaryText : theme.TextSecondary));
-            tv.SetPadding(UiKit.Dp(ctx, 4), UiKit.Dp(ctx, 11), UiKit.Dp(ctx, 4), UiKit.Dp(ctx, 11));
-            var primary = theme.Parse(theme.Primary);
-            tv.Background = on
-                ? UiKit.SolidStateBox(ctx, primary, primary)
-                : UiKit.FocusableStateBox(Color.Transparent, UiKit.FocusedFill(theme), Color.Transparent, primary,
-                    UiKit.Dp(ctx, UiKit.Corner), 0, UiKit.Dp(ctx, 2), Color.Transparent);
+            tv.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
+            var ink = UiKit.FocusColors(on ? theme.Parse(theme.TextPrimary) : UiKit.Glass(theme, 0.6f), theme.Parse(theme.PrimaryText));
+            tv.SetTextColor(ink);
+            tv.SetSingleLine(true);
+            tv.Ellipsize = TextUtils.TruncateAt.End;
+            tv.SetPadding(UiKit.Dp(ctx, 6), UiKit.Dp(ctx, 11), UiKit.Dp(ctx, 6), UiKit.Dp(ctx, 11));
+            tv.Background = UiKit.ButtonBox(on ? UiKit.Glass(theme, 0.18f) : Color.Transparent, theme.Parse(theme.Primary));
             tv.ContentDescription = on ? $"{label}, chosen" : label;
             UiKit.SetFocusKey(tv, key);
             tv.Click += (_, _) => { if (!on) onPick(id, key); };
@@ -146,9 +147,31 @@ public static class SettingRows
         return box;
     }
 
-    private static Android.Graphics.Drawables.Drawable Fill(Context ctx, ValleyTheme theme, bool focused) => focused
-        ? UiKit.RoundedBox(UiKit.FocusedFill(theme), UiKit.Dp(ctx, UiKit.Corner), theme.Parse(theme.Primary), UiKit.Dp(ctx, 2))
-        : UiKit.RoundedBox(Color.Transparent, UiKit.Dp(ctx, UiKit.Corner));
+    private static Drawable Fill(Context ctx, ValleyTheme theme, bool focused)
+        => UiKit.RoundedBox(focused ? UiKit.RowFocus(theme) : Color.Transparent, UiKit.Dp(ctx, UiKit.Corner));
+
+    private static Drawable Track(Context ctx, ValleyTheme theme)
+    {
+        int height = UiKit.Dp(ctx, 5);
+        var filled = new ClipDrawable(UiKit.RoundedBox(theme.Parse(theme.Primary), height), GravityFlags.Start, ClipDrawableOrientation.Horizontal);
+        var layers = new LayerDrawable(new Drawable[] { UiKit.RoundedBox(UiKit.Glass(theme, 0.2f), height), filled });
+        layers.SetId(0, Android.Resource.Id.Background);
+        layers.SetId(1, Android.Resource.Id.Progress);
+        for (int i = 0; i < 2; i++)
+        {
+            layers.SetLayerHeight(i, height);
+            layers.SetLayerGravity(i, GravityFlags.CenterVertical | GravityFlags.FillHorizontal);
+        }
+        return layers;
+    }
+
+    private static Drawable Knob(Context ctx, Color color)
+    {
+        int size = UiKit.Dp(ctx, 18);
+        var knob = UiKit.RoundedBox(color, size);
+        knob.SetSize(size, size);
+        return knob;
+    }
 
     /// <summary>A switch in the theme's own colours. The row around it takes the press.</summary>
     private sealed class SwitchView : View
@@ -166,8 +189,8 @@ public static class SettingRows
             _at = on ? 1f : 0f;
             _trackOn = theme.Parse(theme.Primary);
             _knobOn = theme.Parse(theme.PrimaryText);
-            _trackOff = UiKit.BlendColors(theme.Parse(theme.Border), theme.Parse(theme.TextMuted), 0.35f);
-            _knobOff = theme.Parse(theme.IsDark ? theme.TextSecondary : theme.Surface);
+            _trackOff = UiKit.BlendColors(theme.Parse(theme.SurfaceElevated), theme.Parse(theme.TextPrimary), 0.22f);
+            _knobOff = theme.Parse(theme.IsDark ? theme.TextPrimary : theme.Surface);
         }
 
         public void Flip()
@@ -193,7 +216,7 @@ public static class SettingRows
 
         protected override void OnDraw(Canvas canvas)
         {
-            float w = Width, h = Height, r = h / 2f, gap = h * 0.15f;
+            float w = Width, h = Height, r = h / 2f, gap = h * 0.13f;
             _paint.Color = UiKit.BlendColors(_trackOff, _trackOn, _at);
             canvas.DrawRoundRect(0, 0, w, h, r, r, _paint);
             _paint.Color = UiKit.BlendColors(_knobOff, _knobOn, _at);
