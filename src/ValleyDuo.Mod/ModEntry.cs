@@ -86,7 +86,20 @@ public sealed class ModEntry : Mod
         catch (Exception ex) { Monitor.Log($"Couldn't open the second screen: {ex}", LogLevel.Error); }
     }
 
-    int lastTicks;
+    int lastTicks, readyTicks, waitedTicks;
+    bool revealed;
+
+    /// <summary>Shows the second screen once the title or a farm is on it. A plain "Loading" would only flash by.</summary>
+    void Reveal()
+    {
+        if (revealed) return;
+        waitedTicks++;
+        if (!shell.Loading) readyTicks++;
+        if (readyTicks < 15 && waitedTicks < 600) return;
+        revealed = true;
+        renderer.Flush(screen);
+        screen.Reveal();
+    }
 
     void OnTicked(object sender, UpdateTickedEventArgs e)
     {
@@ -104,11 +117,14 @@ public sealed class ModEntry : Mod
             shell.Tick();
             if (shell.Freezing) renderer.Flush(screen);
             else renderer.Update(screen);
+            Reveal();
         }
         catch (Exception ex)
         {
             // Whatever goes wrong down here must never take the game with it.
             Monitor.LogOnce($"The second screen had a problem: {ex}", LogLevel.Error);
+            // Don't leave the artwork up waiting for a picture that may never come.
+            screen.Reveal();
         }
         lastTicks = Game1.ticks;
     }
