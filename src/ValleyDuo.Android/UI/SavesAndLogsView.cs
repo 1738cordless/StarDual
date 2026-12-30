@@ -8,94 +8,222 @@ using ValleyDuo.Services;
 
 namespace ValleyDuo.UI;
 
-/// <summary>The Saves page and the Game log page, which share one tab.</summary>
-public static class SavesAndLogsView
+/// <summary>The Saves page: the farms on this device, Steam Cloud, backups, and the game log.</summary>
+public sealed class SavesAndLogsView : SectionPage
 {
-    public static bool ShowingLogs { get; set; }
+    private const int LogSection = 3;
+
+    private static readonly Section[] Sections =
+    {
+        new("Farms", "Every farm on this device"),
+        new("Steam Cloud", "Carry on with the same farm on your PC and Steam Deck"),
+        new("Backups", "Copies to go back to"),
+        new("Game log", "How your last game went")
+    };
+
+    private static int _open;
     private static string _logFilter = "simple"; // simple, all, errors, warnings
     private static List<CloudSaveSlotStatus>? _cloudSlots;
 
-    public static View Build(MainActivity activity, ValleyTheme theme)
-    {
-        var scroll = UiKit.ScrollContainer(activity, theme, out var root);
-        root.AddView(SettingRows.Choice(activity, theme, new[] { ("saves", "Saves"), ("logs", "Game log") },
-            ShowingLogs ? "logs" : "saves", "sav:tab_", (id, key) =>
-            {
-                ShowingLogs = id == "logs";
-                activity.RefreshCurrentTab(preserveState: false, explicitFocusKey: key);
-            }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent));
+    public SavesAndLogsView(MainActivity activity, ValleyTheme theme) : base(activity, theme) => Start("Saves", Sections, _open);
 
-        if (!ShowingLogs)
-            BuildSavesSection(activity, theme, root);
-        else
-            BuildLogsSection(activity, theme, root);
-        return scroll;
+    /// <summary>Which section the page opens on the next time it is shown.</summary>
+    public static void OpenOn(bool log) => _open = log ? LogSection : _open == LogSection ? 0 : _open;
+
+    protected override void Remember(int section) => _open = section;
+
+    protected override void Fill(int section)
+    {
+        switch (section)
+        {
+            case 0: AddFarms(); break;
+            case 1: AddCloud(); break;
+            case 2: AddBackups(); break;
+            default: AddLog(); break;
+        }
     }
 
-    private static void Group(MainActivity activity, ValleyTheme theme, LinearLayout root, string title, params View?[] rows)
+    // ==================== Cards ====================
+
+    private TextView Line(string text, float sp, Color color, float topDp = 0)
     {
-        root.AddView(SettingRows.GroupTitle(activity, theme, title));
-        SettingRows.AddRows(root, theme, rows);
+        var line = UiKit.BodyText(Activity, Theme, text, sp);
+        line.SetTextColor(color);
+        line.SetPadding(0, Dp(topDp), 0, 0);
+        return line;
     }
 
-    /// <summary>A row with its own buttons on the right, for things that offer more than one action.</summary>
-    private static View ButtonRow(MainActivity activity, ValleyTheme theme, string title, string detail, Color? detailColor, params Button?[] buttons)
+    /// <summary>A glass card with its contents on the left and its buttons on the right, or below on a narrow screen.</summary>
+    private LinearLayout ActionCard(View contents, params Button?[] buttons)
     {
-        var row = UiKit.PlainRow(activity, theme, null, title, detail, detailColor: detailColor, stacked: true);
+        var card = UiKit.Card(Activity, Theme, 18);
+        card.Orientation = Wide ? Orientation.Horizontal : Orientation.Vertical;
+        if (Wide) card.SetGravity(GravityFlags.CenterVertical);
+        ((LayoutParams)card.LayoutParameters!).BottomMargin = Dp(10);
+        card.AddView(contents, Wide ? new LayoutParams(0, WrapContent, 1f) : new LayoutParams(MatchParent, WrapContent));
+
+        var row = ButtonLine(buttons);
+        if (row.ChildCount > 0)
+            card.AddView(row, new LayoutParams(WrapContent, WrapContent) { LeftMargin = Dp(Wide ? 14 : 0), TopMargin = Dp(Wide ? 0 : 14) });
+        return card;
+    }
+
+    private LinearLayout ButtonLine(params Button?[] buttons)
+    {
+        var row = new LinearLayout(Activity) { Orientation = Orientation.Horizontal, Focusable = false };
+        row.SetClipChildren(false);
         foreach (var button in buttons)
         {
             if (button == null) continue;
-            button.SetPadding(UiKit.Dp(activity, 14), 0, UiKit.Dp(activity, 14), 0);
-            row.AddView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, UiKit.Dp(activity, 38)) { LeftMargin = UiKit.Dp(activity, 8) });
+            button.SetPadding(Dp(15), 0, Dp(15), 0);
+            row.AddView(button, new LayoutParams(WrapContent, Dp(42)) { LeftMargin = row.ChildCount > 0 ? Dp(8) : 0 });
         }
         return row;
     }
 
-    private static void BuildSavesSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    /// <summary>An icon, a large line and an explanation: for the main thing in a section, or for when it's empty.</summary>
+    private View Message(UiIconKind icon, string title, string text, Color? iconColor = null)
+    {
+        var row = new LinearLayout(Activity) { Orientation = Orientation.Horizontal, Focusable = false };
+        row.SetGravity(GravityFlags.CenterVertical);
+        var picture = UiKit.Icon(Activity, icon, iconColor ?? Theme.Parse(Theme.TextPrimary));
+        ((LayoutParams)picture.LayoutParameters!).RightMargin = Dp(18);
+        row.AddView(picture);
+
+        var lines = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+        lines.AddView(UiKit.TitleText(Activity, Theme, title, 18f));
+        lines.AddView(Line(text, 13f, Theme.Parse(Theme.TextSecondary), 3));
+        row.AddView(lines, new LayoutParams(0, WrapContent, 1f));
+        return row;
+    }
+
+    // ==================== Farms ====================
+
+    private void AddFarms()
     {
         bool signedIn = SteamCloudSyncService.HasSavedSteamSession;
-        var cloud = new List<View?>
-        {
-            signedIn
-                ? SettingRows.Action(activity, theme, "Compare with Steam Cloud", "Shows which farms are newer here or on your PC", "Compare", () => CompareWithCloud(activity), "sav:compare", filled: true)
-                : SettingRows.Action(activity, theme, "Not signed in", "Sign in to share farms with your PC and Steam Deck", "Sign in", () => activity.OpenSteamSignInDialog(), "sav:signin", filled: true)
-        };
-        foreach (var cs in _cloudSlots ?? new())
-        {
-            var (state, color) = cs.State switch
-            {
-                CloudSyncState.InSync => ("The same here and in Steam Cloud", theme.Success),
-                CloudSyncState.CloudNewer => ("Newer in Steam Cloud", theme.Warning),
-                CloudSyncState.CloudOnly => ("Only in Steam Cloud", theme.TextSecondary),
-                CloudSyncState.LocalNewer => ("Newer on this device", theme.Warning),
-                CloudSyncState.LocalOnly => ("Only on this device", theme.TextSecondary),
-                CloudSyncState.Conflict => ("Changed in both places", theme.Danger),
-                _ => ("Couldn't compare", theme.TextSecondary)
-            };
-            var times = new List<string>();
-            if (cs.LocalTimestamp is { } local) times.Add($"here {local.LocalDateTime:d MMM HH:mm}");
-            if (cs.CloudTimestamp is { } remote) times.Add($"cloud {remote.LocalDateTime:d MMM HH:mm}");
-            cloud.Add(ButtonRow(activity, theme, cs.FolderName, times.Count > 0 ? $"{state}: {string.Join(", ", times)}" : state, theme.Parse(color),
-                cs.CloudFiles.Count > 0 ? UiKit.SecondaryButton(activity, theme, "Download", () => CheckThenConfirm(activity, cs.FolderName, push: false), focusKey: $"sav:pull_{cs.FolderName}") : null,
-                cs.LocalTimestamp.HasValue ? UiKit.SecondaryButton(activity, theme, "Upload", () => CheckThenConfirm(activity, cs.FolderName, push: true), focusKey: $"sav:push_{cs.FolderName}") : null));
-        }
-        if (signedIn)
-            cloud.Add(SettingRows.Action(activity, theme, SteamAuthService.SignedInAccount, "Steam account", "Switch", () => activity.OpenSteamSignInDialog(), "sav:switch"));
-        Group(activity, theme, root, "Steam Cloud", cloud.ToArray());
-
         var saves = SaveManagerService.ListSaves();
-        Group(activity, theme, root, "Farms on this device", saves.Count == 0
-            ? new View?[] { SettingRows.Info(activity, theme, "No farms yet", "Start one in the game, or download one from Steam Cloud") }
-            : saves.Select(save => (View?)ButtonRow(activity, theme, $"{save.FarmName}, {save.FarmerName}",
-                $"{save.Season} {save.Day}, Year {save.Year}. {save.Money:N0}g, {save.PlayTimeFormatted} played. Saved {save.LastModified:d MMM yyyy HH:mm}.", null,
-                UiKit.SecondaryButton(activity, theme, "Back up", () => BackUpFarm(activity, save), focusKey: $"sav:backup_{save.FolderName}"),
-                signedIn ? UiKit.SecondaryButton(activity, theme, "Upload", () => CheckThenConfirm(activity, save.FolderName, push: true), focusKey: $"sav:upload_{save.FolderName}") : null)).ToArray());
+        if (saves.Count == 0)
+        {
+            Body.AddView(ActionCard(Message(UiIconKind.Sprout, "No farms yet", "Start one in the game, or download one from Steam Cloud.", Theme.Parse(Theme.Success))));
+            return;
+        }
 
-        Group(activity, theme, root, "Backups",
-            saves.Count > 0 ? SettingRows.Action(activity, theme, "Back up every farm", "Keeps a copy on this device", "Back up", () => BackUpAll(activity), "sav:backup_all") : null,
-            SettingRows.Action(activity, theme, "Restore a backup", "What you have now is backed up first", "Choose", () => PromptRestoreBackup(activity), "sav:restore"),
-            AppPaths.HasCinderboxSaves ? SettingRows.Action(activity, theme, "Import from Cinderbox", "Copies the farms you have there", "Import", () => activity.PromptImportCinderboxSavesOnly(), "sav:import_cb") : null,
-            SettingRows.Info(activity, theme, "Folder", AppPaths.Saves));
+        foreach (var save in saves)
+        {
+            var primary = Theme.Parse(Theme.TextPrimary);
+            var secondary = Theme.Parse(Theme.TextSecondary);
+            var text = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+            text.AddView(UiKit.TitleText(Activity, Theme, save.FarmName, 20f));
+            text.AddView(Line(save.FarmerName, 13.5f, secondary, 1));
+            text.AddView(Line($"{save.Season} {save.Day}, year {save.Year}", 14f, primary, 9));
+            var played = save.PlayTimeFormatted.Length > 0 ? $", {save.PlayTimeFormatted} played" : "";
+            text.AddView(Line($"{save.Money:N0}g{played}\nSaved {save.LastModified:d MMM yyyy, HH:mm}", 12.5f, secondary, 3));
+
+            var backUp = UiKit.SecondaryButton(Activity, Theme, "Back up", () => BackUpFarm(Activity, save), focusKey: $"sav:backup_{save.FolderName}");
+            var upload = signedIn ? UiKit.SecondaryButton(Activity, Theme, "Upload", () => CheckThenConfirm(Activity, save.FolderName, push: true), focusKey: $"sav:upload_{save.FolderName}") : null;
+            var card = ActionCard(text, backUp, upload);
+            if (SeasonColor(save.Season) is { } season)
+                card.Background = UiKit.RoundedBox(UiKit.WithAlpha(UiKit.BlendColors(primary, season, 0.7f), 0.11f), Dp(UiKit.Corner));
+            if (Body.ChildCount <= 2) ShowsHeading(backUp, upload);
+            Body.AddView(card);
+        }
+    }
+
+    /// <summary>Focusing one of these scrolls all the way up, so the heading and the top of the first card show again.</summary>
+    private static void ShowsHeading(params View?[] views)
+    {
+        foreach (var view in views)
+            if (view != null) UiMotion.StopsAt(view, null);
+    }
+
+    private static Color? SeasonColor(string season) => season.ToLowerInvariant() switch
+    {
+        "spring" => Color.ParseColor("#86C97A"),
+        "summer" => Color.ParseColor("#EBC15A"),
+        "fall" => Color.ParseColor("#D98650"),
+        "winter" => Color.ParseColor("#86B4E0"),
+        _ => (Color?)null
+    };
+
+    // ==================== Steam Cloud ====================
+
+    private void AddCloud()
+    {
+        if (!SteamCloudSyncService.HasSavedSteamSession)
+        {
+            Body.AddView(ActionCard(Message(UiIconKind.Cloud, "Not signed in", "Sign in to share farms with your PC and Steam Deck."),
+                UiKit.PrimaryButton(Activity, Theme, "Sign in", () => Activity.OpenSteamSignInDialog(), focusKey: "sav:signin")));
+            return;
+        }
+
+        var compare = UiKit.PrimaryButton(Activity, Theme, "Compare", () => CompareWithCloud(Activity), focusKey: "sav:compare");
+        ShowsHeading(compare);
+        Body.AddView(ActionCard(Message(UiIconKind.Cloud, "Compare with Steam Cloud", _cloudSlots is { Count: 0 }
+            ? "There are no farms here or in Steam Cloud yet."
+            : "Shows which farms are newer here or on your PC."), compare));
+
+        if (_cloudSlots is { Count: > 0 })
+        {
+            var names = SaveManagerService.ListSaves().ToDictionary(s => s.FolderName, s => s.FarmName, StringComparer.Ordinal);
+            foreach (var cs in _cloudSlots) Body.AddView(CloudCard(cs, names.GetValueOrDefault(cs.FolderName)));
+        }
+        Group("Steam account", Action(SteamAuthService.SignedInAccount, "Signed in on this device", "Switch", "sav:switch", () => Activity.OpenSteamSignInDialog()));
+    }
+
+    /// <param name="farmName">Null for a farm that isn't on this device, because only its folder name is known then.</param>
+    private View CloudCard(CloudSaveSlotStatus cs, string? farmName)
+    {
+        var (state, color) = cs.State switch
+        {
+            CloudSyncState.InSync => ("The same here and in Steam Cloud", Theme.Success),
+            CloudSyncState.CloudNewer => ("Newer in Steam Cloud", Theme.Warning),
+            CloudSyncState.CloudOnly => ("Only in Steam Cloud", Theme.TextSecondary),
+            CloudSyncState.LocalNewer => ("Newer on this device", Theme.Warning),
+            CloudSyncState.LocalOnly => ("Only on this device", Theme.TextSecondary),
+            CloudSyncState.Conflict => ("Changed in both places", Theme.Danger),
+            _ => ("Couldn't compare", Theme.TextSecondary)
+        };
+        var text = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+        text.AddView(UiKit.TitleText(Activity, Theme, farmName ?? cs.FolderName, 18f));
+        // The questions before a transfer use the folder name, so it has to be on the card too.
+        if (farmName != null) text.AddView(Line(cs.FolderName, 12.5f, Theme.Parse(Theme.TextSecondary)));
+        text.AddView(Line(state, 13.5f, Theme.Parse(color), 4));
+
+        var dates = new LinearLayout(Activity) { Orientation = Orientation.Horizontal };
+        void AddDate(string place, DateTimeOffset? when)
+        {
+            var column = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+            column.AddView(Line(place, 12f, Theme.Parse(Theme.TextSecondary)));
+            column.AddView(Line(when is { } at ? $"{at.LocalDateTime:d MMM, HH:mm}" : "No save", 13f, Theme.Parse(Theme.TextPrimary)));
+            dates.AddView(column, new LayoutParams(0, WrapContent, 1f));
+        }
+        AddDate("This device", cs.LocalTimestamp);
+        AddDate("Steam Cloud", cs.CloudTimestamp);
+        text.AddView(dates, new LayoutParams(MatchParent, WrapContent) { TopMargin = Dp(8) });
+
+        return ActionCard(text,
+            cs.CloudFiles.Count > 0 ? UiKit.SecondaryButton(Activity, Theme, "Download", () => CheckThenConfirm(Activity, cs.FolderName, push: false), focusKey: $"sav:pull_{cs.FolderName}") : null,
+            cs.LocalTimestamp.HasValue ? UiKit.SecondaryButton(Activity, Theme, "Upload", () => CheckThenConfirm(Activity, cs.FolderName, push: true), focusKey: $"sav:push_{cs.FolderName}") : null);
+    }
+
+    // ==================== Backups ====================
+
+    private void AddBackups()
+    {
+        var backups = SaveManagerService.ListBackups();
+        if (SaveManagerService.ListSaves().Count > 0)
+        {
+            var backUp = UiKit.PrimaryButton(Activity, Theme, "Back up", () => BackUpAll(Activity), focusKey: "sav:backup_all");
+            ShowsHeading(backUp);
+            Body.AddView(ActionCard(Message(UiIconKind.Saves, "Back up every farm", "Keeps a copy on this device."), backUp));
+        }
+        Group(null,
+            Action("Restore a backup", backups.Count == 0
+                ? "There are no backups yet"
+                : $"The latest is from {backups[0].CreatedAt:d MMM yyyy, HH:mm}. What you have now is backed up first.", "Choose", "sav:restore", () => PromptRestoreBackup(Activity)),
+            AppPaths.HasCinderboxSaves ? Action("Import from Cinderbox", "Copies the farms you have there", "Import", "sav:import_cb", () => Activity.PromptImportCinderboxSavesOnly()) : null,
+            Info("Where your farms are", AppPaths.Saves));
     }
 
     private static async void CompareWithCloud(MainActivity activity)
@@ -288,66 +416,93 @@ public static class SavesAndLogsView
         }, danger: preview.Replaces.Count > 0);
     }
 
-    private static void BuildLogsSection(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    // ==================== Game log ====================
+
+    private void AddLog()
     {
         var summary = LogService.ReadLatestLog(1200);
 
-        AddCrashCard(activity, theme, root);
-        if (summary.Exists)
-        {
-            Group(activity, theme, root, "Get help",
-                SettingRows.Action(activity, theme, "Upload the log", "Puts it on smapi.io and copies a link you can send to someone", "Upload", () => UploadLog(activity, theme), "log:upload"),
-                SettingRows.Action(activity, theme, "Share the file", "Sends the log with another app", "Share", () => activity.ShareLatestSmapiLog(), "log:share"));
-        }
-
-        root.AddView(SettingRows.GroupTitle(activity, theme, "Last game"));
+        bool crashed = AddCrashCard();
         if (!summary.Exists)
         {
-            SettingRows.AddRows(root, theme, SettingRows.Info(activity, theme, "Nothing here yet", "The log appears after you play for the first time"));
+            Body.AddView(ActionCard(Message(UiIconKind.Log, "Nothing here yet", "The log appears after you play for the first time.")));
             return;
         }
-        root.AddView(SettingRows.Choice(activity, theme,
+        AddLogSummary(summary, crashed);
+
+        Body.AddView(SettingRows.Choice(Activity, Theme,
             new[] { ("simple", "In plain words"), ("errors", "Errors"), ("warnings", "Warnings"), ("all", "Everything") }, _logFilter, "log:filter_", (id, key) =>
             {
                 _logFilter = id;
-                activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: key);
-            }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent) { BottomMargin = UiKit.Dp(activity, 8) });
+                Activity.RefreshCurrentTab(preserveState: true, explicitFocusKey: key);
+            }), new LayoutParams(MatchParent, WrapContent) { TopMargin = Dp(6), BottomMargin = Dp(12) });
 
-        var logCard = UiKit.Card(activity, theme, 12);
-        if (_logFilter == "simple")
-        {
-            BuildProblemCards(activity, theme, root, summary);
-            return;
-        }
+        if (_logFilter == "simple") AddProblems(summary, crashed);
+        else AddRawLog(summary);
+    }
 
+    /// <summary>How the last game went, and how to show the log to someone who can help.</summary>
+    private void AddLogSummary(SmapiLogSummary summary, bool crashed)
+    {
+        var counts = LogExplainer.CountText(summary.ErrorCount, summary.WarningCount);
+        bool fine = counts.Length == 0;
+        var contents = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+        contents.AddView(Message(fine && !crashed ? UiIconKind.Check : UiIconKind.Log, !fine ? counts : crashed ? "No other problems in the log" : "No problems found",
+            $"From your last game on {summary.LastModified:d MMM, HH:mm}", fine && !crashed ? Theme.Parse(Theme.Success) : null));
+        contents.AddView(Line("Need help? Upload the log to smapi.io to get a link you can send to someone, or share the file with another app.",
+            13f, Theme.Parse(Theme.TextSecondary), 12));
+
+        var upload = UiKit.SecondaryButton(Activity, Theme, "Upload the log", () => UploadLog(Activity, Theme), focusKey: "log:upload");
+        var share = UiKit.SecondaryButton(Activity, Theme, "Share the file", () => Activity.ShareLatestSmapiLog(), focusKey: "log:share");
+        ShowsHeading(upload, share);
+        contents.AddView(ButtonLine(upload, share), new LayoutParams(WrapContent, WrapContent) { TopMargin = Dp(12) });
+        Body.AddView(ActionCard(contents));
+    }
+
+    private void AddRawLog(SmapiLogSummary summary)
+    {
         var entries = summary.Entries.Where(e => _logFilter switch
         {
             "errors" => e.Level == SmapiLogLevel.Error,
             "warnings" => e.Level == SmapiLogLevel.Warn || e.Level == SmapiLogLevel.Error,
             _ => true
-        }).TakeLast(250);
+        }).TakeLast(250).ToList();
+        if (entries.Count == 0)
+        {
+            AddQuietLine(_logFilter switch
+            {
+                "errors" => "There are no errors in this log.",
+                "warnings" => "There are no warnings in this log.",
+                _ => "This log is empty."
+            });
+            return;
+        }
 
+        var logCard = UiKit.Card(Activity, Theme, 16);
+        // Small text needs a calmer surface than clear glass, whatever the artwork behind it.
+        logCard.Background = UiKit.RoundedBox(UiKit.WithAlpha(Theme.Parse(Theme.Surface), 0.6f), Dp(UiKit.Corner));
         foreach (var e in entries)
         {
-            var tv = new TextView(activity)
+            var line = Line(e.RawLine, 11f, e.Level switch
             {
-                Text = e.RawLine,
-                TextSize = 11f
-            };
-            tv.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
-            tv.SetTextColor(e.Level switch
-            {
-                SmapiLogLevel.Error => theme.Parse(theme.Danger),
-                SmapiLogLevel.Warn => theme.Parse(theme.Warning),
-                SmapiLogLevel.Alert => theme.Parse(theme.Primary),
-                SmapiLogLevel.Trace or SmapiLogLevel.Debug => theme.Parse(theme.TextMuted),
-                _ => theme.Parse(theme.TextSecondary)
-            });
-            tv.SetPadding(0, 2, 0, 2);
-            logCard.AddView(tv);
+                SmapiLogLevel.Error => Theme.Parse(Theme.Danger),
+                SmapiLogLevel.Warn => Theme.Parse(Theme.Warning),
+                SmapiLogLevel.Alert => Theme.Parse(Theme.Primary),
+                SmapiLogLevel.Trace or SmapiLogLevel.Debug => Theme.Parse(Theme.TextSecondary),
+                _ => UiKit.Glass(Theme, 0.85f)
+            }, 3);
+            line.SetTypeface(Typeface.Monospace, TypefaceStyle.Normal);
+            logCard.AddView(line);
         }
-        root.AddView(logCard);
+        Body.AddView(logCard);
         UiKit.AnimateRiseUp(logCard, 0);
+    }
+
+    private void AddQuietLine(string text)
+    {
+        var line = UiKit.BodyText(Activity, Theme, text, 13.5f);
+        line.SetPadding(Dp(16), Dp(4), Dp(16), 0);
+        Body.AddView(line);
     }
 
     private static async void UploadLog(MainActivity activity, ValleyTheme theme)
@@ -374,75 +529,57 @@ public static class SavesAndLogsView
 
     private const int MaxProblemCards = 40;
 
-    private static void BuildProblemCards(MainActivity activity, ValleyTheme theme, LinearLayout root, SmapiLogSummary summary)
+    private void AddProblems(SmapiLogSummary summary, bool crashed)
     {
-        var counts = LogExplainer.CountText(summary.ErrorCount, summary.WarningCount);
-        SettingRows.AddRows(root, theme, SettingRows.Info(activity, theme, counts.Length == 0 ? "No problems found" : counts,
-            $"From your last game on {summary.LastModified:d MMM, HH:mm}"));
+        if (summary.Problems.Count == 0)
+            AddQuietLine(summary.ErrorCount + summary.WarningCount == 0 
+                ? crashed ? "The log has nothing more to say about it." : "There is nothing you need to do."
+                : "Look under Errors and Warnings for the exact lines.");
 
         int index = 1;
         foreach (var p in summary.Problems.Take(MaxProblemCards))
         {
-            var card = BuildProblemCard(activity, theme, p, p.Title, $"log:problem_{index}", () => ShowProblemDetails(activity, theme, p));
-            root.AddView(card);
+            var card = BuildProblemCard(p, null, $"log:problem_{index}");
+            Body.AddView(card);
             UiKit.AnimateRiseUp(card, Math.Min(index++, 8));
         }
 
         int hidden = summary.Problems.Count - MaxProblemCards;
-        if (hidden > 0)
-            root.AddView(UiKit.BodyText(activity, theme, $"{hidden} more in the full log.", 12f, muted: true));
+        if (hidden > 0) AddQuietLine($"{hidden} more in the full log.");
     }
 
-    private static LinearLayout BuildProblemCard(
-        MainActivity activity, ValleyTheme theme, LogProblem p, string title, string focusKey, Action onDetails, params View[] extraButtons)
+    private LinearLayout BuildProblemCard(LogProblem p, DateTime? when, string focusKey, Button? extraButton = null)
     {
-        var accent = theme.Parse(p.Severity switch
+        var (label, color) = p.Severity switch
         {
-            LogProblemSeverity.Error => theme.Danger,
-            LogProblemSeverity.Warning => theme.Warning,
-            _ => theme.TextMuted
-        });
-
-        var card = UiKit.Card(activity, theme, 14);
-        var head = new LinearLayout(activity) { Orientation = Orientation.Horizontal };
-        head.SetGravity(GravityFlags.CenterVertical);
-
-        var label = p.Severity switch
-        {
-            LogProblemSeverity.Error => "Error",
-            LogProblemSeverity.Warning => "Warning",
-            _ => "Good to know"
+            LogProblemSeverity.Error => ("Error", Theme.Danger),
+            LogProblemSeverity.Warning => ("Warning", Theme.Warning),
+            _ => ("Good to know", Theme.TextSecondary)
         };
-        var severity = UiKit.BodyText(activity, theme, p.Count > 1 ? $"{label}, {p.Count} times" : label, 12.5f);
-        severity.SetTextColor(accent);
+        if (p.Count > 1) label += $", {p.Count} times";
+        if (when is { } at) label += $", {at:d MMM, HH:mm}";
 
-        var titleTv = UiKit.TitleText(activity, theme, title, 14.5f);
-        var tLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f);
-        tLp.RightMargin = UiKit.Dp(activity, 10);
-        var names = new LinearLayout(activity) { Orientation = Orientation.Vertical, LayoutParameters = tLp };
-        names.AddView(titleTv);
-        names.AddView(severity);
-        head.AddView(names);
-        head.AddView(UiKit.SecondaryButton(activity, theme, "Details", onDetails, focusKey: focusKey));
-        foreach (var button in extraButtons)
-        {
-            var bLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WrapContent, ViewGroup.LayoutParams.WrapContent);
-            bLp.LeftMargin = UiKit.Dp(activity, 6);
-            head.AddView(button, bLp);
-        }
-        card.AddView(head);
+        var names = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+        names.AddView(UiKit.TitleText(Activity, Theme, p.Title, 16f));
+        names.AddView(Line(label, 12.5f, Theme.Parse(color), 1));
 
-        var meaning = UiKit.BodyText(activity, theme, p.Meaning, 13f);
-        meaning.SetPadding(0, UiKit.Dp(activity, 8), 0, 0);
+        var details = UiKit.SecondaryButton(Activity, Theme, "Details", () => ShowProblemDetails(Activity, Theme, p), focusKey: focusKey);
+        var head = new LinearLayout(Activity) { Orientation = Orientation.Horizontal, Focusable = false };
+        head.SetClipChildren(false);
+        head.SetGravity(GravityFlags.CenterVertical);
+        head.AddView(names, new LayoutParams(0, WrapContent, 1f) { RightMargin = Dp(12) });
+        head.AddView(ButtonLine(details, extraButton));
+
+        var contents = new LinearLayout(Activity) { Orientation = Orientation.Vertical };
+        contents.SetClipChildren(false);
+        contents.AddView(head);
+        var meaning = Line(p.Meaning, 13f, Theme.Parse(Theme.TextSecondary), 10);
         meaning.SetLineSpacing(0f, 1.2f);
-        card.AddView(meaning);
-
-        var fix = UiKit.BodyText(activity, theme, p.Fix, 13f);
-        fix.SetTextColor(theme.Parse(theme.TextPrimary));
-        fix.SetPadding(0, UiKit.Dp(activity, 6), 0, 0);
+        contents.AddView(meaning);
+        var fix = Line(p.Fix, 13.5f, Theme.Parse(Theme.TextPrimary), 6);
         fix.SetLineSpacing(0f, 1.2f);
-        card.AddView(fix);
-        return card;
+        contents.AddView(fix);
+        return ActionCard(contents);
     }
 
     private static void ShowProblemDetails(MainActivity activity, ValleyTheme theme, LogProblem p)
@@ -467,29 +604,30 @@ public static class SavesAndLogsView
     }
 
     /// <summary>Shows last-crash.txt in plain words if the game failed to start or closed by itself.</summary>
-    private static void AddCrashCard(MainActivity activity, ValleyTheme theme, LinearLayout root)
+    /// <returns>Whether there was a crash to show.</returns>
+    private bool AddCrashCard()
     {
         var crashFile = System.IO.Path.Combine(AppPaths.Logs, "last-crash.txt");
         string crashText;
         DateTime when;
         try
         {
-            if (!System.IO.File.Exists(crashFile)) return;
+            if (!System.IO.File.Exists(crashFile)) return false;
             crashText = System.IO.File.ReadAllText(crashFile);
             when = System.IO.File.GetLastWriteTime(crashFile);
         }
-        catch { return; }
-        if (string.IsNullOrWhiteSpace(crashText)) return;
+        catch { return false; }
+        if (string.IsNullOrWhiteSpace(crashText)) return false;
 
         var problem = LogExplainer.ExplainCrash(crashText);
-        var clear = UiKit.SecondaryButton(activity, theme, "Clear", () =>
+        var clear = UiKit.SecondaryButton(Activity, Theme, "Clear", () =>
         {
             try { System.IO.File.Delete(crashFile); } catch { }
-            activity.RefreshCurrentTab();
+            Activity.RefreshCurrentTab();
         }, focusKey: "log:crash_clear");
-        var card = BuildProblemCard(activity, theme, problem, $"{problem.Title} ({when:d MMM, HH:mm})", "log:crash_details",
-            () => ShowProblemDetails(activity, theme, problem), clear);
-        root.AddView(card);
+        var card = BuildProblemCard(problem, when, "log:crash_details", clear);
+        Body.AddView(card);
         UiKit.AnimateRiseUp(card, 0);
+        return true;
     }
 }
