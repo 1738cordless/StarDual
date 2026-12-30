@@ -46,7 +46,7 @@ While a menu is open on the top screen the bumpers belong to that menu. LT and R
   machines turn it into and for how much, who loves it, and whether you've shipped, caught, cooked or donated it.
   *What I have* lists everything you own and which chest, fridge or dresser it's in. Works offline.
 - **Today**, your collections' progress, and calendar (festivals, the cart, work being done for you, orders due, crops that won't make it before the
-  season ends), **Bag** (drag to move, wear or trash), **Map** with everyone you've met (minus and plus under the clock zoom it, and a finger moves it), **People** and
+  season ends), **Bag** (drag to move or wear), **Map** with everyone you've met (minus and plus under the clock zoom it, and a finger moves it), **People** and
   "who wants this?", **Farm** (crops and fruit trees, animals and pets, machines, what you can still plant this season, and which fish bite where right now), **Journal** and bundles, **Crafting**, **Skills**,
   **Aim** (tap a tile to use what you're holding) and **Settings**.
 - Chests, shops, the shipping bin, geodes, the museum, the forge, tailoring, bundles, questions, level-ups and the
@@ -55,7 +55,8 @@ While a menu is open on the top screen the bumpers belong to that menu. LT and R
   Pick an item on either screen. With a controller, A picks it and A again ships the amount shown.
 
 Swipe sideways over a page to turn it. On **Aim**, a quick swipe turns the page without using anything; to line up a tile by
-sliding, rest your finger on it for a moment first. Tap a toolbar slot to hold it. Hold an item for its details. Holding food? *Eat* is next to it; it asks for a second tap.
+sliding, rest your finger on it for a moment first. Tap a toolbar slot to hold it.
+Drag things along the toolbar to rearrange them, on any page, or into the trash can under your energy to throw them away. Hold an item for its details. Holding food? *Eat* is next to it; it asks for a second tap.
 Stand next to a villager and their hearts, today's gift and whether you've talked show at the side.
 
 ## Looking after the screen

@@ -12,12 +12,10 @@ using StardewValley.Objects.Trinkets;
 
 namespace ValleyDuo;
 
-/// <summary>The rest of your bag, right above the toolbar, or all of it while the toolbar is on the top screen. Drag things between the two, onto what you're wearing, or into the trash.</summary>
+/// <summary>The rest of your bag, right above the toolbar, or all of it while the toolbar is on the top screen. Drag things between the two, onto what you're wearing, or into the trash can at the side.</summary>
 public sealed class BagPage : View
 {
     readonly Scroll scroll = new();
-
-    public override bool CanDrag => true;
 
     public override void TapSlot(int i)
     {
@@ -53,7 +51,7 @@ public sealed class BagPage : View
         int y = top + shown + 14, rest = r.Bottom - y;
         DrawWorn(b, new Rectangle(r.X, y, 388, rest));
         var side = new Rectangle(r.X + 400, y, r.Width - 400, rest);
-        if (S.Dragging) DrawTrash(b, side); else DrawTools(b, side);
+        DrawTools(b, side);
     }
 
     // ---------- what you're wearing ----------
@@ -125,7 +123,7 @@ public sealed class BagPage : View
         });
     }
 
-    // ---------- buttons and trash ----------
+    // ---------- buttons ----------
 
     Item chest;
 
@@ -177,27 +175,6 @@ public sealed class BagPage : View
 
     string heldKey;
     List<string> bundles = new();
-
-    void DrawTrash(SpriteBatch b, Rectangle r)
-    {
-        bool over = r.Contains(S.DragAt);
-        Ui.Card(b, r, over ? new Color(255, 190, 180) : Color.White);
-        int lvl = Game1.player.trashCanLevel * 18, x = r.Center.X - 54, y = r.Center.Y - 96;
-        Ui.Cursor(b, new Rectangle(564 + lvl, 102, 18, 26), x, y, 6);
-        b.Draw(Game1.mouseCursors, new Vector2(x + 90, y + 60), new Rectangle(564 + lvl, 129, 18, 10), Color.White, over ? -0.8f : 0f, new Vector2(16, 10), 6f, SpriteEffects.None, 0f);
-        Ui.Centered(b, over ? "Let go to trash" : "Trash", new Rectangle(r.X, y + 160, r.Width, 48));
-        S.DropZone(r, from =>
-        {
-            if (S.BagItem(from) is not Item item || !S.CanAct()) return;
-            if (!item.canBeTrashed()) { S.Say($"You can't throw away {item.DisplayName}"); return; }
-            bool hands = from == Game1.player.CurrentToolIndex;
-            if (hands) item.actionWhenStopBeingHeld(Game1.player);
-            Game1.player.Items[from] = null;
-            // The game's own trash: its sound, and the refund from a better trash can.
-            Utility.trashItem(item);
-            if (hands) Shell.RefreshHands();
-        });
-    }
 
     /// <summary>Tops up stacks that already exist in chests in this place. Never tools or what you're holding.</summary>
     void QuickStack()

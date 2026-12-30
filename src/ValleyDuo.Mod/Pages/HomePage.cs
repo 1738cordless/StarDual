@@ -15,13 +15,13 @@ public sealed class HomePage : View, IForget
     int pickedDay;
     Item can, tv, sprout;
 
-    public void Forget() { part = 0; pickedDay = 0; birthdaysFor = -1; progress.Forget(); }
+    public void Forget() { part = 0; pickedDay = 0; birthdaysFor = -1; forecastFor = null; progress.Forget(); }
 
     public override void Tick() { if (part == 0) S.Farm.Refresh(); else if (part == 2) progress.Tick(); }
 
     public override void Key(ref HashCode h)
     {
-        h.Add(part); progress.Key(ref h); h.Add(pickedDay); h.Add(Game1.weatherForTomorrow); h.Add(Game1.player.DailyLuck); h.Add(S.Farm.Ready); h.Add(S.Farm.Dry); h.Add(S.Farm.ToPet.Count); h.Add(S.Farm.MachinesReady);
+        h.Add(part); progress.Key(ref h); h.Add(pickedDay); h.Add(Forecast()); h.Add(Game1.player.DailyLuck); h.Add(S.Farm.Ready); h.Add(S.Farm.Dry); h.Add(S.Farm.ToPet.Count); h.Add(S.Farm.MachinesReady);
     }
 
     public override void Draw(SpriteBatch b, Rectangle r)
@@ -44,9 +44,9 @@ public sealed class HomePage : View, IForget
         Ui.Text(b, LuckName(l), luck.X + 100, luck.Y + 44, l > 0.02 ? Ui.Good : l < -0.02 ? Ui.Bad : Ui.Ink);
         var next = new Rectangle(r.X + half + gap, r.Y, half, 108);
         Ui.Card(b, next);
-        Ui.Weather(b, WeatherIcon(Game1.weatherForTomorrow), next.X + 26, next.Y + 34, 5);
-        Ui.Text(b, "Tomorrow", next.X + 108, next.Y + 18, Ui.Faint, Ui.Small);
-        Ui.Text(b, Ui.Fit(WeatherName(Game1.weatherForTomorrow), half - 130), next.X + 108, next.Y + 44);
+        Ui.Weather(b, WeatherIcon(Forecast()), next.X + 26, next.Y + 34, 5);
+        Ui.Text(b, OnIsland ? "Tomorrow, on the island" : "Tomorrow", next.X + 108, next.Y + 18, Ui.Faint, Ui.Small);
+        Ui.Text(b, Ui.Fit(WeatherName(Forecast()), half - 130), next.X + 108, next.Y + 44);
 
         // Your land, one line per thing to do; opens the Farm page.
         int y = r.Y + 120, left = r.Bottom - y, birthdayH = 188;
@@ -104,6 +104,30 @@ public sealed class HomePage : View, IForget
     }
 
     public static string LuckName(double luck) => luck switch { > 0.07 => "Very good", > 0.02 => "Good", >= -0.02 => "Neutral", >= -0.07 => "Bad", _ => "Very bad" };
+
+    static bool OnIsland => Game1.currentLocation?.GetLocationContextId() == "Island";
+
+    string forecast, forecastFor;
+
+    /// <summary>Tomorrow's weather the way the TV works it out. The game's own note of it is only the day's roll: fixed
+    /// days, like the first of a season, summer storms and green rain, replace that overnight.</summary>
+    string Forecast()
+    {
+        var world = Game1.netWorldState.Value;
+        bool island = OnIsland;
+        string rolled = island ? world.GetWeatherForLocation("Island").WeatherForTomorrow : Game1.IsMasterGame ? Game1.weatherForTomorrow : world.WeatherForTomorrow;
+        // Looked at many times a second, but it only changes with the day, the place or a rain totem.
+        string key = $"{Game1.stats.DaysPlayed} {island} {rolled}";
+        if (key == forecastFor) return forecast;
+        forecastFor = key;
+        forecast = rolled;
+        if (island) return forecast;
+        var tomorrow = new WorldDate(Game1.Date);
+        tomorrow.TotalDays++;
+        try { forecast = Game1.getWeatherModificationsForDate(tomorrow, rolled); }
+        catch (Exception ex) { S.Monitor.LogOnce($"Working out tomorrow's weather failed: {ex}", StardewModdingAPI.LogLevel.Warn); }
+        return forecast;
+    }
 
     static string WeatherName(string w) => w switch
     {

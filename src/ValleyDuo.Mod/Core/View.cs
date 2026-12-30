@@ -31,7 +31,8 @@ public abstract class View
     public virtual float SlotAlpha(Item item) => 1f;
     /// <summary>The bag slot shown as picked, or -1.</summary>
     public virtual int MarkedSlot => Game1.player.CurrentToolIndex;
-    public virtual bool CanDrag => false;
+    /// <summary>Bag slots can be dragged, on every page. Menus decide for themselves.</summary>
+    public virtual bool CanDrag => !Full && Heading == null;
     /// <summary>Whether bag slots may trade places right now.</summary>
     public virtual bool CanArrange() => S.CanAct();
 

@@ -114,8 +114,12 @@ public sealed partial class Shell
                 bool wasHeld = held, wasDragging = dragging, wasSwiping = swiping;
                 int across = x - downAt.X, along = y - downAt.Y;
                 int from = dragSlot;
+                // A tap that slid a little within its toolbar slot is still a tap.
+                bool slipped = wasDragging && current.Heading == null && from is >= 0 and < 12 && Game1.ticks - downTick < HoldTicks
+                    && hits.Exists(h => h.Slot == from && h.Area.Contains(downAt) && h.Area.Contains(x, y));
                 ForgetTouch();
-                if (wasDragging)
+                if (slipped) current.TapSlot(from);
+                else if (wasDragging)
                 {
                     for (int i = drops.Count - 1; i >= 0; i--)
                         if (drops[i].area.Contains(x, y)) { drops[i].drop(from); break; }
