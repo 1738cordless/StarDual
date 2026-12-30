@@ -68,6 +68,9 @@ public class GameActivity : AndroidGameActivity
     private volatile bool _resumed;
     private bool _isLoadingVisible = true;
 
+    /// <summary>Keeps the artwork on the second screen until the dual screen mod has faded in over it.</summary>
+    private LauncherSecondScreen? _artwork;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
@@ -99,6 +102,8 @@ public class GameActivity : AndroidGameActivity
             }
         }
 
+        ShowArtworkUntilGameStarts();
+
         // Before SMAPI starts, because that is when CinderTap reads its settings.
         CinderTapSettings.Apply();
 
@@ -123,6 +128,38 @@ public class GameActivity : AndroidGameActivity
 
         bool useSmapi = Intent?.GetBooleanExtra(ExtraUseSmapi, ConfigManager.Current.LaunchWithSmapi) ?? true;
         StartGameAsync(useSmapi);
+    }
+
+    // How the bundled mod and this app agree on the second screen. The names are also in the mod's AndroidScreen.cs.
+    private const string ScreenReady = "ValleyDuo.SecondScreenReady", ScreenFadeMs = "ValleyDuo.SecondScreenFadeMs", ScreenTaken = "ValleyDuo.SecondScreenTaken";
+
+    /// <summary>Tells the launcher's process that the artwork is up here, so it can take its own copy down.</summary>
+    public const string ArtworkUp = "com.cordless.valleyduo.ARTWORK_UP";
+
+    private void ShowArtworkUntilGameStarts()
+    {
+        // Later than the window opens, so the two copies overlap and the change can't be seen.
+        new Handler(Looper.MainLooper!).PostDelayed(() => SendBroadcast(new Intent(ArtworkUp).SetPackage(PackageName)), 500);
+        if (!ConfigManager.Current.EnableLauncherSecondScreen) return;
+        _artwork = new LauncherSecondScreen(this);
+        _artwork.ShowOrRefresh();
+        AppDomain.CurrentDomain.SetData(ScreenFadeMs, UiMotion.Enabled ? 600 : 0);
+        AppDomain.CurrentDomain.SetData(ScreenReady, new Action(() => RunOnUiThread(() =>
+        {
+            _artwork?.Dismiss();
+            _artwork = null;
+        })));
+    }
+
+    /// <summary>The title screen is up. If no mod wants the second screen, or it fails to show, the artwork goes by itself.</summary>
+    private void LetGoOfArtwork()
+    {
+        bool taken = AppDomain.CurrentDomain.GetData(ScreenTaken) is true;
+        new Handler(Looper.MainLooper!).PostDelayed(() =>
+        {
+            _artwork?.FadeOut();
+            _artwork = null;
+        }, taken ? 15000 : 350);
     }
 
     private ControllerWatch? _controllers;
@@ -430,6 +467,7 @@ public class GameActivity : AndroidGameActivity
             if (progress >= 0.99f && _isLoadingVisible)
             {
                 _isLoadingVisible = false;
+                LetGoOfArtwork();
                 var overlay = _loadingOverlay;
                 if (overlay != null)
                 {
@@ -910,6 +948,19 @@ public class GameActivity : AndroidGameActivity
         if (_isLoadingVisible || view == null) return;
         view.OnKeyDown(Keycode.Escape, new KeyEvent(KeyEventActions.Down, Keycode.Escape));
         view.PostDelayed(() => view.OnKeyUp(Keycode.Escape, new KeyEvent(KeyEventActions.Up, Keycode.Escape)), 80);
+    }
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        _artwork?.ShowOrRefresh();
+    }
+
+    protected override void OnStop()
+    {
+        // Another app is in front, so leave it the second screen too.
+        _artwork?.Dismiss();
+        base.OnStop();
     }
 
     protected override void OnDestroy()
