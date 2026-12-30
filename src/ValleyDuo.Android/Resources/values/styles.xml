@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <style name="ValleyDuoTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+  <style name="Base.ValleyDuoTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
     <item name="android:windowBackground">#000000</item>
     <item name="android:windowFullscreen">true</item>
     <item name="android:windowNoTitle">true</item>
@@ -25,11 +25,15 @@
     <item name="android:defaultFocusHighlightEnabled">false</item>
   </style>
 
-  <style name="ValleyDuoGameTheme" parent="Theme.AppCompat.NoActionBar">
+  <style name="Base.ValleyDuoGameTheme" parent="Theme.AppCompat.NoActionBar">
     <item name="android:windowBackground">#000000</item>
     <item name="android:windowFullscreen">true</item>
     <item name="android:windowNoTitle">true</item>
     <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     <item name="android:defaultFocusHighlightEnabled">false</item>
   </style>
+
+  <!-- values-v31 adds the colours of Android 12's start screen to these. -->
+  <style name="ValleyDuoTheme" parent="Base.ValleyDuoTheme" />
+  <style name="ValleyDuoGameTheme" parent="Base.ValleyDuoGameTheme" />
 </resources>
