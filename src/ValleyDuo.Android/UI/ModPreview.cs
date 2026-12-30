@@ -32,7 +32,7 @@ public sealed class ModPreview : FrameLayout
     private readonly ModsView _page;
     private readonly MainActivity _activity;
     private readonly ValleyTheme _theme;
-    private readonly Stack<ModEntry> _history = new();
+    private readonly Stack<(ModEntry Entry, NexusModDetails? Details, string? Need)> _history = new();
     private readonly CancellationTokenSource _closed = new();
     private readonly HashSet<int> _askedFor = new();
     private readonly Color _soft = Color.Argb(215, 255, 255, 255);
@@ -167,8 +167,8 @@ public sealed class ModPreview : FrameLayout
         _first.AddView(below, new LayoutParams(MatchParent, height * 3 / 4, GravityFlags.Bottom));
         if (wide)
         {
-            var beside = new View(_activity) { Background = Fade(GradientDrawable.Orientation.RightLeft!, 0, 185) };
-            _first.AddView(beside, new LayoutParams(width * 3 / 5, MatchParent, GravityFlags.Start));
+            var beside = new View(_activity) { Background = Fade(GradientDrawable.Orientation.RightLeft!, 0, 205) };
+            _first.AddView(beside, new LayoutParams(width * 7 / 10, MatchParent, GravityFlags.Start));
         }
 
         _back = UiKit.IconChipButton(_activity, _theme, UiIconKind.Back, null, Back, overlayGlass: true, focusKey: "mod:back");
@@ -228,7 +228,7 @@ public sealed class ModPreview : FrameLayout
     }
 
     private static GradientDrawable Fade(GradientDrawable.Orientation way, int from, int to)
-        => new(way, new int[] { Color.Argb(from, 6, 7, 10), Color.Argb((from + to) * 2 / 5, 6, 7, 10), Color.Argb(to, 6, 7, 10) });
+        => new(way, new int[] { Color.Argb(from, 6, 7, 10), Color.Argb((from + to) * 3 / 5, 6, 7, 10), Color.Argb(to, 6, 7, 10) });
 
     private void BuildSecond(bool wide, int width, int height, int side)
     {
@@ -307,7 +307,9 @@ public sealed class ModPreview : FrameLayout
     {
         if (_closing) return;
         if (_whole != null) { CloseWhole(); return; }
-        if (_history.Count == 0) Close(); else ShowEntry(_history.Pop());
+        if (_history.Count == 0) { Close(); return; }
+        var (entry, details, need) = _history.Pop();
+        ShowEntry(entry, details, need);
     }
 
     public void Close()
@@ -373,22 +375,25 @@ public sealed class ModPreview : FrameLayout
     public void Show(ModEntry entry)
     {
         if (_closing) return;
-        _history.Push(_entry);
-        ShowEntry(entry);
+        var need = FindFocus() is { } focused && ReferenceEquals(focused.Parent, _needs) ? UiKit.GetFocusKey(focused) : null;
+        _history.Push((_entry, _details, need));
+        ShowEntry(entry, null, null);
     }
 
-    private void ShowEntry(ModEntry entry)
+    /// <summary>Fills the page with a mod. Coming back, the cursor returns to the needed mod it left from.</summary>
+    private void ShowEntry(ModEntry entry, NexusModDetails? details, string? need)
     {
         _entry = new ModEntry { Installed = _page.FindInstalled(entry), Nexus = entry.Nexus };
-        _details = null;
+        _details = details;
         _detailsFailed = false;
         _pickedPicture = false;
         _pictures = new();
-        UiMotion.JumpTo(_scroll, 0);
+        UiMotion.JumpTo(_scroll, need == null ? 0 : _first.Height);
         Fill();
-        FocusStop(_buttons.GetChildAt(0));
+        var row = need == null ? null : UiKit.FindViewByFocusKey(_needs, need);
+        if (row != null) FocusStop(row); else GoToFirst();
         UiMotion.FadeIn(_scroll, 260);
-        _ = LoadDetailsAsync();
+        if (details == null) _ = LoadDetailsAsync();
     }
 
     public void InstalledModsChanged()
@@ -803,7 +808,7 @@ public sealed class ModPreview : FrameLayout
             if (ShortText.Length > 0) _description.AddView(Paragraph(ShortText));
             if (_entry.NexusModId != null)
                 _description.AddView(UiKit.BodyText(_activity, _theme,
-                    _detailsFailed ? "Couldn't load the full description. Check your internet connection and open this mod again." : "Loading the full description...", 13f, muted: true));
+                    _detailsFailed ? "Nexus didn't send the full description. View on Nexus may still show it." : "Loading the full description...", 13f, muted: true));
             return;
         }
 
@@ -937,6 +942,7 @@ public sealed class ModPreview : FrameLayout
 
     private void FocusStrip(int index)
     {
+        _pickedPicture = true; // From here on only the person turns the pictures, or the cursor would move by itself.
         if (_strip.FindViewHolderForAdapterPosition(index)?.ItemView is { } view) { UiKit.FocusAndScrollIntoView(view, null); return; }
         _strip.ScrollToPosition(index);
         _strip.Post(() => { if (!_closing && index == _at && _strip.FindViewHolderForAdapterPosition(index)?.ItemView is { } v) UiKit.FocusAndScrollIntoView(v, null); });

@@ -100,6 +100,8 @@ public sealed class ModsView : FrameLayout, ICursorPage
         _grid.SetFadingEdgeLength(Dp(24));
         // The default animator cross-fades old and new cards over each other, which looks like ghosting.
         _grid.SetItemAnimator(null);
+        // Android keeps five spare cards, fewer than one screen, and would build the rest again on every change of list.
+        _grid.GetRecycledViewPool().SetMaxRecycledViews(0, 24);
         _layout = new RoomyGridLayoutManager(activity, 3);
         _grid.SetLayoutManager(_layout);
         _adapter = new CardAdapter(this);
@@ -702,7 +704,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
         protected override int RightPaddingOffset => PaddingRight;
     }
 
-    /// <summary>Keeps a screen of cards ready above and below, so focus always has somewhere to go.</summary>
+    /// <summary>Keeps half a screen of cards ready above and below, so focus always has somewhere to go.</summary>
     private sealed class RoomyGridLayoutManager : GridLayoutManager
     {
         public RoomyGridLayoutManager(Context ctx, int span) : base(ctx, span) { }
@@ -710,7 +712,7 @@ public sealed class ModsView : FrameLayout, ICursorPage
         protected override void CalculateExtraLayoutSpace(RecyclerView.State state, int[] extraLayoutSpace)
         {
             extraLayoutSpace[0] = Height / 2;
-            extraLayoutSpace[1] = Height;
+            extraLayoutSpace[1] = Height / 2;
         }
 
         // FocusCard does the scrolling. Without these two the list would also jump by itself and the moves would fight.
