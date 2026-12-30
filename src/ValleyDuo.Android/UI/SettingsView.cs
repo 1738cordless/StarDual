@@ -16,7 +16,7 @@ public sealed class SettingsView : SectionPage
     private static readonly Section[] Sections =
     {
         new("Appearance", "Colours, artwork and how the app fills the screen"),
-        new("Controls", "How you play, and what you feel while you do"),
+        new("Controls", "Controller, touch and vibration"),
         new("Screens and power", "The second screen, and staying awake"),
         new("Game and Steam", "Your copy of Stardew Valley and your account"),
         new("Updates", "New versions of the app and what it runs on"),
@@ -126,7 +126,7 @@ public sealed class SettingsView : SectionPage
         var caption = new LinearLayout(Activity) { Orientation = Orientation.Horizontal };
         caption.SetGravity(GravityFlags.CenterVertical);
         caption.SetPadding(Dp(2), Dp(7), 0, 0);
-        var name = new TextView(Activity) { Text = t.Name, TextSize = 13f, Ellipsize = Android.Text.TextUtils.TruncateAt.End };
+        var name = new TextView(Activity) { Text = t.Name, TextSize = 12f, Ellipsize = Android.Text.TextUtils.TruncateAt.End };
         name.SetSingleLine(true);
         name.SetTypeface(UiKit.Medium, TypefaceStyle.Normal);
         name.SetTextColor(active ? Theme.Parse(Theme.TextPrimary) : UiKit.Glass(Theme, 0.6f));

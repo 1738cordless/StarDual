@@ -286,7 +286,9 @@ public static class UiKit
     public static TextView BodyText(Context ctx, ValleyTheme theme, string text, float sp = 13f, bool muted = false)
     {
         var tv = new TextView(ctx) { Text = text, TextSize = sp };
-        tv.SetTextColor(theme.Parse(muted ? theme.TextMuted : theme.TextSecondary));
+        // A little brighter than the theme's own shades, because the artwork shows through behind it.
+        var ink = theme.Parse(muted ? theme.TextMuted : theme.TextSecondary);
+        tv.SetTextColor(BlendColors(ink, theme.Parse(theme.TextPrimary), muted ? 0.35f : 0.25f));
         return tv;
     }
 
@@ -1362,7 +1364,7 @@ public static class UiKit
 
         var actList = new List<ModalAction>();
         if (onScreenOff != null)
-            actList.Add(new ModalAction("Screen Off", onScreenOff, DismissOnClick: false));
+            actList.Add(new ModalAction("Turn screens off", onScreenOff, DismissOnClick: false));
         if (onCancel != null)
             actList.Add(new ModalAction("Cancel", onCancel, Danger: true, DismissOnClick: false));
         var actions = actList.Count > 0 ? actList.ToArray() : null;

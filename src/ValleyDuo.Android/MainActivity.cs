@@ -1155,7 +1155,7 @@ public class MainActivity : AppCompatActivity
             "Sign in with a QR code or your password. You need to own the game on Steam.",
             () => OpenSteamGameDownloadFlow(),
             Highlight: !status.HasCinderboxData,
-            Icon: UiIconKind.Saves));
+            Icon: UiIconKind.Download));
         options.Add(new ActionMenuOption(
             "Copy from a folder or microSD card",
             "If you already have the PC version on this device",

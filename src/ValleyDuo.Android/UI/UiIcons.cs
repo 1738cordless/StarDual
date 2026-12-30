@@ -75,6 +75,8 @@ public static class UiIcons
         private readonly int _size;
         private readonly Paint _paint = new() { AntiAlias = true };
         private int _alpha = 255;
+        private readonly bool _solid;
+        private Bitmap? _shape;
 
         public LineIcon(Path path, bool solid, ColorStateList colors, int size)
         {
@@ -82,11 +84,7 @@ public static class UiIcons
             _colors = colors;
             _color = new Color(colors.DefaultColor);
             _size = size;
-            // Solid icons keep the line too: its round joins soften their corners.
-            _paint.SetStyle(solid ? Paint.Style.FillAndStroke : Paint.Style.Stroke);
-            _paint.StrokeWidth = LineWidth;
-            _paint.StrokeCap = Paint.Cap.Round;
-            _paint.StrokeJoin = Paint.Join.Round;
+            _solid = solid;
             SetBounds(0, 0, size, size);
         }
 
@@ -120,14 +118,28 @@ public static class UiIcons
         public override void Draw(Canvas canvas)
         {
             var b = Bounds;
-            float size = Math.Min(b.Width(), b.Height());
+            int size = Math.Min(b.Width(), b.Height());
+            if (size <= 0) return;
+            if (_shape == null || _shape.Width != size) _shape = Render(size);
             _paint.Color = Color.Argb(_color.A * _alpha / 255, _color.R, _color.G, _color.B);
+            canvas.DrawBitmap(_shape, b.Left + (b.Width() - size) / 2, b.Top + (b.Height() - size) / 2, _paint);
+        }
 
-            int saved = canvas.Save();
-            canvas.Translate(b.Left + (b.Width() - size) / 2, b.Top + (b.Height() - size) / 2);
-            canvas.Scale(size / Grid, size / Grid);
-            canvas.DrawPath(_path, _paint);
-            canvas.RestoreToCount(saved);
+        /// <summary>The shape without a colour, at its real size. Some GPUs draw the edges of larger lines jagged, so
+        /// this is drawn once in memory, where they are always smooth.</summary>
+        private Bitmap Render(int size)
+        {
+            var bitmap = Bitmap.CreateBitmap(size, size, Bitmap.Config.Alpha8!)!;
+            using var canvas = new Canvas(bitmap);
+            using var pen = new Paint { AntiAlias = true };
+            // Solid icons keep the line too: its round joins soften their corners.
+            pen.SetStyle(_solid ? Paint.Style.FillAndStroke : Paint.Style.Stroke);
+            pen.StrokeWidth = LineWidth;
+            pen.StrokeCap = Paint.Cap.Round;
+            pen.StrokeJoin = Paint.Join.Round;
+            canvas.Scale(size / (float)Grid, size / (float)Grid);
+            canvas.DrawPath(_path, pen);
+            return bitmap;
         }
     }
 
